@@ -1,0 +1,94 @@
+# TIC: a time interval counter in the DE25-Nano's FPGA
+
+Started 2026-11-14 (`TIMING-IDEAS.md` idea 2). Start here; the other files:
+
+| File | What |
+|---|---|
+| `RESULTS.md` | Measurements on derby, with commands and numbers |
+| `HUB.md` | The SMTG hub: hardware cross-timestamp of the TIC counter and the system counter |
+| `DRIVER.md` | Plan for the Linux driver (a stand-alone PHC with `PTP_SYS_OFFSET_PRECISE`) |
+| `PCB.md` | Ideas for a receiver board on JP2 (pins, power, grounding, UARTs) |
+| `data/` | Logs from the runs in `RESULTS.md` |
+
+Explainer page (private, kept in step): https://claude.ai/artifact/XL7sfkm2EMQmbEGjbR7ePh
+
+## What it is
+
+Rising edges on several inputs are timestamped against one free-running 64-bit counter at
+400 MHz (2.5 ns per count; its own fabric PLL from the board's 50 MHz CLOCK0_50). Each channel
+has a three-stage synchroniser, an edge detector and a timestamp register handed to the system
+clock side by a toggle handshake; a 64-entry FIFO feeds Linux. An edge arriving while its
+channel's last timestamp is still held is counted as missed, never silently lost.
+
+| Channel | Signal | Source |
+|---|---|---|
+| 0 | GNSS PPS | JP1 pin 9, tapped in the fabric (still goes to the MAC's aux timestamp input) |
+| 1 | PHC PPS out | the MAC's PPS output, tapped on its way to JP1 pin 7 |
+| 2, 3 | spare | JP2 pins 1 and 3 (inputs, weak pull-up, nothing connected) |
+
+Registers on the lightweight HPS-to-FPGA bridge at `0x2001_1000` (bridge `0x2000_0000`, HPS
+manual 814346 section 10, plus offset `0x11000`). Map in the header of `fpga/src/tic.sv`:
+ID `0x54494331`, INFO (channels, FIFO depth, version), FREQ, CTRL (enables, bit 31 clears),
+STATUS (PLL lock, FIFO level), MISSED, NOW_LO/HI (snapshot, the read waits), EVT (pop: valid,
+channel), EVT_LO/HI. Every access must be a single 32-bit read or write: reading EVT pops.
+
+## Versions and code
+
+Both are local branches of the public repo `de25-nano-debian`, each in its own worktree on brie,
+**not pushed**. Build with `fpga/build.sh` in the worktree (licence and SPL copied into its
+untracked `work/` and `out/`); start from clean (`rm -rf work/agilex5-ed-hps-baseline`) after a
+source change.
+
+| | Branch, worktree | What it adds | Flash |
+|---|---|---|---|
+| v1 | `tic`, `~/src/de25-nano-debian-tic` | the TIC, 4 channels | v0.1's first stage, no flash write |
+| v3 | `tic-hub`, `~/src/de25-nano-debian-tichub` | v1 + the counter into the SMTG hubs' fabric counter input; EMAC1 routed to the FPGA (nothing attached) to get that input, with clocks, tie-offs and an MDIO loop; INFO version 2 | its own first stage (HPS configuration changed) |
+
+(v2 was v3 without EMAC1's clocks and tie-offs; built, never loaded.)
+
+Files in `fpga/` of the worktree: `src/tic.sv` (the block), `tcl/tic_fabric.tcl` (register
+bridge in `fabric_subsys`), `tcl/tic_base.tcl` (PLL, export), `tcl/tic_hub.tcl` and
+`tcl/tic_hub_export.tcl` (v3: EMAC1 and the hub bus), `tic.patch` (top level), `tic.qsf` (pins),
+`constraints/tic.sdc`, `apply.sh` step 4; `sim/tb_tic.sv` and `sim/run-tic.sh` (Verilator; set
+`BRIDGE=` to the generated `ip/fabric_subsys/tic_bridge` to run through Altera's Avalon bridge);
+`tic-read.py` (reader), `hub-test.py` (v3: hub test).
+
+Checks: the Verilator bench gets every timestamp exactly (expected = fast clock edges before the
+edge + 2), FIFO full and missed counts, NOW, clear, and (v3) the hub counter copy equal to the
+counter on every clock; a deliberately wrong copy fails each check. v3 timing: TIC clock setup
++0.64 ns at 400 MHz, hold +0.065 ns (the bus into the HPS's capture register).
+
+## The board now (2026-11-14 evening)
+
+- **Flash:** the v3 first stage (sha256 3a0fb64c2161..., first 2,527,232 bytes; the rest FF),
+  written from Linux with `sudo flashcp -v` (`de25-fpga restore` refuses an image of that size).
+- **Card:** `/boot/firmware/fpga.rbf` = `fpga-tic3.rbf` (2a2a1429f6c2...); beside it
+  `fpga-tic1.rbf` (63dc579b...) and `fpga-before-tic.rbf` (v0.1, d0f8c153...), which do not match
+  this first stage.
+- **Running:** nothing TIC-related. After each boot EMAC1 is in reset; `hub-test.py --release`
+  releases it until the next reboot. satpulse is not started at boot on purpose (jjc): start it
+  with `sudo systemctl start satpulse@ttyS1`; the PHC's PPS output with
+  `sudo satpulsetool sdp -o --chan 1 eth0`.
+- **Tools on derby:** `~/tic3/` (`tic-read.py`, `hub-test.py`, the v3 files); `~/rd.py` reads
+  single registers (`rd.py BASE OFFSET...`).
+- **Going back to v0.1:** `sudo flashcp -v /usr/lib/de25-nano/hps-first.rpd /dev/mtd0`, copy
+  `fpga-before-tic.rbf` over `fpga.rbf`, power cycle (jjc's hands). Also in `hosts/derby.md`.
+- **ssh:** `derby.lan` (the short name `derby` has no known_hosts entry).
+
+## Traps
+
+- **Never copy a mapped register page.** Reading the reset manager's 4 KB page with
+  `ctypes ... from_buffer_copy` hung derby (power cycle). Read one 32-bit word at a time
+  (`rd.py`, `tic-read.py`).
+- A read of EVT pops an event, so a byte-wise copy of the TIC's registers loses events.
+- The TIC fabric v1 loads on v0.1's flash; v3 needs its own first stage. Flash and fabric go
+  together.
+
+## Next
+
+1. The driver (`DRIVER.md`). Decisions for jjc: a driver of its own in his kernel branch or an
+   out-of-tree module; how EMAC1 is described in the device tree.
+2. More channels: the register map's enables and missed counts become arrays (simple; Verilator
+   first). Pins and grounding as in `PCB.md`.
+3. Four-phase capture (about 0.6 ns steps), then the TDC (`TIMING-IDEAS.md` idea 2).
+4. Later (jjc): a jumper from JP1 pin 7 to a JP2 channel to measure the output path (`TODO.md` 24).
