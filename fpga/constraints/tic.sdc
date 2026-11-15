@@ -1,0 +1,14 @@
+# Time interval counter (src/tic.sv): the counter clock (its own 400 MHz PLL) and the system
+# clock are unrelated. Every crossing is a synchroniser (*_m1) or a value held stable by the
+# handshake before the other side reads it (ts_f, now_f). Cut them by register name, as for the
+# HDMI block. The inputs are asynchronous: their first register is a synchroniser.
+set_false_path -to   [get_registers {*u_tic|en_m1[*]}]
+set_false_path -to   [get_registers {*u_tic|ack_m1[*]}]
+set_false_path -to   [get_registers {*u_tic|snap_m1}]
+set_false_path -to   [get_registers {*u_tic|in_m1[*]}]
+set_false_path -to   [get_registers {*u_tic|req_m1[*]}]
+set_false_path -to   [get_registers {*u_tic|miss_m1[*]}]
+set_false_path -to   [get_registers {*u_tic|snap_ack_m1}]
+set_false_path -to   [get_registers {*u_tic|lock_m[0]}]
+set_false_path -from [get_registers {*u_tic|ts_f*}]
+set_false_path -from [get_registers {*u_tic|now_f[*]}]

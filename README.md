@@ -34,12 +34,18 @@ channel), EVT_LO/HI. Every access must be a single 32-bit read or write: reading
 
 ## Versions and code
 
-Both are local branches of the public repo `de25-nano-debian`, each in its own worktree on brie,
-**not pushed**. Build with `fpga/build.sh` in the worktree (licence and SPL copied into its
-untracked `work/` and `out/`); start from clean (`rm -rf work/agilex5-ed-hps-baseline`) after a
-source change.
+**The code is here, in `fpga/` and `tools/` of this directory** (since 2026-11-15; jjc: the TIC
+is its own project, private for now; `de25-nano-debian` stays the base and is not changed).
+`fpga/build.sh` checks out `de25-nano-debian` at the tag in `fpga/BASE_TAG` (v0.1) in
+`fpga/work/`, applies the base's changes to Altera's design, then the TIC's (`fpga/apply.sh`),
+and runs the base build; outputs in `fpga/out/`. Start from clean after a source change:
+`rm -rf fpga/work/de25-nano-debian/work/agilex5-ed-hps-baseline`. Simulate with
+`fpga/sim/run-tic.sh`. Later this directory can be split off as its own repo (`de25-nano-tic`,
+`git subtree split --prefix=tic`).
 
-| | Branch, worktree | What it adds | Flash |
+Earlier versions were local branches of the public repo in checkouts on brie (never pushed):
+
+| | Branch, checkout | What it adds | Flash |
 |---|---|---|---|
 | v1 | `tic`, `~/src/de25-nano-debian-tic` | the TIC, 4 channels | v0.1's first stage, no flash write |
 | v3 | `tic-hub`, `~/src/de25-nano-debian-tichub` | v1 + the counter into the SMTG hubs' fabric counter input; EMAC1 routed to the FPGA (nothing attached) to get that input, with clocks, tie-offs and an MDIO loop; INFO version 2 | its own first stage (HPS configuration changed) |
@@ -47,12 +53,13 @@ source change.
 
 (v2 was v3 without EMAC1's clocks and tie-offs; built, never loaded.)
 
-Files in `fpga/` of the worktree: `src/tic.sv` (the block), `tcl/tic_fabric.tcl` (register
-bridge in `fabric_subsys`), `tcl/tic_base.tcl` (PLL, export), `tcl/tic_hub.tcl` and
-`tcl/tic_hub_export.tcl` (v3: EMAC1 and the hub bus), `tic.patch` (top level), `tic.qsf` (pins),
-`constraints/tic.sdc`, `apply.sh` step 4; `sim/tb_tic.sv` and `sim/run-tic.sh` (Verilator; set
-`BRIDGE=` to the generated `ip/fabric_subsys/tic_bridge` to run through Altera's Avalon bridge);
-`tic-read.py` (reader), `hub-test.py` (v3: hub test).
+Files: `fpga/src/tic.sv` (the block), `fpga/tcl/tic_fabric.tcl` (register bridge in
+`fabric_subsys`), `fpga/tcl/tic_base.tcl` (PLL, export), `fpga/tcl/tic_hub.tcl` and
+`fpga/tcl/tic_hub_export.tcl` (EMAC1 and the hub bus), `fpga/tic.patch` (top level, against the
+base's patched top level), `fpga/tic.qsf` (pins), `fpga/constraints/tic.sdc`, `fpga/apply.sh`,
+`fpga/build.sh`; `fpga/sim/tb_tic.sv` and `fpga/sim/run-tic.sh` (Verilator; set `BRIDGE=` to the
+generated `ip/fabric_subsys/tic_bridge` to run through Altera's Avalon bridge); `tools/`
+(`tic-read.py` reader, `hub-test.py` hub test, `irq-test.py` interrupt test; v4 register map).
 
 Checks: the Verilator bench gets every timestamp exactly (v4: reading on each interrupt) (expected = fast clock edges before the
 edge + 2), FIFO full and missed counts, NOW, clear, (v3) the hub counter copy equal to the
