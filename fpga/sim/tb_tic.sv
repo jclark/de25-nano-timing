@@ -113,7 +113,8 @@ module tb_tic;
     task automatic edges(int ch);
         int unsigned w;
         forever begin
-            w = 300_000 + ($urandom % 2_700_000);     // 0.3 to 3 us low
+            w = 600_000 + ($urandom % 5_400_000);     // 0.6 to 6 us low: 17 channels then give
+                                                      // about half the rate drain() can read
             if (((w + $time) % TF2) == 0) w++;        // never exactly on a clock edge
             #(w);
             if (stop_edges) break;
@@ -148,16 +149,16 @@ module tb_tic;
         skipped[ch] += n;
     endtask
 
-    // Read every event in the FIFO.
     localparam logic [7:0] A_ID = 8'h00, A_INFO = 8'h04, A_FREQ = 8'h08, A_STATUS = 8'h0c,
         A_CTRL = 8'h10, A_CLEAR = 8'h14, A_ENABLE = 8'h18, A_INTERNAL = 8'h1c,
         A_NOW_LO = 8'h20, A_NOW_HI = 8'h24, A_EVT = 8'h28, A_EVT_LO = 8'h2c, A_EVT_HI = 8'h30,
         A_MISSED = 8'h40;
     localparam logic [31:0] ALL = 32'((64'd1 << NCH) - 1);
 
+    // Read the events in the FIFO, at most 256 (so that a busy bench cannot keep it here).
     task automatic drain();
         logic [31:0] e, lo, hi;
-        forever begin
+        repeat (256) begin
             rd(A_EVT, e);
             if (!e[31]) break;
             rd(A_EVT_LO, lo); rd(A_EVT_HI, hi);
@@ -231,9 +232,9 @@ module tb_tic;
             check_now();
         end
         $display("phase 1: %0d interrupts", nirq);
-        // Phase 2: stop reading for 500 us: the FIFO fills and edges are missed, more than 256
+        // Phase 2: stop reading for 1.2 ms: the FIFO fills and edges are missed, more than 256
         // on some channels, so the wrapping MISSED counts wrap.
-        #500_000_000;
+        #1_200_000_000;
         rd(A_STATUS, d);
         if (d[15:8] != 64) fail($sformatf("FIFO level %0d after the pause, expected 64", d[15:8]));
         if (!irq) fail("no interrupt with a full FIFO");
