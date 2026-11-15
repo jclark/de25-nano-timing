@@ -64,10 +64,9 @@
 #define TIC_EVT_HI		0x30
 #define TIC_MISSED(k)		(0x40 + 4 * (k))
 
-#define TIC_ID_TIC2		0x54494332	/* "TIC2" */
+#define TIC_ID_MAGIC		0x54494300	/* "TIC\0" */
 #define TIC_INFO_NCH		GENMASK(7, 0)
 #define TIC_INFO_FIFO_LOG2	GENMASK(15, 8)
-#define TIC_INFO_REV		GENMASK(23, 16)
 #define TIC_STATUS_LOCKED	BIT(0)
 #define TIC_CTRL_IRQ_EN		BIT(0)
 #define TIC_CLEAR_ALL		BIT(0)
@@ -672,7 +671,7 @@ static void tic_irq_disable(void *data)
 static int tic_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	unsigned int irq, rev;
+	unsigned int irq;
 	struct tic *tic;
 	u32 val, freq;
 	int ret;
@@ -689,8 +688,8 @@ static int tic_probe(struct platform_device *pdev)
 		return PTR_ERR(tic->base);
 
 	val = tic_read(tic, TIC_ID);
-	if (val != TIC_ID_TIC2)
-		return dev_err_probe(dev, -ENODEV, "ID %#010x, not TIC2\n",
+	if (val != TIC_ID_MAGIC)
+		return dev_err_probe(dev, -ENODEV, "ID %#010x, not a TIC\n",
 				     val);
 
 	val = tic_read(tic, TIC_INFO);
@@ -699,7 +698,6 @@ static int tic_probe(struct platform_device *pdev)
 	    FIELD_GET(TIC_INFO_FIFO_LOG2, val) > 12)
 		return dev_err_probe(dev, -ENODEV, "INFO %#010x\n", val);
 	tic->fifo_depth = 1U << FIELD_GET(TIC_INFO_FIFO_LOG2, val);
-	rev = FIELD_GET(TIC_INFO_REV, val);
 	tic->internal = tic_read(tic, TIC_INTERNAL) & GENMASK(tic->nch - 1, 0);
 
 	freq = tic_read(tic, TIC_FREQ);
@@ -757,9 +755,9 @@ static int tic_probe(struct platform_device *pdev)
 		return ret;
 
 	dev_info(dev,
-		 "ptp%d: %u channels (internal %#x), FIFO %u, %u Hz, revision %u\n",
+		 "ptp%d: %u channels (internal %#x), FIFO %u, %u Hz\n",
 		 ptp_clock_index(tic->ptp), tic->nch, tic->internal,
-		 tic->fifo_depth, freq, rev);
+		 tic->fifo_depth, freq);
 
 	return 0;
 }
