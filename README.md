@@ -51,6 +51,9 @@ Earlier versions were local branches of the public repo in checkouts on brie (ne
 | v3 | `tic-hub`, `~/src/de25-nano-debian-tichub` | v1 + the counter into the SMTG hubs' fabric counter input; EMAC1 routed to the FPGA (nothing attached) to get that input, with clocks, tie-offs and an MDIO loop; INFO version 2 | its own first stage (HPS configuration changed) |
 | v4 | `tic-irq`, `~/src/de25-nano-debian-ticirq` | v3 + an interrupt: level, FIFO not empty and IRQ_CTRL (0x2C) bit 0, on `fpga2hps_interrupt_irq1[0]` = GIC SPI 49; INFO version 3. Built 2026-11-15 (timing met; TIC clock setup +0.41 ns); **on derby since 2026-11-15**, interrupt verified | its own first stage: same HPS configuration as v3, but the image differs in a hash block tied to the compile; load flash and fabric together |
 
+v5 (2026-11-15) is the first version built from here: 17 channels on the header plan, the TIC2
+register map, 12 fake grounds, 3 soft UARTs; its own first stage and overlay (see `HANDOFF.md`).
+
 (v2 was v3 without EMAC1's clocks and tie-offs; built, never loaded.)
 
 Files: `fpga/src/tic.sv` (the block), `fpga/tcl/tic_fabric.tcl` (register bridge in
