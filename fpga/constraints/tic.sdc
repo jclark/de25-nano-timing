@@ -12,3 +12,5 @@ set_false_path -to   [get_registers {*u_tic|snap_ack_m1}]
 set_false_path -to   [get_registers {*u_tic|lock_m[0]}]
 set_false_path -from [get_registers {*u_tic|ts_f*}]
 set_false_path -from [get_registers {*u_tic|now_f[*]}]
+# The fake grounds are constant 0: no timing.
+set_false_path -to   [get_ports {jp1_gnd[*] jp2_gnd[*]}]
