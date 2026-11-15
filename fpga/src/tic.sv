@@ -5,38 +5,41 @@
 // Fast side (clk_f, 400 MHz from its own PLL): the counter; per channel a three-stage
 // synchroniser, rising-edge detect and a timestamp register. A captured timestamp is held until
 // the system side has taken it (toggle handshake); an edge that arrives while its channel is
-// still held is counted as missed.
+// still held is counted as missed. The counter also goes out (cnt_out) to the SMTG hubs.
 // System side (clk_s): takes held timestamps into a FIFO, one per clock, lowest channel first;
 // while the FIFO is full nothing is taken, so a full FIFO shows as missed edges, never as
 // wrong data.
 //
-// Interrupt: irq is a level, high while IRQ_CTRL's enable is set and the FIFO holds an event
-// (registered on clk_s). Reading EVT until it returns not valid lowers it.
+// Interrupt: irq is a level, high while CTRL[0] is set and the FIFO holds an event (registered
+// on clk_s). Reading EVT until it returns not valid lowers it.
 //
-// Registers (byte offsets, 32 bits, little endian):
-//   0x00 ID       ro  0x54494331 ("TIC1")
-//   0x04 INFO     ro  [7:0] NCH, [15:8] log2 FIFO depth, [23:16] version (2: the counter also
-//                     goes to the SMTG hubs' fabric counter input; 3: and IRQ_CTRL, irq)
-//   0x08 FREQ     ro  nominal counter frequency in Hz
-//   0x0C CTRL     rw  [NCH-1:0] channel enables; write bit 31 = 1: empty the FIFO and zero the
-//                     missed counts (bit 31 reads 0)
-//   0x10 STATUS   ro  [0] counter PLL locked, [15:8] FIFO level
-//   0x14 MISSED   ro  8-bit missed-edge count per channel, channel 0 in [7:0], saturating
-//   0x18 NOW_LO   ro  reading it takes a snapshot of the counter (the read waits for it) and
-//                     returns bits 31:0; NOW_HI then returns bits 63:32 of the same snapshot
-//   0x1C NOW_HI   ro
-//   0x20 EVT      ro  reading it takes the oldest event off the FIFO: [31] valid (0: FIFO was
-//                     empty), [7:0] channel; EVT_LO and EVT_HI then hold its timestamp
-//   0x24 EVT_LO   ro
-//   0x28 EVT_HI   ro
-//   0x2C IRQ_CTRL rw  [0] interrupt enable (0 after reset)
+// Registers (byte offsets, 32 bits, little endian; every access one 32-bit word):
+//   0x00 ID        ro  0x54494332 ("TIC2")
+//   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth, [23:16] revision
+//   0x08 FREQ      ro  nominal counter frequency in Hz
+//   0x0C STATUS    ro  [0] counter PLL locked, [15:8] FIFO level
+//   0x10 CTRL      rw  [0] interrupt enable
+//   0x14 CLEAR     wo  write 1 in [0]: empty the FIFO and zero every missed count (reads 0)
+//   0x18 ENABLE    rw  [NCH-1:0] channel enables
+//   0x1C INTERNAL  ro  bit n: channel n is internal, not on a header
+//   0x20 NOW_LO    ro  reading it takes a snapshot of the counter (the read waits for it) and
+//                      returns bits 31:0; NOW_HI then returns bits 63:32 of the same snapshot
+//   0x24 NOW_HI    ro
+//   0x28 EVT       ro  reading it takes the oldest event off the FIFO: [31] valid (0: FIFO was
+//                      empty), [7:0] channel; EVT_LO and EVT_HI then hold its timestamp
+//   0x2C EVT_LO    ro
+//   0x30 EVT_HI    ro
+//   0x40+4k MISSED[k] ro  missed-edge counts of channels 4k..4k+3, 8 bits each, lowest channel
+//                      in [7:0], wrapping
+//   other offsets read 0.
 // A timestamp is the counter value two to three fast clocks after the edge reached the
 // synchroniser: a constant delay, the same on every channel.
 /* verilator lint_off UNUSEDSIGNAL */  // address[1:0], most write data bits, now_s[31:0]
 module tic #(
-    parameter int NCH = 4,
+    parameter int NCH = 17,
     parameter int FIFO_AW = 6,
-    parameter int FREQ_HZ = 400_000_000
+    parameter int FREQ_HZ = 400_000_000,
+    parameter logic [31:0] INTERNAL = 32'h0001_0000
 ) (
     // System side
     input  logic            clk_s,
@@ -56,7 +59,9 @@ module tic #(
     output logic [63:0]     cnt_out,          // the counter, on clk_f, for the SMTG hubs
     output logic            irq               // on clk_s: enabled and the FIFO not empty
 );
-    localparam int VERSION = 3;
+    localparam int REVISION = 1;
+    localparam int MW = (NCH + 3) / 4;        // MISSED words
+    initial assert (NCH >= 1 && NCH <= 32) else $fatal(1, "NCH must be 1 to 32");
     localparam int CW = (NCH > 1) ? $clog2(NCH) : 1;
 
     // ---------------------------------------------------------------- fast side
@@ -142,14 +147,21 @@ module tic #(
     logic [31:0] rdata;
     logic [63:0] evt_ts, now_s;
     logic        snap_busy;
-    logic        clear;
     logic        irq_en;
 
     wire [5:0] reg_i = avs_address[7:2];
-    wire rd_now = avs_read && reg_i == 6'h06;
-    wire rd_evt = avs_read && reg_i == 6'h08;
+    localparam logic [5:0] R_ID = 6'h00, R_INFO = 6'h01, R_FREQ = 6'h02, R_STATUS = 6'h03,
+        R_CTRL = 6'h04, R_CLEAR = 6'h05, R_ENABLE = 6'h06, R_INTERNAL = 6'h07,
+        R_NOW_LO = 6'h08, R_NOW_HI = 6'h09, R_EVT = 6'h0a, R_EVT_LO = 6'h0b, R_EVT_HI = 6'h0c,
+        R_MISSED = 6'h10;                 // R_MISSED + k, k < 8
+    wire rd_now = avs_read && reg_i == R_NOW_LO;
+    wire rd_evt = avs_read && reg_i == R_EVT;
+    wire clear  = avs_write && reg_i == R_CLEAR && avs_byteenable[0] && avs_writedata[0];
     assign avs_waitrequest = rd_now && !(snap_busy && snap_ack_s == snap_req_s);
-    assign clear = avs_write && reg_i == 6'h03 && avs_byteenable[3] && avs_writedata[31];
+
+    // ENABLE written byte by byte as the byte enables say.
+    logic [31:0] en_mask;
+    always_comb for (int b = 0; b < 4; b++) en_mask[8*b +: 8] = {8{avs_byteenable[b]}};
 
     always_ff @(posedge clk_s) begin
         // Take one waiting timestamp per clock (ts_f is stable: it is not changed again
@@ -174,11 +186,11 @@ module tic #(
         if (!rst_s_n) begin
             wp <= '0; rp <= '0;
             en_s <= '0;
+            irq_en <= 1'b0;
+            irq <= 1'b0;
             snap_busy <= 1'b0;
             avs_readdatavalid <= 1'b0;
             evt_ts <= '0; now_s <= '0;
-            irq_en <= 1'b0;
-            irq <= 1'b0;
             for (int i = 0; i < NCH; i++) missed[i] <= '0;
         end else begin
             if (take && !full) wp <= wp + 1'b1;
@@ -186,41 +198,47 @@ module tic #(
                 evt_ts <= fifo_mem[rp[FIFO_AW-1:0]][63:0];
                 rp <= rp + 1'b1;
             end
-            if (avs_write && reg_i == 6'h03 && avs_byteenable[0])
-                en_s <= avs_writedata[NCH-1:0];
-            if (avs_write && reg_i == 6'h0b && avs_byteenable[0])
+            if (avs_write && reg_i == R_CTRL && avs_byteenable[0])
                 irq_en <= avs_writedata[0];
-            irq <= irq_en && !empty;
+            if (avs_write && reg_i == R_ENABLE)
+                en_s <= NCH'((32'(en_s) & ~en_mask) | (avs_writedata & en_mask));
             for (int i = 0; i < NCH; i++)
-                if (miss_s[i] != miss_m2[i] && missed[i] != 8'hff) missed[i] <= missed[i] + 1'b1;
+                if (miss_s[i] != miss_m2[i]) missed[i] <= missed[i] + 1'b1;   // wraps
             if (clear) begin
                 rp <= wp + {{FIFO_AW{1'b0}}, take && !full};
                 for (int i = 0; i < NCH; i++) missed[i] <= '0;
             end
+            irq <= irq_en && !empty;
         end
     end
 
     // Read data, registered with avs_readdatavalid one clock after the read is accepted.
-    logic [31:0] missed_w;
+    logic [31:0] missed_w [MW];
     always_comb begin
-        missed_w = '0;
-        for (int i = 0; i < NCH && i < 4; i++) missed_w[8*i +: 8] = missed[i];
+        for (int k = 0; k < MW; k++) begin
+            missed_w[k] = '0;
+            for (int j = 0; j < 4; j++)
+                if (4 * k + j < NCH) missed_w[k][8*j +: 8] = missed[4 * k + j];
+        end
     end
     always_comb begin
-        unique case (reg_i)
-            6'h00: rdata = 32'h5449_4331;
-            6'h01: rdata = {8'd0, 8'(VERSION), 8'(FIFO_AW), 8'(NCH)};
-            6'h02: rdata = 32'(FREQ_HZ);
-            6'h03: rdata = 32'(en_s);
-            6'h04: rdata = {16'd0, 8'(level), 7'd0, lock_m[1]};
-            6'h05: rdata = missed_w;
-            6'h06: rdata = now_f[31:0];      // valid when the read completes (see waitrequest)
-            6'h07: rdata = now_s[63:32];
-            6'h08: rdata = empty ? 32'd0 : {1'b1, 23'd0, 8'(fifo_mem[rp[FIFO_AW-1:0]][CW+63:64])};
-            6'h09: rdata = evt_ts[31:0];
-            6'h0a: rdata = evt_ts[63:32];
-            6'h0b: rdata = {31'd0, irq_en};
-            default: rdata = 32'd0;
+        rdata = 32'd0;
+        case (reg_i)
+            R_ID:       rdata = 32'h5449_4332;
+            R_INFO:     rdata = {8'd0, 8'(REVISION), 8'(FIFO_AW), 8'(NCH)};
+            R_FREQ:     rdata = 32'(FREQ_HZ);
+            R_STATUS:   rdata = {16'd0, 8'(level), 7'd0, lock_m[1]};
+            R_CTRL:     rdata = {31'd0, irq_en};
+            R_ENABLE:   rdata = 32'(en_s);
+            R_INTERNAL: rdata = INTERNAL & 32'((64'd1 << NCH) - 1);
+            R_NOW_LO:   rdata = now_f[31:0];  // valid when the read completes (see waitrequest)
+            R_NOW_HI:   rdata = now_s[63:32];
+            R_EVT:      rdata = empty ? 32'd0 : {1'b1, 23'd0, 8'(fifo_mem[rp[FIFO_AW-1:0]][CW+63:64])};
+            R_EVT_LO:   rdata = evt_ts[31:0];
+            R_EVT_HI:   rdata = evt_ts[63:32];
+            default:
+                for (int k = 0; k < MW; k++)
+                    if (reg_i == R_MISSED + 6'(k)) rdata = missed_w[k];
         endcase
     end
 endmodule

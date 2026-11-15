@@ -1,0 +1,16 @@
+
+/*
+ * Time interval counter (TIC2), added by the TIC's build (de25-nano-notes, tic/fpga/overlay).
+ * Registers on the lightweight HPS-to-FPGA bridge; interrupt on fpga2hps_interrupt_irq1[0] =
+ * GIC SPI 49, level. The cross-timestamp uses EMAC1's SMTG hub: EMAC1 is routed to the FPGA
+ * only for that and stays disabled for stmmac; the driver takes its clock and resets.
+ * Node as the driver (ptp_de25_tic) expects it; see tic/DRIVER.md.
+ */
+&{/soc@0} {
+	tic@20011000 {
+		compatible = "jclark,de25-nano-tic2";
+		reg = <0x20011000 0x100>;
+		interrupts = <0 49 4>;	/* GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH */
+		jclark,smtg-hub = <&gmac1>;
+	};
+};

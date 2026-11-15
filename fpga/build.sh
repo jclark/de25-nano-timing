@@ -41,6 +41,9 @@ if [ ! -e "$design/src/tic.sv" ]; then
     (cd "$design" && "$base/fpga/q" "$base/fpga/apply.sh" .)
     (cd "$design" && "$base/fpga/q" "$base/work/tic/apply.sh" .)
 fi
+# The TIC's device tree nodes go into the base checkout's overlay source (once).
+dtso=$base/fpga/overlay/de25-nano-fabric.dtso.in
+grep -q 'jclark,de25-nano-tic2' "$dtso" || cat "$here/overlay/tic.dtso" >> "$dtso"
 # The base build skips its own apply step (it finds its changes there) and compiles.
 "$base/fpga/build.sh"
 cp "$base/out/fpga/"* "$out/"
