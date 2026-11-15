@@ -11,7 +11,7 @@
 		compatible = "jclark,de25-nano-tic2";
 		reg = <0x20011000 0x100>;
 		interrupts = <0 49 4>;	/* GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH */
-		jclark,smtg-hub = <&gmac1>;
+		jclark,smtg-mac = <&gmac1>;
 	};
 };
 
