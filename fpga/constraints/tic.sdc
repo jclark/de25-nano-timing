@@ -14,3 +14,6 @@ set_false_path -from [get_registers {*u_tic|ts_f*}]
 set_false_path -from [get_registers {*u_tic|now_f[*]}]
 # The fake grounds are constant 0: no timing.
 set_false_path -to   [get_ports {jp1_gnd[*] jp2_gnd[*]}]
+# The soft UARTs' serial lines are asynchronous (115200 baud and the like): no timing.
+set_false_path -to   [get_ports {jp1_26_uart1_tx jp2_8_uart2_tx jp2_26_uart3_tx}]
+set_false_path -from [get_ports {jp1_28_uart1_rx jp2_10_uart2_rx jp2_28_uart3_rx}]
