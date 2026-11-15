@@ -9,8 +9,11 @@
  * high while the FIFO holds an event. Each channel is an external timestamp
  * (extts) channel of the clock. There is no network interface.
  *
- * The time of the clock is a timecounter over the TIC counter, so settime,
- * adjtime and adjfine are done in software; the counter itself never changes.
+ * The time of the clock is kept in software as an anchor (a counter value and
+ * the time at that value) and a rate, so settime, adjtime and adjfine never
+ * change the counter itself. The conversion uses a 128-bit product, so it does
+ * not overflow however long ago the anchor was set, and nothing has to read
+ * the counter periodically.
  *
  * Cross timestamps (PTP_SYS_OFFSET_PRECISE) come from the SMTG hub of an HPS
  * Ethernet MAC (Synopsys XGMAC) that is otherwise unused. The fabric feeds the
@@ -18,20 +21,21 @@
  * GPO0 output going high) makes a hub capture both the HPS system counter
  * (the ARM generic timer's counter) and the fabric counter. The hub's
  * registers are read over that MAC's own MDIO interface, at port 0x15. The
- * MAC is named by the "jclark,smtg-hub" phandle; it must be disabled in the
- * device tree, and this driver takes it out of reset and holds its clock.
+ * MAC is named by the "jclark,smtg-mac" phandle. Its node must be disabled,
+ * so that stmmac does not bind to it; this driver takes the MAC's clocks,
+ * takes it out of reset, and uses only its MDIO and GPIO registers.
  */
 
 #include <linux/bitfield.h>
 #include <linux/bits.h>
 #include <linux/cleanup.h>
 #include <linux/clk.h>
-#include <linux/clocksource.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -40,7 +44,6 @@
 #include <linux/ptp_clock_kernel.h>
 #include <linux/reset.h>
 #include <linux/spinlock.h>
-#include <linux/timecounter.h>
 #include <linux/timekeeping.h>
 
 #include <clocksource/arm_arch_timer.h>
@@ -81,13 +84,10 @@
 #define TIC_EVT_DELAY		2
 
 /*
- * The timecounter must be read more often than the counter takes to make
- * cycles * mult overflow 64 bits. A larger mult gives adjfine a finer step:
- * at 400 MHz, choosing mult and shift for 20 s gives shift 29, a step of
- * 0.75 ppb, and overflow after about 34 s. Read it every 5 s.
+ * Nanoseconds = counts * mult >> TIC_SHIFT. At 400 MHz, mult is 2.5 << 32, and
+ * one step of mult is 0.09 ppb.
  */
-#define TIC_TC_MAXSEC		20
-#define TIC_TC_PERIOD		(5 * HZ)
+#define TIC_SHIFT		32
 
 /* XGMAC registers used for the SMTG hub (see dwxgmac2.h, stmmac_mdio.c). */
 #define XGMAC_VERSION		0x110
@@ -128,14 +128,15 @@ struct tic {
 	struct ptp_clock *ptp;
 
 	/*
-	 * lock protects the timecounter and the counter snapshot (NOW_LO then
+	 * lock protects the anchor and rate, the counter snapshot (NOW_LO then
 	 * NOW_HI), the channel enables and the missed-edge bookkeeping. The
 	 * interrupt handler takes it.
 	 */
 	spinlock_t lock;
-	struct cyclecounter cc;
-	struct timecounter tc;
-	u32 base_mult;
+	u64 anchor_cyc;
+	u64 anchor_ns;
+	u64 mult;
+	u64 base_mult;
 	u32 enabled;
 	u8 missed[TIC_MAX_CHANNELS];
 
@@ -167,21 +168,29 @@ static u64 tic_now(struct tic *tic, struct ptp_system_timestamp *sts)
 	return (u64)hi << 32 | lo;
 }
 
-static u64 tic_cc_read(struct cyclecounter *cc)
+/* Called with tic->lock held. The counter does not wrap (1462 years). */
+static u64 tic_cyc2ns(struct tic *tic, u64 cyc)
 {
-	struct tic *tic = container_of(cc, struct tic, cc);
+	if (cyc >= tic->anchor_cyc)
+		return tic->anchor_ns + mul_u64_u64_shr(cyc - tic->anchor_cyc,
+							tic->mult, TIC_SHIFT);
 
-	return tic_now(tic, NULL);
+	return tic->anchor_ns - mul_u64_u64_shr(tic->anchor_cyc - cyc,
+						tic->mult, TIC_SHIFT);
 }
 
 static int tic_adjfine(struct ptp_clock_info *info, long scaled_ppm)
 {
 	struct tic *tic = container_of(info, struct tic, info);
 	unsigned long flags;
+	u64 now;
 
+	/* Move the anchor to now, so that the new rate applies from now. */
 	spin_lock_irqsave(&tic->lock, flags);
-	timecounter_read(&tic->tc);
-	tic->cc.mult = adjust_by_scaled_ppm(tic->base_mult, scaled_ppm);
+	now = tic_now(tic, NULL);
+	tic->anchor_ns = tic_cyc2ns(tic, now);
+	tic->anchor_cyc = now;
+	tic->mult = adjust_by_scaled_ppm(tic->base_mult, scaled_ppm);
 	spin_unlock_irqrestore(&tic->lock, flags);
 
 	return 0;
@@ -193,7 +202,7 @@ static int tic_adjtime(struct ptp_clock_info *info, s64 delta)
 	unsigned long flags;
 
 	spin_lock_irqsave(&tic->lock, flags);
-	timecounter_adjtime(&tic->tc, delta);
+	tic->anchor_ns += delta;
 	spin_unlock_irqrestore(&tic->lock, flags);
 
 	return 0;
@@ -207,7 +216,7 @@ static int tic_gettimex64(struct ptp_clock_info *info, struct timespec64 *ts,
 	u64 ns;
 
 	spin_lock_irqsave(&tic->lock, flags);
-	ns = timecounter_cyc2time(&tic->tc, tic_now(tic, sts));
+	ns = tic_cyc2ns(tic, tic_now(tic, sts));
 	spin_unlock_irqrestore(&tic->lock, flags);
 
 	*ts = ns_to_timespec64(ns);
@@ -222,7 +231,8 @@ static int tic_settime64(struct ptp_clock_info *info,
 	unsigned long flags;
 
 	spin_lock_irqsave(&tic->lock, flags);
-	timecounter_init(&tic->tc, &tic->cc, timespec64_to_ns(ts));
+	tic->anchor_cyc = tic_now(tic, NULL);
+	tic->anchor_ns = timespec64_to_ns(ts);
 	spin_unlock_irqrestore(&tic->lock, flags);
 
 	return 0;
@@ -315,7 +325,7 @@ static irqreturn_t tic_irq(int irq, void *data)
 
 		cyc = ((u64)hi << 32 | lo) - TIC_EVT_DELAY;
 		event.index = ch;
-		event.timestamp = timecounter_cyc2time(&tic->tc, cyc);
+		event.timestamp = tic_cyc2ns(tic, cyc);
 		ptp_clock_event(tic->ptp, &event);
 	}
 
@@ -325,18 +335,6 @@ static irqreturn_t tic_irq(int irq, void *data)
 	spin_unlock(&tic->lock);
 
 	return ret;
-}
-
-static long tic_do_aux_work(struct ptp_clock_info *info)
-{
-	struct tic *tic = container_of(info, struct tic, info);
-	unsigned long flags;
-
-	spin_lock_irqsave(&tic->lock, flags);
-	timecounter_read(&tic->tc);
-	spin_unlock_irqrestore(&tic->lock, flags);
-
-	return TIC_TC_PERIOD;
 }
 
 /* SMTG hub */
@@ -459,7 +457,7 @@ static int tic_hub_capture(struct tic *tic, struct tic_xtstamp *xt)
 	}
 
 	spin_lock_irqsave(&tic->lock, flags);
-	xt->device = ns_to_ktime(timecounter_cyc2time(&tic->tc, tic_cap));
+	xt->device = ns_to_ktime(tic_cyc2ns(tic, tic_cap));
 	spin_unlock_irqrestore(&tic->lock, flags);
 
 	xt->system = (struct system_counterval_t) {
@@ -515,6 +513,28 @@ static void tic_hub_clk_put(void *data)
 	clk_put(clk);
 }
 
+/* Take one of the MAC's clocks, so that clk_disable_unused leaves it on. */
+static int tic_hub_clk_get(struct device *dev, struct device_node *np,
+			   const char *name)
+{
+	struct clk *clk;
+	int ret;
+
+	clk = of_clk_get_by_name(np, name);
+	if (IS_ERR(clk))
+		return dev_err_probe(dev, PTR_ERR(clk),
+				     "SMTG MAC %pOF: no %s clock\n", np, name);
+	ret = clk_prepare_enable(clk);
+	if (ret) {
+		clk_put(clk);
+		return dev_err_probe(dev, ret,
+				     "SMTG MAC %pOF: %s clock enable failed\n",
+				     np, name);
+	}
+
+	return devm_add_action_or_reset(dev, tic_hub_clk_put, clk);
+}
+
 static void tic_hub_reset_put(void *data)
 {
 	struct reset_control *rst = data;
@@ -527,23 +547,22 @@ static int tic_hub_probe(struct tic *tic)
 {
 	struct device *dev = tic->dev;
 	struct device_node *np __free(device_node) =
-		of_parse_phandle(dev->of_node, "jclark,smtg-hub", 0);
+		of_parse_phandle(dev->of_node, "jclark,smtg-mac", 0);
 	struct reset_control *rst;
 	struct tic_hub *hub;
 	struct resource res;
-	struct clk *clk;
 	u32 val;
 	int ret;
 
 	if (!np) {
-		dev_info(dev, "no SMTG hub: no cross timestamps\n");
+		dev_info(dev, "no SMTG MAC: no cross timestamps\n");
 		return 0;
 	}
 
 	/* An enabled MAC belongs to its own driver. */
 	if (of_device_is_available(np))
 		return dev_err_probe(dev, -EBUSY,
-				     "SMTG hub %pOF: the MAC is enabled\n", np);
+				     "SMTG MAC %pOF is enabled\n", np);
 
 	hub = devm_kzalloc(dev, sizeof(*hub), GFP_KERNEL);
 	if (!hub)
@@ -554,7 +573,7 @@ static int tic_hub_probe(struct tic *tic)
 
 	ret = of_address_to_resource(np, 0, &res);
 	if (ret)
-		return dev_err_probe(dev, ret, "SMTG hub %pOF: no registers\n",
+		return dev_err_probe(dev, ret, "SMTG MAC %pOF: no registers\n",
 				     np);
 	hub->base = devm_ioremap_resource(dev, &res);
 	if (IS_ERR(hub->base))
@@ -564,35 +583,27 @@ static int tic_hub_probe(struct tic *tic)
 	of_property_read_u32(np, "snps,clk-csr", &val);
 	if (val > FIELD_MAX(XGMAC_MDIO_DATA_CR))
 		return dev_err_probe(dev, -EINVAL,
-				     "SMTG hub %pOF: snps,clk-csr %u\n",
+				     "SMTG MAC %pOF: snps,clk-csr %u\n",
 				     np, val);
 	hub->mdio_cr = val;
 
-	/* The clock first, then out of reset. */
-	clk = of_clk_get_by_name(np, "stmmaceth");
-	if (IS_ERR(clk))
-		return dev_err_probe(dev, PTR_ERR(clk),
-				     "SMTG hub %pOF: no clock\n", np);
-	ret = clk_prepare_enable(clk);
-	if (ret) {
-		clk_put(clk);
-		return dev_err_probe(dev, ret,
-				     "SMTG hub %pOF: clock enable failed\n",
-				     np);
-	}
-	ret = devm_add_action_or_reset(dev, tic_hub_clk_put, clk);
+	/* The clocks first, then out of reset. */
+	ret = tic_hub_clk_get(dev, np, "stmmaceth");
+	if (ret)
+		return ret;
+	ret = tic_hub_clk_get(dev, np, "ptp_ref");
 	if (ret)
 		return ret;
 
 	rst = of_reset_control_array_get_exclusive(np);
 	if (IS_ERR(rst))
 		return dev_err_probe(dev, PTR_ERR(rst),
-				     "SMTG hub %pOF: no resets\n", np);
+				     "SMTG MAC %pOF: no resets\n", np);
 	ret = reset_control_deassert(rst);
 	if (ret) {
 		reset_control_put(rst);
 		return dev_err_probe(dev, ret,
-				     "SMTG hub %pOF: reset release failed\n",
+				     "SMTG MAC %pOF: reset release failed\n",
 				     np);
 	}
 	ret = devm_add_action_or_reset(dev, tic_hub_reset_put, rst);
@@ -604,7 +615,7 @@ static int tic_hub_probe(struct tic *tic)
 	val = readl(hub->base + XGMAC_VERSION);
 	if (FIELD_GET(XGMAC_VERSION_SNPSVER, val) < XGMAC_CORE_2_20)
 		return dev_err_probe(dev, -ENODEV,
-				     "SMTG hub %pOF: XGMAC version %#x\n",
+				     "SMTG MAC %pOF: XGMAC version %#x\n",
 				     np, val);
 	val = readl(hub->base + XGMAC_MDIO_C22P);
 	writel(val | BIT(SMTG_PORT), hub->base + XGMAC_MDIO_C22P);
@@ -627,26 +638,35 @@ static const struct ptp_clock_info tic_info = {
 	.gettimex64		= tic_gettimex64,
 	.settime64		= tic_settime64,
 	.enable			= tic_enable,
-	.do_aux_work		= tic_do_aux_work,
 };
+
+static void tic_disable_channels(struct tic *tic)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&tic->lock, flags);
+	tic->enabled = 0;
+	tic_write(tic, TIC_ENABLE, 0);
+	spin_unlock_irqrestore(&tic->lock, flags);
+}
 
 static void tic_ptp_unregister(void *data)
 {
 	struct tic *tic = data;
 
 	ptp_clock_unregister(tic->ptp);
+	/*
+	 * Until ptp_clock_unregister() has removed the character device, an
+	 * ioctl could still enable a channel, so disable them all after it.
+	 */
+	tic_disable_channels(tic);
 }
 
 static void tic_irq_disable(void *data)
 {
 	struct tic *tic = data;
-	unsigned long flags;
 
-	spin_lock_irqsave(&tic->lock, flags);
 	tic_write(tic, TIC_CTRL, 0);
-	tic->enabled = 0;
-	tic_write(tic, TIC_ENABLE, 0);
-	spin_unlock_irqrestore(&tic->lock, flags);
 }
 
 static int tic_probe(struct platform_device *pdev)
@@ -654,7 +674,7 @@ static int tic_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	unsigned int irq, rev;
 	struct tic *tic;
-	u32 val, freq, mult, shift;
+	u32 val, freq;
 	int ret;
 
 	tic = devm_kzalloc(dev, sizeof(*tic), GFP_KERNEL);
@@ -696,14 +716,11 @@ static int tic_probe(struct platform_device *pdev)
 	tic_write(tic, TIC_ENABLE, 0);
 	tic_write(tic, TIC_CLEAR, TIC_CLEAR_ALL);
 
-	clocks_calc_mult_shift(&mult, &shift, freq, NSEC_PER_SEC,
-			       TIC_TC_MAXSEC);
-	tic->base_mult = mult;
-	tic->cc.read = tic_cc_read;
-	tic->cc.mask = CYCLECOUNTER_MASK(64);
-	tic->cc.mult = mult;
-	tic->cc.shift = shift;
-	timecounter_init(&tic->tc, &tic->cc, ktime_get_real_ns());
+	tic->base_mult = div_u64(((u64)NSEC_PER_SEC << TIC_SHIFT) + freq / 2,
+				 freq);
+	tic->mult = tic->base_mult;
+	tic->anchor_cyc = tic_now(tic, NULL);
+	tic->anchor_ns = ktime_get_real_ns();
 
 	ret = tic_hub_probe(tic);
 	if (ret)
@@ -713,9 +730,6 @@ static int tic_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return ret;
 	irq = ret;
-	ret = devm_request_irq(dev, irq, tic_irq, 0, dev_name(dev), tic);
-	if (ret)
-		return dev_err_probe(dev, ret, "request IRQ %u\n", irq);
 
 	tic->info.n_ext_ts = tic->nch;
 	tic->ptp = ptp_clock_register(&tic->info, dev);
@@ -729,15 +743,18 @@ static int tic_probe(struct platform_device *pdev)
 		return ret;
 
 	/*
-	 * The handler uses tic->ptp, so enable the interrupt only now, and
-	 * disable it before the clock is unregistered.
+	 * The handler uses tic->ptp. Requesting the interrupt after the clock
+	 * is registered means that free_irq(), which waits for a running
+	 * handler, comes before the clock is unregistered.
 	 */
+	ret = devm_request_irq(dev, irq, tic_irq, 0, dev_name(dev), tic);
+	if (ret)
+		return dev_err_probe(dev, ret, "request IRQ %u\n", irq);
+
 	tic_write(tic, TIC_CTRL, TIC_CTRL_IRQ_EN);
 	ret = devm_add_action_or_reset(dev, tic_irq_disable, tic);
 	if (ret)
 		return ret;
-
-	ptp_schedule_worker(tic->ptp, TIC_TC_PERIOD);
 
 	dev_info(dev,
 		 "ptp%d: %u channels (internal %#x), FIFO %u, %u Hz, revision %u\n",

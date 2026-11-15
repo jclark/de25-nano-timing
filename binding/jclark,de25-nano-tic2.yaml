@@ -29,13 +29,14 @@ properties:
   interrupts:
     maxItems: 1
 
-  jclark,smtg-hub:
+  jclark,smtg-mac:
     $ref: /schemas/types.yaml#/definitions/phandle
     description:
-      An HPS Ethernet MAC whose SMTG hub is used to cross-timestamp the
-      TIC counter with the HPS system counter. The MAC must be otherwise
-      unused, with its node disabled. Without this property there are no
-      cross timestamps.
+      The HPS Ethernet MAC whose SMTG hub has its fabric counter input
+      driven by this TIC's counter. On a trigger from that MAC, the hub
+      captures the TIC counter and the HPS system counter together. The
+      hub is reached through the MAC's own registers, so using it needs
+      the clocks and resets given in the MAC's node.
 
 required:
   - compatible
@@ -52,5 +53,5 @@ examples:
         compatible = "jclark,de25-nano-tic2";
         reg = <0x20011000 0x100>;
         interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
-        jclark,smtg-hub = <&gmac1>;
+        jclark,smtg-mac = <&gmac1>;
     };
