@@ -82,11 +82,12 @@
 
 /*
  * The timecounter must be read more often than the counter takes to make
- * cycles * mult overflow 64 bits. Choose mult and shift for 60 s and read it
- * every 10 s.
+ * cycles * mult overflow 64 bits. A larger mult gives adjfine a finer step:
+ * at 400 MHz, choosing mult and shift for 20 s gives shift 29, a step of
+ * 0.75 ppb, and overflow after about 34 s. Read it every 5 s.
  */
-#define TIC_TC_MAXSEC		60
-#define TIC_TC_PERIOD		(10 * HZ)
+#define TIC_TC_MAXSEC		20
+#define TIC_TC_PERIOD		(5 * HZ)
 
 /* XGMAC registers used for the SMTG hub (see dwxgmac2.h, stmmac_mdio.c). */
 #define XGMAC_VERSION		0x110
@@ -401,10 +402,14 @@ static void tic_hub_gpo0(struct tic_hub *hub, bool high)
 	readl(hub->base + XGMAC_GPIO_STATUS);
 }
 
-static int tic_hub_get_time(ktime_t *device, struct system_counterval_t *system,
-			    void *ctx)
+struct tic_xtstamp {
+	ktime_t device;
+	struct system_counterval_t system;
+};
+
+/* Trigger the hub and read its captures. */
+static int tic_hub_capture(struct tic *tic, struct tic_xtstamp *xt)
 {
-	struct tic *tic = ctx;
 	struct tic_hub *hub = tic->hub;
 	u64 sys0, sys1, sys_cap, tic0, tic1, tic_cap;
 	unsigned long flags;
@@ -454,13 +459,24 @@ static int tic_hub_get_time(ktime_t *device, struct system_counterval_t *system,
 	}
 
 	spin_lock_irqsave(&tic->lock, flags);
-	*device = ns_to_ktime(timecounter_cyc2time(&tic->tc, tic_cap));
+	xt->device = ns_to_ktime(timecounter_cyc2time(&tic->tc, tic_cap));
 	spin_unlock_irqrestore(&tic->lock, flags);
 
-	*system = (struct system_counterval_t) {
+	xt->system = (struct system_counterval_t) {
 		.cycles = sys_cap,
 		.cs_id = CSID_ARM_ARCH_COUNTER,
 	};
+
+	return 0;
+}
+
+static int tic_xtstamp_get_time(ktime_t *device,
+				struct system_counterval_t *system, void *ctx)
+{
+	struct tic_xtstamp *xt = ctx;
+
+	*device = xt->device;
+	*system = xt->system;
 
 	return 0;
 }
@@ -470,15 +486,25 @@ static int tic_getcrosststamp(struct ptp_clock_info *info,
 {
 	struct tic *tic = container_of(info, struct tic, info);
 	struct system_time_snapshot snap;
+	struct tic_xtstamp xt;
+	int ret;
 
 	/*
-	 * The MDIO reads take a few hundred microseconds, so the timekeeper
-	 * may start a new interval before the capture is converted. A
-	 * snapshot from before the trigger lets the core interpolate.
+	 * The MDIO reads take a few hundred microseconds, which is too long
+	 * to do inside get_device_system_crosststamp(): a timekeeper update
+	 * in that time would make it call back again, and trigger again. So
+	 * capture first. If the timekeeper has started a new interval since
+	 * the capture, the core interpolates back to it from the snapshot
+	 * taken before the trigger.
 	 */
 	ktime_get_snapshot_id(cts->clock_id, &snap);
 
-	return get_device_system_crosststamp(tic_hub_get_time, tic, &snap, cts);
+	ret = tic_hub_capture(tic, &xt);
+	if (ret)
+		return ret;
+
+	return get_device_system_crosststamp(tic_xtstamp_get_time, &xt, &snap,
+					     cts);
 }
 
 static void tic_hub_clk_put(void *data)
@@ -500,7 +526,8 @@ static void tic_hub_reset_put(void *data)
 static int tic_hub_probe(struct tic *tic)
 {
 	struct device *dev = tic->dev;
-	struct device_node *np __free(device_node) = NULL;
+	struct device_node *np __free(device_node) =
+		of_parse_phandle(dev->of_node, "jclark,smtg-hub", 0);
 	struct reset_control *rst;
 	struct tic_hub *hub;
 	struct resource res;
@@ -508,7 +535,6 @@ static int tic_hub_probe(struct tic *tic)
 	u32 val;
 	int ret;
 
-	np = of_parse_phandle(dev->of_node, "jclark,smtg-hub", 0);
 	if (!np) {
 		dev_info(dev, "no SMTG hub: no cross timestamps\n");
 		return 0;
@@ -649,11 +675,11 @@ static int tic_probe(struct platform_device *pdev)
 
 	val = tic_read(tic, TIC_INFO);
 	tic->nch = FIELD_GET(TIC_INFO_NCH, val);
+	if (!tic->nch || tic->nch > TIC_MAX_CHANNELS ||
+	    FIELD_GET(TIC_INFO_FIFO_LOG2, val) > 12)
+		return dev_err_probe(dev, -ENODEV, "INFO %#010x\n", val);
 	tic->fifo_depth = 1U << FIELD_GET(TIC_INFO_FIFO_LOG2, val);
 	rev = FIELD_GET(TIC_INFO_REV, val);
-	if (!tic->nch || tic->nch > TIC_MAX_CHANNELS ||
-	    tic->fifo_depth > 4096)
-		return dev_err_probe(dev, -ENODEV, "INFO %#010x\n", val);
 	tic->internal = tic_read(tic, TIC_INTERNAL) & GENMASK(tic->nch - 1, 0);
 
 	freq = tic_read(tic, TIC_FREQ);
