@@ -43,6 +43,7 @@ source change.
 |---|---|---|---|
 | v1 | `tic`, `~/src/de25-nano-debian-tic` | the TIC, 4 channels | v0.1's first stage, no flash write |
 | v3 | `tic-hub`, `~/src/de25-nano-debian-tichub` | v1 + the counter into the SMTG hubs' fabric counter input; EMAC1 routed to the FPGA (nothing attached) to get that input, with clocks, tie-offs and an MDIO loop; INFO version 2 | its own first stage (HPS configuration changed) |
+| v4 | `tic-irq`, `~/src/de25-nano-debian-ticirq` | v3 + an interrupt: level, FIFO not empty and IRQ_CTRL (0x2C) bit 0, on `fpga2hps_interrupt_irq1[0]` = GIC SPI 49; INFO version 3. Built 2026-11-15 (timing met; TIC clock setup +0.41 ns), **not loaded** | its own first stage: same HPS configuration as v3, but the image differs in a hash block tied to the compile; load flash and fabric together |
 
 (v2 was v3 without EMAC1's clocks and tie-offs; built, never loaded.)
 
@@ -53,9 +54,10 @@ bridge in `fabric_subsys`), `tcl/tic_base.tcl` (PLL, export), `tcl/tic_hub.tcl` 
 `BRIDGE=` to the generated `ip/fabric_subsys/tic_bridge` to run through Altera's Avalon bridge);
 `tic-read.py` (reader), `hub-test.py` (v3: hub test).
 
-Checks: the Verilator bench gets every timestamp exactly (expected = fast clock edges before the
-edge + 2), FIFO full and missed counts, NOW, clear, and (v3) the hub counter copy equal to the
-counter on every clock; a deliberately wrong copy fails each check. v3 timing: TIC clock setup
+Checks: the Verilator bench gets every timestamp exactly (v4: reading on each interrupt) (expected = fast clock edges before the
+edge + 2), FIFO full and missed counts, NOW, clear, (v3) the hub counter copy equal to the
+counter on every clock, and (v4) the interrupt equal to enable and FIFO-not-empty of the clock
+before, on every clock; a deliberately wrong copy or interrupt fails the checks. v3 timing: TIC clock setup
 +0.64 ns at 400 MHz, hold +0.065 ns (the bus into the HPS's capture register).
 
 ## The board now (2026-11-14 evening)
@@ -86,8 +88,9 @@ counter on every clock; a deliberately wrong copy fails each check. v3 timing: T
 
 ## Next
 
-1. The driver (`DRIVER.md`). Decisions for jjc: a driver of its own in his kernel branch or an
-   out-of-tree module; how EMAC1 is described in the device tree.
+1. The driver (`DRIVER.md`), interrupt-driven (v4). Decisions for jjc: a driver of its own in
+   his kernel branch or an out-of-tree module; how EMAC1 is described in the device tree.
+   Loading v4 on derby (flash and card) needs his yes.
 2. More channels: the register map's enables and missed counts become arrays (simple; Verilator
    first). Pins and grounding as in `PCB.md`.
 3. Four-phase capture (about 0.6 ns steps), then the TDC (`TIMING-IDEAS.md` idea 2).
