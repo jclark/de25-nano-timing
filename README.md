@@ -43,7 +43,7 @@ source change.
 |---|---|---|---|
 | v1 | `tic`, `~/src/de25-nano-debian-tic` | the TIC, 4 channels | v0.1's first stage, no flash write |
 | v3 | `tic-hub`, `~/src/de25-nano-debian-tichub` | v1 + the counter into the SMTG hubs' fabric counter input; EMAC1 routed to the FPGA (nothing attached) to get that input, with clocks, tie-offs and an MDIO loop; INFO version 2 | its own first stage (HPS configuration changed) |
-| v4 | `tic-irq`, `~/src/de25-nano-debian-ticirq` | v3 + an interrupt: level, FIFO not empty and IRQ_CTRL (0x2C) bit 0, on `fpga2hps_interrupt_irq1[0]` = GIC SPI 49; INFO version 3. Built 2026-11-15 (timing met; TIC clock setup +0.41 ns), **not loaded** | its own first stage: same HPS configuration as v3, but the image differs in a hash block tied to the compile; load flash and fabric together |
+| v4 | `tic-irq`, `~/src/de25-nano-debian-ticirq` | v3 + an interrupt: level, FIFO not empty and IRQ_CTRL (0x2C) bit 0, on `fpga2hps_interrupt_irq1[0]` = GIC SPI 49; INFO version 3. Built 2026-11-15 (timing met; TIC clock setup +0.41 ns); **on derby since 2026-11-15**, interrupt verified | its own first stage: same HPS configuration as v3, but the image differs in a hash block tied to the compile; load flash and fabric together |
 
 (v2 was v3 without EMAC1's clocks and tie-offs; built, never loaded.)
 
@@ -60,18 +60,21 @@ counter on every clock, and (v4) the interrupt equal to enable and FIFO-not-empt
 before, on every clock; a deliberately wrong copy or interrupt fails the checks. v3 timing: TIC clock setup
 +0.64 ns at 400 MHz, hold +0.065 ns (the bus into the HPS's capture register).
 
-## The board now (2026-11-14 evening)
+## The board now (2026-11-15)
 
-- **Flash:** the v3 first stage (sha256 3a0fb64c2161..., first 2,527,232 bytes; the rest FF),
+- **Flash:** the v4 first stage (sha256 9abc2982831d..., first 2,527,232 bytes; the rest FF),
   written from Linux with `sudo flashcp -v` (`de25-fpga restore` refuses an image of that size).
-- **Card:** `/boot/firmware/fpga.rbf` = `fpga-tic3.rbf` (2a2a1429f6c2...); beside it
-  `fpga-tic1.rbf` (63dc579b...) and `fpga-before-tic.rbf` (v0.1, d0f8c153...), which do not match
-  this first stage.
+- **Card:** `/boot/firmware/fpga.rbf` = `fpga-tic4.rbf` (65d5ac110cf6...); beside it
+  `fpga-tic3.rbf` (2a2a1429f6c2...), `fpga-tic1.rbf` (63dc579b...) and `fpga-before-tic.rbf` (v0.1,
+  d0f8c153...), which do not match this first stage. Back to v3: flash `out/fpga/de25-nano.hps.rpd`
+  of the `tic-hub` worktree and copy `fpga-tic3.rbf` over `fpga.rbf`, power cycle.
+- **Interrupt verified** on derby: GIC SPI 49 follows the TIC's line (`DRIVER.md`).
 - **Running:** nothing TIC-related. After each boot EMAC1 is in reset; `hub-test.py --release`
   releases it until the next reboot. satpulse is not started at boot on purpose (jjc): start it
   with `sudo systemctl start satpulse@ttyS1`; the PHC's PPS output with
   `sudo satpulsetool sdp -o --chan 1 eth0`.
-- **Tools on derby:** `~/tic3/` (`tic-read.py`, `hub-test.py`, the v3 files); `~/rd.py` reads
+- **Tools on derby:** `~/tic3/` (`tic-read.py`, `hub-test.py`, the v3 files), `~/tic4/` (the v4
+  images, `irq-test.py`); `~/rd.py` reads
   single registers (`rd.py BASE OFFSET...`).
 - **Going back to v0.1:** `sudo flashcp -v /usr/lib/de25-nano/hps-first.rpd /dev/mtd0`, copy
   `fpga-before-tic.rbf` over `fpga.rbf`, power cycle (jjc's hands). Also in `hosts/derby.md`.
@@ -90,7 +93,7 @@ before, on every clock; a deliberately wrong copy or interrupt fails the checks.
 
 1. The driver (`DRIVER.md`), interrupt-driven (v4). Decisions for jjc: a driver of its own in
    his kernel branch or an out-of-tree module; how EMAC1 is described in the device tree.
-   Loading v4 on derby (flash and card) needs his yes.
+   v4 is on derby.
 2. More channels: the register map's enables and missed counts become arrays (simple; Verilator
    first). Pins and grounding as in `PCB.md`.
 3. Four-phase capture (about 0.6 ns steps), then the TDC (`TIMING-IDEAS.md` idea 2).
