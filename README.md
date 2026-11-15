@@ -7,6 +7,7 @@ Started 2026-11-14 (`TIMING-IDEAS.md` idea 2). Start here; the other files:
 | `RESULTS.md` | Measurements on derby, with commands and numbers |
 | `HUB.md` | The SMTG hub: hardware cross-timestamp of the TIC counter and the system counter |
 | `DRIVER.md` | The Linux driver: a stand-alone brief for a kernel session on cantal (hardware, registers, hub, measured facts, plan) |
+| `PINOUT.md` | The agreed header layout for the next build (JP1, JP2), not built yet |
 | `PCB.md` | Ideas for a receiver board on JP2 (pins, power, grounding, UARTs) |
 | `data/` | Logs from the runs in `RESULTS.md` |
 
