@@ -765,7 +765,7 @@ static int tic_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id tic_of_match[] = {
-	{ .compatible = "jclark,de25-nano-tic2" },
+	{ .compatible = "jclark,de25-nano-tic" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, tic_of_match);
