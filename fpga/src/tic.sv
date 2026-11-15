@@ -14,8 +14,8 @@
 // on clk_s). Reading EVT until it returns not valid lowers it.
 //
 // Registers (byte offsets, 32 bits, little endian; every access one 32-bit word):
-//   0x00 ID        ro  0x54494332 ("TIC2")
-//   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth, [23:16] revision
+//   0x00 ID        ro  0x54494300 ("TIC\0")
+//   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth; other bits 0
 //   0x08 FREQ      ro  nominal counter frequency in Hz
 //   0x0C STATUS    ro  [0] counter PLL locked, [15:8] FIFO level
 //   0x10 CTRL      rw  [0] interrupt enable
@@ -59,7 +59,6 @@ module tic #(
     output logic [63:0]     cnt_out,          // the counter, on clk_f, for the SMTG hubs
     output logic            irq               // on clk_s: enabled and the FIFO not empty
 );
-    localparam int REVISION = 1;
     localparam int MW = (NCH + 3) / 4;        // MISSED words
     initial assert (NCH >= 1 && NCH <= 32) else $fatal(1, "NCH must be 1 to 32");
     localparam int CW = (NCH > 1) ? $clog2(NCH) : 1;
@@ -224,8 +223,8 @@ module tic #(
     always_comb begin
         rdata = 32'd0;
         case (reg_i)
-            R_ID:       rdata = 32'h5449_4332;
-            R_INFO:     rdata = {8'd0, 8'(REVISION), 8'(FIFO_AW), 8'(NCH)};
+            R_ID:       rdata = 32'h5449_4300;
+            R_INFO:     rdata = {16'd0, 8'(FIFO_AW), 8'(NCH)};
             R_FREQ:     rdata = 32'(FREQ_HZ);
             R_STATUS:   rdata = {16'd0, 8'(level), 7'd0, lock_m[1]};
             R_CTRL:     rdata = {31'd0, irq_en};

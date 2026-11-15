@@ -192,8 +192,8 @@ module tb_tic;
         rst_s_n = 1;
         repeat (2) @(posedge clk_s);
 
-        rd(A_ID, d); if (d != 32'h54494332) fail($sformatf("ID %h", d));
-        rd(A_INFO, d); if (d[7:0] != NCH || d[15:8] != 6 || d[23:16] != 1) fail($sformatf("INFO %h", d));
+        rd(A_ID, d); if (d != 32'h54494300) fail($sformatf("ID %h", d));
+        rd(A_INFO, d); if (d != {16'd0, 8'd6, 8'(NCH)}) fail($sformatf("INFO %h", d));
         rd(A_CTRL, d); if (d != 0) fail($sformatf("CTRL %h after reset", d));
         rd(A_ENABLE, d); if (d != 0) fail($sformatf("ENABLE %h after reset", d));
         rd(A_INTERNAL, d); if (d != 32'h0001_0000) fail($sformatf("INTERNAL %h", d));
