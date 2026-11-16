@@ -1,6 +1,6 @@
 # Building it
 
-Two things are built: the FPGA core image with its package, and the kernel module. Both
+Two things are built, each with its package: the FPGA core image and the kernel module. Both
 are built against [de25-nano-debian](https://github.com/jclark/de25-nano-debian), which
 must be built first: this repository has no FPGA build of its own.
 
@@ -72,21 +72,45 @@ hub. Change `tic.sv` only with this passing.
 
 ## The kernel module
 
-The driver is one file, `kernel/driver/ptp_de25_tic.c`, built out of tree against the
-build tree of the kernel that the board runs:
+```mermaid
+flowchart LR
+  k(["The build tree of<br/>the board's kernel"]) --> m["Build the module<br/>kernel/build.sh"]
+  d(["kernel/driver/"]) --> m
+  m --> o1[/"ptp_de25_tic.ko"/] --> o2[/"de25-nano-tic-modules-&lt;release&gt;_&lt;version&gt;_arm64.deb"/]
+```
+
+The driver is one file, `kernel/driver/ptp_de25_tic.c`, built out of tree for exactly one
+kernel. The package holds the built module and depends on that kernel's package.
+
+### What it needs first
+
+The build tree of the kernel that the board runs, and `dpkg-deb`.
+
+- On the machine where de25-nano-debian's Task K (the kernel) was built, the tree is that
+  checkout's `work/linux-obj`.
+- On another machine, `kernel/prepare.sh` makes one from the kernel's source at the same
+  commit and three things from the kernel's build: its configuration, its
+  `Module.symvers`, and its release (what `uname -r` prints). Its header comment says
+  where each is found.
+
+On an x86 machine set `ARCH=arm64` and `CROSS_COMPILE=aarch64-linux-gnu-` in the
+environment for both scripts.
+
+### Commands
 
 ```
-make -C kernel/driver KDIR=/path/to/kernel/build/tree
+kernel/build.sh /path/to/kernel/build/tree
 ```
 
-`KDIR` is the kernel's output directory, configured and built for the board's kernel, so
-that the module's version string matches `uname -r` on the board. In a de25-nano-debian
-checkout where Task K has been built that is `work/linux-obj`; on an x86 machine add
-`ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-`.
+Seconds. Results, in `kernel/out/`:
 
-The result is `kernel/driver/ptp_de25_tic.ko`. Check it with
-`modinfo kernel/driver/ptp_de25_tic.ko`: `vermagic` must begin with the board's kernel
-release.
+| File | What it is |
+|---|---|
+| `ptp_de25_tic.ko` | The module |
+| `de25-nano-tic-modules-<release>_<version>_arm64.deb` | The module as a package: it goes in `/lib/modules/<release>/updates/` |
+
+The script stops if the module's version string is not the kernel's release. The version
+of the package is in `kernel/VERSION`.
 
 The driver is written to go into `drivers/ptp/` of a kernel tree unchanged;
 `kernel/binding/` has the device tree binding that would go with it.

@@ -2,7 +2,7 @@
 
 For a DE25-Nano that runs [de25-nano-debian](https://github.com/jclark/de25-nano-debian)
 v0.2 or later, stage 2 (the board's flash holds that project's HPS image). There is no
-release of this repository yet: the package and the module come from your own build
+release of this repository yet: the two packages come from your own build
 ([build.md](build.md)).
 
 ## Install the core
@@ -26,17 +26,17 @@ To go back: `sudo de25-fpga select base` and reboot.
 
 ## Install the driver
 
-The driver is not packaged yet. Build `ptp_de25_tic.ko` for the board's kernel
-([build.md](build.md)), copy it to the board, and:
+The driver is a package made for one kernel, the one named in the package's name. Copy
+`de25-nano-tic-modules-<kernel release>_<version>_arm64.deb` for the kernel the board runs
+(`uname -r`) to the board, then:
 
 ```
-sudo install -D -m 644 ptp_de25_tic.ko /lib/modules/$(uname -r)/updates/ptp_de25_tic.ko
-sudo depmod
-sudo modprobe ptp_de25_tic
+sudo apt install ./de25-nano-tic-modules-*.deb
 ```
 
-From then on it is loaded at boot by itself, when the TIC core is the one running. It
-must be built again for every new kernel.
+The module is loaded at boot by itself when the TIC core is the one running; to load it
+without a reboot, `sudo modprobe ptp_de25_tic`. A newer kernel needs the package made for
+that kernel: install it together with the kernel.
 
 `dmesg` shows a line saying that the timestamp hub was found, then one with the number of
 channels and the units:
