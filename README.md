@@ -75,7 +75,7 @@ before, on every clock; a deliberately wrong copy or interrupt fails the checks.
 
 See `HANDOFF.md` ("Where things stand") and `hosts/derby.md` in the lab repo: derby runs v5
 (2026-11-15). Going back to v0.1: `sudo flashcp -v /usr/lib/de25-nano/hps-first.rpd /dev/mtd0`,
-copy `fpga-before-tic.rbf` over `fpga.rbf`, restore v0.1's `/boot/dtbo/fpga.dtbo`, power cycle
+copy `fpga-before-tic.rbf` over `fpga.rbf`, copy v0.1's overlay (`~/tic4/fpga-v4.dtbo` on derby, unchanged from v0.1) to `/boot/dtbo/fpga.dtbo`, power cycle
 (jjc's hands).
 
 ## Traps
