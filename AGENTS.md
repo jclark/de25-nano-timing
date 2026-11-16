@@ -22,5 +22,5 @@ must approve (anything that writes the flash, shutting down or restarting the bo
 - The register map in the header of `fpga/src/tic.sv`, the table in `how-it-works.md`, the
   driver and the binding must agree. So must `wiring.md`, `fpga/assignments.qsf` and
   the comments in `fpga/ext/ports.svh`.
-- `notes/` is the working record of the development. It is not kept in step with the code;
-  do not cite it in the other pages.
+- `NOTES.md` is the background: what was measured and tried, and what is planned. A
+  measurement or a finding that the other pages do not need goes there.

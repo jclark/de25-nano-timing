@@ -1,9 +1,1 @@
-/linux/
-*.log
-*.exit
-tools/testptp
 /out/
-# Built from the .c files beside them
-tools/cgt
-tools/cgt2
-tools/cpuhz

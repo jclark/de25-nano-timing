@@ -41,6 +41,7 @@ This is a working prototype, not a release.
 - **[build.md](build.md)**: build the core image and the driver from source.
 - **[how-it-works.md](how-it-works.md)**: the design, the registers, the cross-timestamp,
   and what limits the accuracy.
+- **[NOTES.md](NOTES.md)**: what was measured and tried along the way, and what is planned.
 
 ## What is here
 
@@ -52,7 +53,6 @@ This is a working prototype, not a release.
 | `fpga/test-fourphase/`, `fpga/test-refclk/` | Experiments behind the design: sampler placement, and a header pin as a PLL reference |
 | `kernel/driver/` | The Linux driver, `ptp_de25_tic` |
 | `kernel/binding/` | Its device tree binding |
-| `notes/` | Working notes from the development; not kept up to date |
 
 ## Licence
 
