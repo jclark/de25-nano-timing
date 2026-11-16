@@ -43,9 +43,10 @@
 //   0x40+4k MISSED[k] ro  missed-edge counts of channels 4k..4k+3, 8 bits each, lowest channel
 //                      in [7:0], wrapping
 //   other offsets read 0.
-// A timestamp is 20 + the number of sampling instants (every quarter period) since the counter
-// started before the edge reached the samplers: a constant delay of 19.5 to 20 quarters
-// (12.2 to 12.5 ns), the same on every channel.
+// A timestamp is 16 to 17 quarters (10.0 to 10.6 ns) later than the edge's arrival at the
+// samplers, on the counter's own scale (value 4k from the clock edge that loads k, as NOW and the
+// hubs see it): a constant delay, the same on every channel. (The bench's form: 20 + the number
+// of sampling instants, every quarter period from the first clock edge, before the edge.)
 /* verilator lint_off UNUSEDSIGNAL */  // address[1:0], most write data bits, now_s[31:0]
 module tic #(
     parameter int NCH = 17,
