@@ -2,3 +2,4 @@
 *.log
 *.exit
 tools/testptp
+/out/

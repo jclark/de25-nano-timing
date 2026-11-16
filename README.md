@@ -53,3 +53,9 @@ This is a working prototype, not a release.
 | `kernel/driver/` | The Linux driver, `ptp_de25_tic` |
 | `kernel/binding/` | Its device tree binding |
 | `notes/` | Working notes from the development; not kept up to date |
+
+## Licence
+
+The files in this repository are under the MIT licence ([LICENSE](LICENSE)), except where a
+file says otherwise. In particular the kernel driver, `kernel/driver/ptp_de25_tic.c`, is
+under the GNU General Public License version 2.
