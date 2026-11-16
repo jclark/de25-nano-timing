@@ -1,0 +1,4 @@
+# Build trees and outputs (large, on disk only)
+/fpga/work/
+/fpga/out/
+/fpga/sim/obj_tic/

@@ -1,0 +1,6 @@
+# The Platform Designer scripts of this design, run in this order by the base's fpga/apply.sh
+# after its own: SYSTEM.qsys SCRIPT [ARGS...]
+fabric_subsys.qsys tcl/tic_fabric.tcl
+fabric_subsys.qsys tcl/uart_fabric.tcl
+baseline_top.qsys  tcl/tic_base.tcl
+baseline_top.qsys  tcl/uart_base.tcl
