@@ -7,13 +7,16 @@ Started 2026-11-14 (`TIMING-IDEAS.md` idea 2). Start here; the other files:
 | `RESULTS.md` | Measurements on derby, with commands and numbers |
 | `HUB.md` | The SMTG hub: hardware cross-timestamp of the TIC counter and the system counter |
 | `DRIVER.md` | The Linux driver: a stand-alone brief for a kernel session on cantal (hardware, registers, hub, measured facts, plan) |
-| `PINOUT.md` | The agreed header layout for the next build (JP1, JP2), not built yet |
+| `PINOUT.md` | The header layout (JP1, JP2), built in v6 |
 | `PCB.md` | Ideas for a receiver board on JP2 (pins, power, grounding, UARTs) |
 | `data/` | Logs from the runs in `RESULTS.md` |
 
 Explainer page (private, kept in step): https://claude.ai/artifact/XL7sfkm2EMQmbEGjbR7ePh
 
 ## What it is
+
+(This section describes the first version, v1. What v6 is: `HANDOFF.md` and `DRIVER.md`, "Next:
+v6": 17 channels, four-phase capture in 625 ps units, the `PINOUT.md` layout.)
 
 Rising edges on several inputs are timestamped against one free-running 64-bit counter at
 400 MHz (2.5 ns per count; its own fabric PLL from the board's 50 MHz CLOCK0_50). Each channel
@@ -55,6 +58,10 @@ Earlier versions were local branches of the public repo in checkouts on brie (ne
 v5 (2026-11-15) is the first version built from here: 17 channels on the header plan, the TIC2
 register map, 12 fake grounds, 3 soft UARTs; its own first stage and overlay (see `HANDOFF.md`).
 
+v6 (2026-11-16, on derby): four-phase capture (timestamps in 625 ps units, FREQ 1.6 GHz) and the
+`PINOUT.md` layout, base changes included (SPIM1, I2C_EMAC1: a new first stage). See `HANDOFF.md`
+and `RESULTS.md`.
+
 (v2 was v3 without EMAC1's clocks and tie-offs; built, never loaded.)
 
 Files: `fpga/src/tic.sv` (the block), `fpga/tcl/tic_fabric.tcl` (register bridge in
@@ -73,10 +80,13 @@ before, on every clock; a deliberately wrong copy or interrupt fails the checks.
 
 ## The board now
 
-See `HANDOFF.md` ("Where things stand") and `hosts/derby.md` in the lab repo: derby runs v5
-(2026-11-15). Going back to v0.1: `sudo flashcp -v /usr/lib/de25-nano/hps-first.rpd /dev/mtd0`,
-copy `fpga-before-tic.rbf` over `fpga.rbf`, copy v0.1's overlay (`~/tic4/fpga-v4.dtbo` on derby, unchanged from v0.1) to `/boot/dtbo/fpga.dtbo`, power cycle
-(jjc's hands).
+See `HANDOFF.md` ("Where things stand") and `hosts/derby.md` in the lab repo: derby runs v6
+(2026-11-16), with the v6 driver. Going back to v5: `sudo flashcp -v ~/tic5/de25-nano.hps.rpd
+/dev/mtd0`, copy `~/tic5/fpga.rbf` and `~/tic5/fpga.dtbo` to `/boot/firmware/fpga.rbf` and
+`/boot/dtbo/fpga.dtbo`, the v5 driver (`~/tic5/ptp_de25_tic.ko`), move the GNSS PPS back to JP1
+pin 9, power cycle (jjc's hands). Back to v0.1: `sudo flashcp -v /usr/lib/de25-nano/hps-first.rpd
+/dev/mtd0`, copy `fpga-before-tic.rbf` over `fpga.rbf`, v0.1's overlay (`~/tic4/fpga-v4.dtbo`,
+unchanged from v0.1) to `/boot/dtbo/fpga.dtbo`, power cycle.
 
 ## Traps
 
@@ -89,10 +99,5 @@ copy `fpga-before-tic.rbf` over `fpga.rbf`, copy v0.1's overlay (`~/tic4/fpga-v4
 
 ## Next
 
-1. The driver (`DRIVER.md`), interrupt-driven (v4). Decisions for jjc: a driver of its own in
-   his kernel branch or an out-of-tree module; how EMAC1 is described in the device tree.
-   v4 is on derby.
-2. More channels: the register map's enables and missed counts become arrays (simple; Verilator
-   first). Pins and grounding as in `PCB.md`.
-3. Four-phase capture (about 0.6 ns steps), then the TDC (`TIMING-IDEAS.md` idea 2).
-4. Later (jjc): a jumper from JP1 pin 7 to a JP2 channel to measure the output path (`TODO.md` 24).
+See `HANDOFF.md` ("Next"): calibration of the quarters and channel offsets, a per-build quarter
+check, the EVT_DELAY register; later the TDC (`TIMING-IDEAS.md` idea 2) and the dividers.
