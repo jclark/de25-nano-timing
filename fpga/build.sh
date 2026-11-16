@@ -45,6 +45,12 @@ fi
 # committed, then ours, afresh on every build.
 dtso=$base/fpga/overlay/de25-nano-fabric.dtso.in
 git -C "$base" checkout -q -- fpga/overlay/de25-nano-fabric.dtso.in
+# The base's comments name JP1's old pins (PINOUT.md moves them): put the new ones in.
+sed -i -e 's|JP1 pin 9$|JP1 pin 14|' -e 's|^ \* (PPS in). The PPS output is on pin 7.| * (PPS in). The PPS output is on pin 6.|' \
+    -e 's|on JP1: pin 3 SDA, pin 5 SCL.|on JP1: pin 36 SCL, pin 38 SDA.|' \
+    -e 's|on JP1: pin 19 MOSI, 21 MISO, 23 SCLK, 24 SS0.|on JP1: pin 33 SCLK, 35 MOSI, 37 MISO, 39 SS0, 40 SS1.|' "$dtso"
+[ "$(grep -c -E 'JP1 pin 14$|output is on pin 6\.|pin 36 SCL, pin 38 SDA|39 SS0, 40 SS1' "$dtso")" -eq 4 ] ||
+    fail "the base overlay's pin comments did not match"
 cat "$here/overlay/tic.dtso" >> "$dtso"
 # The base build skips its own apply step (it finds its changes there) and compiles.
 "$base/fpga/build.sh"

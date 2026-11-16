@@ -48,14 +48,14 @@ module tb_tic;
         .m0_readdatavalid(m_readdatavalid), .m0_burstcount(), .m0_writedata(m_writedata),
         .m0_address(m_address), .m0_write(m_write), .m0_read(m_read),
         .m0_byteenable(m_byteenable), .m0_debugaccess());
-    tic #(.NCH(NCH)) dut (
+    tic #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(m_address), .avs_read(m_read), .avs_write(m_write),
         .avs_writedata(m_writedata), .avs_byteenable(m_byteenable), .avs_readdata(m_readdata),
         .avs_readdatavalid(m_readdatavalid), .avs_waitrequest(m_waitrequest),
         .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq));
 `else
-    tic #(.NCH(NCH)) dut (
+    tic #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),

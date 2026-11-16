@@ -8,7 +8,8 @@
 // counted as missed. The counter also goes out (cnt_out) to the SMTG hubs.
 //
 // Four-phase capture: each input is sampled four times a period, at 0, 90, 180 and 270 degrees,
-// by four flip-flops in a module of its own (tic_cap4, placed by the .qsf next to its pin) on two
+// by four flip-flops (in tic_capv, two instances: u_cap_a for the channels not in CAP_B, u_cap_b
+// for those in it, so that the .qsf can give each group a placement region near its pins) on two
 // sampler clocks (clk_a0, clk_a90: copies of clk_f and clk_f90 from the same PLL with nothing else
 // on them), both edges of each. The samples are moved into clk_f's domain with no hop shorter
 // than 180 degrees (270 -> 90 -> 0, 180 -> 0, 90 -> 0), go through two more stages, and the
@@ -50,7 +51,8 @@ module tic #(
     parameter int NCH = 17,
     parameter int FIFO_AW = 6,
     parameter int FREQ_HZ = 1_600_000_000,   // timestamp units per second: 4 x clk_f
-    parameter logic [31:0] INTERNAL = 32'h0001_0000
+    parameter logic [31:0] INTERNAL = 32'h0001_0000,
+    parameter logic [31:0] CAP_B = 32'h0000_0000  // channels sampled by u_cap_b, the rest by u_cap_a
 ) (
     // System side
     input  logic            clk_s,
@@ -87,11 +89,41 @@ module tic #(
     assign cnt_out = {cnt_hub, 2'b00};
 
     // Four-phase sampling (see the header). a*: one sample per phase, on the sampler clocks.
+    localparam logic [NCH-1:0] IN_B = NCH'(CAP_B);
+    localparam int NB = $countones(IN_B);
+    localparam int NA = NCH - NB;
+    // Position of channel ch within its group.
+    function automatic int gpos(input int ch);
+        int n = 0;
+        for (int j = 0; j < ch; j++) if (IN_B[j] == IN_B[ch]) n++;
+        return n;
+    endfunction
+    localparam int NBW = (NB > 0) ? NB : 1;
     logic [NCH-1:0] a0, a1, a2, a3;
-    for (genvar i = 0; i < NCH; i++) begin : g_ch
-        tic_cap4 u_cap (.s0(clk_a0), .s90(clk_a90), .d(tin[i]),
-                        .q0(a0[i]), .q1(a1[i]), .q2(a2[i]), .q3(a3[i]));
+    logic [NA-1:0]  da, qa0, qa1, qa2, qa3;
+    logic [NBW-1:0] db, qb0, qb1, qb2, qb3;
+    always_comb begin
+        da = '0; db = '0;
+        for (int i = 0; i < NCH; i++)
+            if (IN_B[i]) db[gpos(i)] = tin[i]; else da[gpos(i)] = tin[i];
     end
+    tic_capv #(.N(NA)) u_cap_a (.s0(clk_a0), .s90(clk_a90), .d(da),
+                                .q0(qa0), .q1(qa1), .q2(qa2), .q3(qa3));
+    if (NB > 0) begin : g_b
+        tic_capv #(.N(NB)) u_cap_b (.s0(clk_a0), .s90(clk_a90), .d(db),
+                                    .q0(qb0), .q1(qb1), .q2(qb2), .q3(qb3));
+    end else begin : g_nob
+        assign {qb0, qb1, qb2, qb3} = '0;
+    end
+    always_comb
+        for (int i = 0; i < NCH; i++)
+            if (IN_B[i]) begin
+                a0[i] = qb0[gpos(i)]; a1[i] = qb1[gpos(i)];
+                a2[i] = qb2[gpos(i)]; a3[i] = qb3[gpos(i)];
+            end else begin
+                a0[i] = qa0[gpos(i)]; a1[i] = qa1[gpos(i)];
+                a2[i] = qa2[gpos(i)]; a3[i] = qa3[gpos(i)];
+            end
     // Into clk_f's domain, all four samples of one period arriving on the same clock.
     logic [NCH-1:0] b3 = '0;
     always_ff @(posedge clk_f90) b3 <= a3;                    // 270 -> 90: 180 degrees
@@ -284,20 +316,20 @@ module tic #(
 endmodule
 /* verilator lint_on UNUSEDSIGNAL */
 
-// One input's four samplers: 0 and 180 degrees on s0's two edges, 90 and 270 on s90's. A module
-// of its own so that the .qsf can place each channel's four next to its pin (a LAB takes two clock
-// signals at most, so a channel needs two LABs: one for s0, one for s90).
+// N inputs' four samplers each: 0 and 180 degrees on s0's two edges, 90 and 270 on s90's. A module
+// of its own so that the .qsf can place a group of channels next to their pins (a LAB takes two
+// clock signals at most, so the group needs two LABs at least: s0's registers and s90's).
 /* verilator lint_off DECLFILENAME */
-module tic_cap4 (
-    input  logic s0,
-    input  logic s90,
-    input  logic d,
-    output logic q0,
-    output logic q1,
-    output logic q2,
-    output logic q3
+module tic_capv #(parameter int N = 1) (
+    input  logic         s0,
+    input  logic         s90,
+    input  logic [N-1:0] d,
+    output logic [N-1:0] q0,
+    output logic [N-1:0] q1,
+    output logic [N-1:0] q2,
+    output logic [N-1:0] q3
 );
-    (* preserve *) logic r0 = 1'b0, r1 = 1'b0, r2 = 1'b0, r3 = 1'b0;
+    (* preserve *) logic [N-1:0] r0 = '0, r1 = '0, r2 = '0, r3 = '0;
     always_ff @(posedge s0)  r0 <= d;     //   0 degrees
     always_ff @(posedge s90) r1 <= d;     //  90 degrees
     always_ff @(negedge s0)  r2 <= d;     // 180 degrees
