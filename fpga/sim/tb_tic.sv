@@ -1,8 +1,8 @@
 // Test bench for src/tic.sv (Verilator 5, --binary --timing).
 //
-// Rising edges at random times on all channels. The bench counts fast clock edges itself, so
-// it knows the exact timestamp each edge must get: the number of fast clock edges before it,
-// plus 2. Events are read through the registers as Linux would and checked against that.
+// Rising edges at random times on all channels. The bench counts the sampling instants itself
+// (every quarter period: both edges of the 0 and 90 degree clocks), so it knows the exact
+// timestamp each edge must get: the number of instants before it, plus 20. Events are read through the registers as Linux would and checked against that.
 // Phases: 1. read whenever the interrupt is raised (as a driver would); 2. stop reading, so the
 // FIFO fills and edges are missed; 3. read again (polling). The interrupt is checked on every
 // system clock: one clock after the enable and a non-empty FIFO, and only then. Each channel's events must be its edges in order with some skipped, every
@@ -16,8 +16,10 @@ module tb_tic;
     localparam int TF2 = 1250;            // half period of the fast clock: 400 MHz
     localparam int TS2 = 5019;            // half period of the system clock: about 99.6 MHz
 
-    logic clk_f = 0, clk_s = 0, rst_s_n = 0;
+    localparam int TQ = TF2 / 2;          // a quarter period
+    logic clk_f = 0, clk_f90 = 0, clk_s = 0, rst_s_n = 0;
     always #TF2 clk_f = ~clk_f;
+    initial begin #TQ; forever #TF2 clk_f90 = ~clk_f90; end
     always #TS2 clk_s = ~clk_s;
 
     logic [7:0]  address = 0;
@@ -51,22 +53,25 @@ module tb_tic;
         .avs_address(m_address), .avs_read(m_read), .avs_write(m_write),
         .avs_writedata(m_writedata), .avs_byteenable(m_byteenable), .avs_readdata(m_readdata),
         .avs_readdatavalid(m_readdatavalid), .avs_waitrequest(m_waitrequest),
-        .clk_f(clk_f), .pll_locked(1'b1), .tin(tin), .irq(irq));
+        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq));
 `else
     tic #(.NCH(NCH)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .pll_locked(1'b1), .tin(tin), .irq(irq));
+        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq));
 `endif
 
     // The bench's own count of fast clock edges.
     longint unsigned kf = 0;
     always @(posedge clk_f) kf <= kf + 1;
+    // The bench's count of sampling instants (edges of either clock).
+    longint unsigned kq = 0;
+    always @(clk_f or clk_f90) if ($time > 0) kq++;   // not the initial values at time 0
     // The counter copy for the SMTG hubs must equal the counter on every clock.
     int hub_mismatch = 0;
-    always @(negedge clk_f) if (dut.cnt_out != dut.cnt_f) hub_mismatch++;
+    always @(negedge clk_f) if (dut.cnt_out != {dut.cnt_f[61:0], 2'b00}) hub_mismatch++;
 
     int errors = 0;
     task automatic fail(string s);
@@ -115,11 +120,11 @@ module tb_tic;
         forever begin
             w = 600_000 + ($urandom % 5_400_000);     // 0.6 to 6 us low: 17 channels then give
                                                       // about half the rate drain() can read
-            if (((w + $time) % TF2) == 0) w++;        // never exactly on a clock edge
+            if (((w + $time) % TQ) == 0) w++;         // never exactly on a sampling instant
             #(w);
             if (stop_edges) break;
             tin[ch] = 1;
-            expv[ch][qt[ch] % QN] = kf + 2; qt[ch]++;
+            expv[ch][qt[ch] % QN] = kq + 20; qt[ch]++;
             generated[ch]++;
             w = 20_000 + ($urandom % 200_000);         // 20 to 220 ns high
             if (((w + $time) % TF2) == 0) w++;
@@ -141,7 +146,7 @@ module tb_tic;
         int n = 0;
         while (qsize(ch) > 0 && qfront(ch) < ts) begin qh[ch]++; n++; end
         if (qsize(ch) == 0 || qfront(ch) != ts) begin
-            fail($sformatf("ch%0d: timestamp %0d matches no edge", ch, ts));
+            fail($sformatf("ch%0d: timestamp %0d matches no edge (next expected %0d)", ch, ts, qfront(ch)));
             return;
         end
         qh[ch]++;
@@ -174,7 +179,7 @@ module tb_tic;
         rd(A_NOW_LO, lo); rd(A_NOW_HI, hi);
         k1 = kf;
         v = {hi, lo};
-        if (v < k0 || v > k1) fail($sformatf("NOW %0d outside [%0d, %0d]", v, k0, k1));
+        if (v < 4 * k0 || v > 4 * k1) fail($sformatf("NOW %0d outside [%0d, %0d]", v, k0, k1));
     endtask
 
     initial begin
@@ -197,7 +202,7 @@ module tb_tic;
         rd(A_CTRL, d); if (d != 0) fail($sformatf("CTRL %h after reset", d));
         rd(A_ENABLE, d); if (d != 0) fail($sformatf("ENABLE %h after reset", d));
         rd(A_INTERNAL, d); if (d != 32'h0001_0000) fail($sformatf("INTERNAL %h", d));
-        rd(A_FREQ, d); if (d != 400_000_000) fail($sformatf("FREQ %0d", d));
+        rd(A_FREQ, d); if (d != 1_600_000_000) fail($sformatf("FREQ %0d", d));
         rd(A_STATUS, d); if (d[0] != 1 || d[15:8] != 0) fail($sformatf("STATUS %h", d));
         rd(A_CLEAR, d); if (d != 0) fail($sformatf("CLEAR reads %h", d));
         rd(8'h3c, d); if (d != 0) fail($sformatf("unused 0x3c reads %h", d));

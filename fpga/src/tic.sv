@@ -2,10 +2,20 @@
 // 64-bit counter on a fast clock, and hands them to Linux through a FIFO behind Avalon-MM
 // registers on the system clock.
 //
-// Fast side (clk_f, 400 MHz from its own PLL): the counter; per channel a three-stage
-// synchroniser, rising-edge detect and a timestamp register. A captured timestamp is held until
-// the system side has taken it (toggle handshake); an edge that arrives while its channel is
-// still held is counted as missed. The counter also goes out (cnt_out) to the SMTG hubs.
+// Fast side (clk_f, 400 MHz from its own PLL): the counter; per channel a four-phase sampler,
+// rising-edge detect and a timestamp register. A captured timestamp is held until the system
+// side has taken it (toggle handshake); an edge that arrives while its channel is still held is
+// counted as missed. The counter also goes out (cnt_out) to the SMTG hubs.
+//
+// Four-phase capture: each input is sampled four times a period, at 0, 90, 180 and 270 degrees,
+// by four flip-flops in a module of its own (tic_cap4, placed by the .qsf next to its pin) on two
+// sampler clocks (clk_a0, clk_a90: copies of clk_f and clk_f90 from the same PLL with nothing else
+// on them), both edges of each. The samples are moved into clk_f's domain with no hop shorter
+// than 180 degrees (270 -> 90 -> 0, 180 -> 0, 90 -> 0), go through two more stages, and the
+// four of one period give the edge's quarter: q = number of 0 samples. An edge is a period whose
+// last (270 degree) sample is 1 after one whose last sample was 0, so a sample that resolved the
+// wrong way near the edge can move the timestamp by a quarter but never makes two edges.
+// Timestamps, NOW and cnt_out are all in quarter periods (625 ps): 4 x counter + quarter.
 // System side (clk_s): takes held timestamps into a FIFO, one per clock, lowest channel first;
 // while the FIFO is full nothing is taken, so a full FIFO shows as missed edges, never as
 // wrong data.
@@ -16,7 +26,7 @@
 // Registers (byte offsets, 32 bits, little endian; every access one 32-bit word):
 //   0x00 ID        ro  0x54494300 ("TIC\0")
 //   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth; other bits 0
-//   0x08 FREQ      ro  nominal counter frequency in Hz
+//   0x08 FREQ      ro  timestamp units per second: 4 x the counter clock (1600000000)
 //   0x0C STATUS    ro  [0] counter PLL locked, [15:8] FIFO level
 //   0x10 CTRL      rw  [0] interrupt enable
 //   0x14 CLEAR     wo  write 1 in [0]: empty the FIFO and zero every missed count (reads 0)
@@ -32,13 +42,14 @@
 //   0x40+4k MISSED[k] ro  missed-edge counts of channels 4k..4k+3, 8 bits each, lowest channel
 //                      in [7:0], wrapping
 //   other offsets read 0.
-// A timestamp is the counter value two to three fast clocks after the edge reached the
-// synchroniser: a constant delay, the same on every channel.
+// A timestamp is 20 + the number of sampling instants (every quarter period) since the counter
+// started before the edge reached the samplers: a constant delay of 19.5 to 20 quarters
+// (12.2 to 12.5 ns), the same on every channel.
 /* verilator lint_off UNUSEDSIGNAL */  // address[1:0], most write data bits, now_s[31:0]
 module tic #(
     parameter int NCH = 17,
     parameter int FIFO_AW = 6,
-    parameter int FREQ_HZ = 400_000_000,
+    parameter int FREQ_HZ = 1_600_000_000,   // timestamp units per second: 4 x clk_f
     parameter logic [31:0] INTERNAL = 32'h0001_0000
 ) (
     // System side
@@ -53,10 +64,13 @@ module tic #(
     output logic            avs_readdatavalid,
     output logic            avs_waitrequest,
     // Fast side
-    input  logic            clk_f,
+    input  logic            clk_f,            // counter clock, 0 degrees
+    input  logic            clk_f90,          // same clock, 90 degrees
+    input  logic            clk_a0,           // samplers only: 0 and (falling edge) 180 degrees
+    input  logic            clk_a90,          // samplers only: 90 and (falling edge) 270 degrees
     input  logic            pll_locked,
     input  logic [NCH-1:0]  tin,
-    output logic [63:0]     cnt_out,          // the counter, on clk_f, for the SMTG hubs
+    output logic [63:0]     cnt_out,          // the counter x 4, on clk_f, for the SMTG hubs
     output logic            irq               // on clk_s: enabled and the FIFO not empty
 );
     localparam int MW = (NCH + 3) / 4;        // MISSED words
@@ -67,18 +81,46 @@ module tic #(
     logic [63:0] cnt_f = '0;
     always_ff @(posedge clk_f) cnt_f <= cnt_f + 64'd1;
     // A copy of the counter for the hubs (always equal to cnt_f), so that the path into the HPS
-    // starts on registers of its own.
-    logic [63:0] cnt_hub = '0;
-    always_ff @(posedge clk_f) cnt_hub <= cnt_f + 64'd1;
-    assign cnt_out = cnt_hub;
+    // starts on registers of its own; in timestamp units (quarter periods).
+    logic [61:0] cnt_hub = '0;
+    always_ff @(posedge clk_f) cnt_hub <= cnt_f[61:0] + 62'd1;
+    assign cnt_out = {cnt_hub, 2'b00};
+
+    // Four-phase sampling (see the header). a*: one sample per phase, on the sampler clocks.
+    logic [NCH-1:0] a0, a1, a2, a3;
+    for (genvar i = 0; i < NCH; i++) begin : g_ch
+        tic_cap4 u_cap (.s0(clk_a0), .s90(clk_a90), .d(tin[i]),
+                        .q0(a0[i]), .q1(a1[i]), .q2(a2[i]), .q3(a3[i]));
+    end
+    // Into clk_f's domain, all four samples of one period arriving on the same clock.
+    logic [NCH-1:0] b3 = '0;
+    always_ff @(posedge clk_f90) b3 <= a3;                    // 270 -> 90: 180 degrees
+    logic [NCH-1:0] a0d = '0, a0dd = '0, b1 = '0, b1d = '0, b2 = '0, b2d = '0, c3 = '0;
+    always_ff @(posedge clk_f) begin
+        a0d <= a0; a0dd <= a0d;                               //   0 -> 0: 360 degrees
+        b1 <= a1;  b1d <= b1;                                 //  90 -> 0: 270 degrees
+        b2 <= a2;  b2d <= b2;                                 // 180 -> 0: 180 degrees
+        c3 <= b3;                                             //  90 -> 0: 270 degrees
+    end
+    // v1, v2: the samples of one period in time order (bit 0 = 0 degrees), two more stages.
+    logic [3:0]     v1 [NCH], v2 [NCH];
+    logic [NCH-1:0] last_f = '0;          // the 270 degree sample of the period before v2's
+    always_ff @(posedge clk_f)
+        for (int i = 0; i < NCH; i++) begin
+            v1[i] <= {c3[i], b2d[i], b1d[i], a0dd[i]};
+            v2[i] <= v1[i];
+            last_f[i] <= v2[i][3];
+        end
+    function automatic logic [1:0] quarter(input logic [3:0] x);   // x[3] = 1: 4 - popcount
+        return 2'(3'd4 - (3'(x[0]) + 3'(x[1]) + 3'(x[2]) + 3'(x[3])));
+    endfunction
 
     // Signals from the system side, synchronised.
     logic [NCH-1:0] en_m1 = '0, en_f = '0;
     logic [NCH-1:0] ack_m1 = '0, ack_f = '0;
     logic           snap_m1 = 1'b0, snap_f = 1'b0, snap_seen_f = 1'b0;
 
-    // Per channel: synchroniser, edge detect, held timestamp.
-    logic [NCH-1:0] in_m1 = '0, in_m2 = '0, in_m3 = '0;
+    // Per channel: edge detect, held timestamp.
     logic [NCH-1:0] req_f = '0;           // toggles when a timestamp is captured
     logic [NCH-1:0] miss_f = '0;          // toggles when an edge is missed
     logic [63:0]    ts_f [NCH];
@@ -90,11 +132,10 @@ module tic #(
         ack_m1 <= ack_s;  ack_f <= ack_m1;
         snap_m1 <= snap_req_s; snap_f <= snap_m1;
 
-        in_m1 <= tin; in_m2 <= in_m1; in_m3 <= in_m2;
         for (int i = 0; i < NCH; i++) begin
-            if (en_f[i] && in_m2[i] && !in_m3[i]) begin
+            if (en_f[i] && v2[i][3] && !last_f[i]) begin
                 if (req_f[i] == ack_f[i]) begin
-                    ts_f[i]  <= cnt_f;
+                    ts_f[i]  <= {cnt_f[61:0], quarter(v2[i])};
                     req_f[i] <= ~req_f[i];
                 end else begin
                     miss_f[i] <= ~miss_f[i];
@@ -104,7 +145,7 @@ module tic #(
 
         snap_seen_f <= snap_f;
         if (snap_f != snap_seen_f) begin
-            now_f      <= cnt_f;
+            now_f      <= {cnt_f[61:0], 2'b00};
             snap_ack_f <= ~snap_ack_f;
         end
     end
@@ -242,3 +283,25 @@ module tic #(
     end
 endmodule
 /* verilator lint_on UNUSEDSIGNAL */
+
+// One input's four samplers: 0 and 180 degrees on s0's two edges, 90 and 270 on s90's. A module
+// of its own so that the .qsf can place each channel's four next to its pin (a LAB takes two clock
+// signals at most, so a channel needs two LABs: one for s0, one for s90).
+/* verilator lint_off DECLFILENAME */
+module tic_cap4 (
+    input  logic s0,
+    input  logic s90,
+    input  logic d,
+    output logic q0,
+    output logic q1,
+    output logic q2,
+    output logic q3
+);
+    (* preserve *) logic r0 = 1'b0, r1 = 1'b0, r2 = 1'b0, r3 = 1'b0;
+    always_ff @(posedge s0)  r0 <= d;     //   0 degrees
+    always_ff @(posedge s90) r1 <= d;     //  90 degrees
+    always_ff @(negedge s0)  r2 <= d;     // 180 degrees
+    always_ff @(negedge s90) r3 <= d;     // 270 degrees
+    assign q0 = r0, q1 = r1, q2 = r2, q3 = r3;
+endmodule
+/* verilator lint_on DECLFILENAME */
