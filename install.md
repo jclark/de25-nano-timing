@@ -38,10 +38,11 @@ sudo modprobe ptp_de25_tic
 From then on it is loaded at boot by itself, when the TIC core is the one running. It
 must be built again for every new kernel.
 
-`dmesg` shows a line with the number of channels and the units, and one saying that the
-timestamp hub was found:
+`dmesg` shows a line saying that the timestamp hub was found, then one with the number of
+channels and the units:
 
 ```
+ptp-de25-tic 20011000.tic: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
 ptp-de25-tic 20011000.tic: ptp1: 17 channels (internal 0x10000), FIFO 64, 1600000000 Hz
 ```
 
@@ -96,7 +97,9 @@ Wants=dev-ptp_tic.device
 After=dev-ptp_tic.device
 ```
 
-Remove `tic.conf` before going back to the base core, or chrony will fail to start.
+Remove both files before going back to the base core. With `tic.conf` left, chrony fails
+to start; with the drop-in left, every boot waits 90 seconds for a device that does not
+come before it starts chrony.
 
 Debian's chronyd is killed by its system call filter when it stops with a PHC refclock
 that uses `extpps`
