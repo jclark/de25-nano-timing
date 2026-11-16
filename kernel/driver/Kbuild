@@ -1,0 +1,1 @@
+obj-m := ptp_de25_tic.o

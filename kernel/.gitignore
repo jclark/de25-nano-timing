@@ -1,0 +1,4 @@
+/linux/
+*.log
+*.exit
+tools/testptp
