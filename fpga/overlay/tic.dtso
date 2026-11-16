@@ -4,7 +4,7 @@
  * Registers on the lightweight HPS-to-FPGA bridge; interrupt on fpga2hps_interrupt_irq1[0] =
  * GIC SPI 49, level. The cross-timestamp uses EMAC1's SMTG hub: EMAC1 is routed to the FPGA
  * only for that and stays disabled for stmmac; the driver takes its clock and resets.
- * Node as the driver (ptp_de25_tic) expects it; see tic/DRIVER.md.
+ * Node as the driver (ptp_de25_tic) expects it; see how-it-works.md and kernel/binding/.
  */
 &{/soc@0} {
 	tic@20011000 {

@@ -1,5 +1,5 @@
 #============================================================
-# Time interval counter: its pins (PINOUT.md) and project assignments, added to the base
+# Time interval counter: its pins (wiring.md) and project assignments, added to the base
 # design's by its fpga/apply.sh. The base has the pins of the signals it connects itself.
 # Pin numbers from Terasic's golden top (DE25-Nano resource package, revision B):
 # GPIOn_D[0..9] = header pins 1-10, [10..25] = 13-28, [26..35] = 31-40.

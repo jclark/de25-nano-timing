@@ -1,0 +1,124 @@
+# Installing and using it
+
+For a DE25-Nano that runs [de25-nano-debian](https://github.com/jclark/de25-nano-debian)
+v0.2 or later, stage 2 (the board's flash holds that project's HPS image). There is no
+release of this repository yet: the package and the module come from your own build
+([build.md](build.md)).
+
+## Install the core
+
+Copy `de25-nano-core-tic_<version>_arm64.deb` to the board, then:
+
+```
+sudo apt install ./de25-nano-core-tic_*.deb
+sudo de25-fpga select tic
+sudo reboot
+```
+
+The package holds the core image and its device tree overlay. It depends on
+`de25-nano-boot-base`, the HPS image it was built for, which the board already has.
+`de25-fpga select` puts the core on the card for the next boot; the flash is not written.
+
+After the reboot, `sudo de25-fpga status` names `tic` as the running core, and the three
+extra serial ports exist (`ls /dev/ttyS[2-4]`).
+
+To go back: `sudo de25-fpga select base` and reboot.
+
+## Install the driver
+
+The driver is not packaged yet. Build `ptp_de25_tic.ko` for the board's kernel
+([build.md](build.md)), copy it to the board, and:
+
+```
+sudo install -D -m 644 ptp_de25_tic.ko /lib/modules/$(uname -r)/updates/ptp_de25_tic.ko
+sudo depmod
+sudo modprobe ptp_de25_tic
+```
+
+From then on it is loaded at boot by itself, when the TIC core is the one running. It
+must be built again for every new kernel.
+
+`dmesg` shows a line with the number of channels and the units, and one saying that the
+timestamp hub was found:
+
+```
+ptp-de25-tic 20011000.tic: ptp1: 17 channels (internal 0x10000), FIFO 64, 1600000000 Hz
+```
+
+### A fixed name for the clock
+
+PTP clocks are numbered in the order they appear, so the number can change. A udev rule
+gives the TIC a fixed name, `/dev/ptp_tic`. In `/etc/udev/rules.d/80-ptp-tic.rules`:
+
+```
+SUBSYSTEM=="ptp", ATTR{clock_name}=="DE25-Nano TIC", SYMLINK+="ptp_tic", TAG+="systemd"
+```
+
+Then `sudo udevadm control --reload` and `sudo udevadm trigger -s ptp`.
+
+## Use it
+
+Find the clock: `grep . /sys/class/ptp/*/clock_name` lists "DE25-Nano TIC" beside the
+Ethernet port's clock.
+
+### Look at timestamps
+
+With `testptp` from the kernel's `tools/testing/selftests/ptp`, eight events from
+channel 0 (a PPS on JP1 pin 14):
+
+```
+sudo testptp -d /dev/ptp_tic -i 0 -e 8
+```
+
+With a PPS they are one second apart, less the few parts per million by which the board's
+oscillator is off. `-X` asks for a hardware cross-timestamp.
+
+### chrony
+
+chrony can take the system's time from a PPS on a TIC channel. It reads the events from
+the clock and uses the hardware cross-timestamp to relate the clock to the system. In
+`/etc/chrony/conf.d/tic.conf`, for a PPS on channel 0:
+
+```
+refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC
+```
+
+`pin=-1` because the clock has no programmable pins; add `channel=N` for another channel.
+A PPS gives the second's edge but not which second it is, so chrony needs another source
+for that: an NTP server, or the receiver's serial data.
+
+chrony must not start before the clock exists. With the udev rule above, a drop-in
+`/etc/systemd/system/chrony.service.d/wait-ptp-tic.conf` makes it wait:
+
+```
+[Unit]
+Wants=dev-ptp_tic.device
+After=dev-ptp_tic.device
+```
+
+Remove `tic.conf` before going back to the base core, or chrony will fail to start.
+
+Debian's chronyd is killed by its system call filter when it stops with a PHC refclock
+that uses `extpps`
+([chrony issue 52](https://gitlab.com/chrony/chrony/-/work_items/52)). It happens only at
+shutdown and does no other harm.
+
+### With SatPulse
+
+SatPulse and the base's set-up use the Ethernet port's clock with a PPS on JP1 pin 14.
+That keeps working unchanged with the TIC core: the pin goes to both clocks. Channel 16 of
+the TIC timestamps the Ethernet clock's PPS output, so with that output switched on, the
+difference between channels 16 and 0 is the Ethernet clock's offset from the receiver's
+PPS, measured by an independent counter.
+
+## If something is wrong
+
+- **`de25-fpga select tic` refuses**: the core was built for another boot package than the
+  one in the flash. `sudo de25-fpga status` and `sudo de25-flash status` say what the board
+  has.
+- **No `ptp` device after `modprobe`**: `dmesg | grep tic`. "ID ..., not a TIC" means
+  another core is running.
+- **No events**: the input is not connected, or is held high. Inputs have a pull-up and
+  only rising edges count.
+- **Messages about missed edges**: edges are arriving faster than they can be read. See
+  "Timestamps in 625 ps units" in [how-it-works.md](how-it-works.md).

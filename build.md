@@ -1,0 +1,92 @@
+# Building it
+
+Two things are built: the FPGA core image with its package, and the kernel module. Both
+are built against [de25-nano-debian](https://github.com/jclark/de25-nano-debian), which
+must be built first: this repository has no FPGA build of its own.
+
+## The core image
+
+```mermaid
+flowchart LR
+  b(["de25-nano-debian<br/>its FPGA build, at the tag in fpga/BASE_TAG"]) --> q["Apply and compile<br/>the base's fpga/build.sh"]
+  t(["fpga/<br/>this design"]) --> q
+  q --> o1[/"fpga.rbf, fpga.dtbo"/] --> p["Package<br/>the base's mkdeb-core"] --> o2[/"de25-nano-core-tic_&lt;version&gt;_arm64.deb"/]
+```
+
+### What it needs first
+
+A checkout of de25-nano-debian in which its Task B (U-Boot) has been built, and everything
+its Task F (the FPGA design) needs: see that repository's `build.md` and `fpga/README.md`
+for Quartus and its licence. The TIC must be compiled with the same Quartus version as the
+base's HPS image; using the base's build takes care of that.
+
+### Commands
+
+With a checkout of the base somewhere:
+
+```
+BASE=/path/to/de25-nano-debian fpga/build.sh
+```
+
+Without `BASE`, the script clones the base at the tag in `fpga/BASE_TAG` into `fpga/work/`;
+that clone then needs its U-Boot built before the script can finish.
+
+The compile takes about 25 minutes and stops with an error if timing is not met, or if the
+design would change the SoC's settings. Results, in `fpga/out/`:
+
+| File | What it is |
+|---|---|
+| `fpga.rbf` | The core image, about 2 MB |
+| `fpga.dtbo` | Its device tree overlay: the base's, plus `fpga/overlay/tic.dtso` |
+| `de25-nano-core-tic_<version>_arm64.deb` | The two as a package, for [install.md](install.md) |
+
+The build tree is `fpga/work/build`. After changing a source, delete it and build again:
+the compile does not notice changed sources.
+
+The version of the package is in `fpga/VERSION`. Raise it whenever a changed core is given
+to anyone.
+
+### Source
+
+| | |
+|---|---|
+| `core.conf` | The core's name, `tic` |
+| `src/tic.sv` | The counter, samplers, FIFO and registers |
+| `ext/ports.svh`, `ext/logic.svh`, `ext/connections.svh` | What the design adds to the base's top level, through its three hooks |
+| `platform-designer.txt`, `tcl/` | Platform Designer scripts: the TIC's PLL and its register bridge, the three UARTs |
+| `assignments.qsf` | Pins, placement regions for the samplers, source and constraint files |
+| `constraints/tic.sdc` | Timing constraints |
+| `overlay/tic.dtso` | Device tree nodes for the TIC and the UARTs |
+| `BASE_TAG`, `VERSION` | The base's tag this is built on; the package's version |
+
+### Simulation
+
+```
+fpga/sim/run-tic.sh
+```
+
+Seconds, with Verilator 5; no Quartus and no board. The bench drives edges at random times
+on every channel and checks each timestamp to the quarter period, the missed counts, the
+FIFO, the snapshot register, the interrupt and the copy of the counter that goes to the
+hub. Change `tic.sv` only with this passing.
+
+## The kernel module
+
+The driver is one file, `kernel/driver/ptp_de25_tic.c`, built out of tree against the
+build tree of the kernel that the board runs:
+
+```
+make -C kernel/driver KDIR=/path/to/kernel/build/tree
+```
+
+`KDIR` is the kernel's output directory, configured and built for the board's kernel, so
+that the module's version string matches `uname -r` on the board. In a de25-nano-debian
+checkout where Task K has been built that is `work/linux-obj`; on an x86 machine add
+`ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-`.
+
+The result is `kernel/driver/ptp_de25_tic.ko`. Check it with
+`modinfo kernel/driver/ptp_de25_tic.ko`: `vermagic` must begin with the board's kernel
+release.
+
+The driver is written to go into `drivers/ptp/` of a kernel tree unchanged;
+`kernel/binding/` has the device tree binding that would go with it.
