@@ -3,8 +3,8 @@
  * PTP hardware clock for the time interval counter (TIC) in the FPGA fabric
  * of the Terasic DE25-Nano (Altera Agilex 5).
  *
- * The TIC is a free-running 64-bit counter (400 MHz on the DE25-Nano) and a
- * number of input channels. A rising edge on an enabled channel puts the
+ * The TIC is a free-running 64-bit counter, whose rate the FREQ register gives,
+ * and a number of input channels. A rising edge on an enabled channel puts the
  * counter value and the channel number into a FIFO, and a level interrupt is
  * high while the FIFO holds an event. Each channel is an external timestamp
  * (extts) channel of the clock. There is no network interface.
@@ -76,15 +76,16 @@
 #define TIC_MAX_CHANNELS	32
 
 /*
- * An event's timestamp is the counter value 2 to 3 counts after the edge
- * reached the channel's synchroniser: the number of counter clock edges
- * before the input edge, plus 2. Take the 2 off.
+ * The counter counts quarter periods of a 400 MHz clock (FREQ reads
+ * 1600000000). An event's timestamp is 16 to 17 counts after the edge reached
+ * the channel's samplers: the last sampling instant before the edge, plus 17.
+ * Take the 17 off.
  */
-#define TIC_EVT_DELAY		2
+#define TIC_EVT_DELAY		17
 
 /*
- * Nanoseconds = counts * mult >> TIC_SHIFT. At 400 MHz, mult is 2.5 << 32, and
- * one step of mult is 0.09 ppb.
+ * Nanoseconds = counts * mult >> TIC_SHIFT. At 1.6 GHz, mult is 0.625 << 32,
+ * and one step of mult is 0.37 ppb.
  */
 #define TIC_SHIFT		32
 
@@ -167,7 +168,7 @@ static u64 tic_now(struct tic *tic, struct ptp_system_timestamp *sts)
 	return (u64)hi << 32 | lo;
 }
 
-/* Called with tic->lock held. The counter does not wrap (1462 years). */
+/* Called with tic->lock held. The counter does not wrap (365 years). */
 static u64 tic_cyc2ns(struct tic *tic, u64 cyc)
 {
 	if (cyc >= tic->anchor_cyc)
