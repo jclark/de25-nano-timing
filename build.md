@@ -74,7 +74,7 @@ hub. Change `tic.sv` only with this passing.
 
 ```mermaid
 flowchart LR
-  k(["The build tree of<br/>the board's kernel"]) --> m["Build the module<br/>kernel/build.sh"]
+  k(["de25-nano-debian<br/>its kernel's build tree"]) --> m["Build the module<br/>kernel/build.sh"]
   d(["kernel/driver/"]) --> m
   m --> o1[/"ptp_de25_tic.ko"/] --> o2[/"de25-nano-tic-modules-&lt;release&gt;_&lt;version&gt;_arm64.deb"/]
 ```
@@ -84,22 +84,16 @@ kernel. The package holds the built module and depends on that kernel's package.
 
 ### What it needs first
 
-The build tree of the kernel that the board runs, and `dpkg-deb`.
-
-- On the machine where de25-nano-debian's Task K (the kernel) was built, the tree is that
-  checkout's `work/linux-obj`.
-- On another machine, `kernel/prepare.sh` makes one from the kernel's source at the same
-  commit and three things from the kernel's build: its configuration, its
-  `Module.symvers`, and its release (what `uname -r` prints). Its header comment says
-  where each is found.
-
-On an x86 machine set `ARCH=arm64` and `CROSS_COMPILE=aarch64-linux-gnu-` in the
-environment for both scripts.
+A checkout of de25-nano-debian in which its Task K (the kernel) has been built: the module
+is built against that build's tree, `work/linux-obj`, with the compiler that built the
+kernel. The script uses this machine's compiler if it is the one the kernel's
+configuration records, and the base's kernel container otherwise, so it needs what the
+base's kernel build needed and nothing more.
 
 ### Commands
 
 ```
-kernel/build.sh /path/to/kernel/build/tree
+BASE=/path/to/de25-nano-debian kernel/build.sh
 ```
 
 Seconds. Results, in `kernel/out/`:
