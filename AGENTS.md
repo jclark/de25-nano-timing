@@ -4,8 +4,7 @@ This repository is an FPGA design and a Linux driver for the Terasic DE25-Nano, 
 [de25-nano-debian](https://github.com/jclark/de25-nano-debian). Read `README.md` first,
 then `build.md`. The base's `AGENTS.md` applies to everything done with the base's build
 and to anything done on a board: read it too, in particular what only the person can do or
-must approve (flash writes, `de25-fpga select --force`, shutting down or restarting the
-board).
+must approve (anything that writes the flash, shutting down or restarting the board).
 
 ## Changing the repository
 

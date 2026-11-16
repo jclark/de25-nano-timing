@@ -5,46 +5,36 @@ v0.2 or later, stage 2 (the board's flash holds that project's HPS image). There
 release of this repository yet: the two packages come from your own build
 ([build.md](build.md)).
 
-## Install the core
+## Install
 
-Copy `de25-nano-core-tic_<version>_arm64.deb` to the board, then:
+Copy the two packages to the board: `de25-nano-core-tic_<version>_arm64.deb`, and
+`de25-nano-tic-modules-<kernel release>_<version>_arm64.deb` for the kernel the board runs
+(`uname -r`). Then:
 
 ```
-sudo apt install ./de25-nano-core-tic_*.deb
+sudo apt install ./de25-nano-core-tic_*.deb ./de25-nano-tic-modules-*.deb
 sudo de25-fpga select tic
 sudo reboot
 ```
 
-The package holds the core image and its device tree overlay. It depends on
-`de25-nano-boot-base`, the HPS image it was built for, which the board already has.
-`de25-fpga select` puts the core on the card for the next boot; the flash is not written.
+- The core package holds the core image and its device tree overlay. It depends on
+  `de25-nano-boot-base`, the HPS image it was built for, which a board running the base
+  core already has in its flash. So `de25-fpga select` only puts the core on the card for
+  the next boot; the flash is not written.
+- The modules package holds the driver, built for one kernel. It is loaded at boot by
+  itself when the TIC core is the one running. A newer kernel needs the package made for
+  that kernel: install it together with the kernel.
 
-After the reboot, `sudo de25-fpga status` names `tic` as the running core, and the three
-extra serial ports exist (`ls /dev/ttyS[2-4]`).
-
-To go back: `sudo de25-fpga select base` and reboot.
-
-## Install the driver
-
-The driver is a package made for one kernel, the one named in the package's name. Copy
-`de25-nano-tic-modules-<kernel release>_<version>_arm64.deb` for the kernel the board runs
-(`uname -r`) to the board, then:
-
-```
-sudo apt install ./de25-nano-tic-modules-*.deb
-```
-
-The module is loaded at boot by itself when the TIC core is the one running; to load it
-without a reboot, `sudo modprobe ptp_de25_tic`. A newer kernel needs the package made for
-that kernel: install it together with the kernel.
-
-`dmesg` shows a line saying that the timestamp hub was found, then one with the number of
-channels and the units:
+After the reboot, `sudo de25-fpga status` names `tic` as the running core, the three extra
+serial ports exist (`ls /dev/ttyS[2-4]`), and `dmesg` shows a line saying that the timestamp
+hub was found, then one with the number of channels and the units:
 
 ```
 ptp-de25-tic 20011000.tic: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
 ptp-de25-tic 20011000.tic: ptp1: 17 channels (internal 0x10000), FIFO 64, 1600000000 Hz
 ```
+
+To go back: `sudo de25-fpga select base` and reboot.
 
 ### A fixed name for the clock
 
@@ -116,9 +106,9 @@ PPS, measured by an independent counter.
 
 ## If something is wrong
 
-- **`de25-fpga select tic` refuses**: the core was built for another boot package than the
-  one in the flash. `sudo de25-fpga status` and `sudo de25-flash status` say what the board
-  has.
+- **`de25-fpga select tic` says the flash has to be written**: the board's flash holds
+  another HPS image than the one the core was built for. On a board running the base core
+  that does not happen. `sudo de25-fpga status` says what the flash and the card hold.
 - **No `ptp` device after `modprobe`**: `dmesg | grep tic`. "ID ..., not a TIC" means
   another core is running.
 - **No events**: the input is not connected, or is held high. Inputs have a pull-up and
