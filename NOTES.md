@@ -3,7 +3,7 @@
 What was measured, tried and found out while this was developed, and what is planned. The
 other pages describe the design as it is; this one is the background. Measurements "on a
 board" were made with earlier builds of the same design, before it was moved onto
-de25-nano-debian v0.2.
+de25-nano-debian v0.2, unless they say otherwise.
 
 ## Versions
 
@@ -59,6 +59,20 @@ The board's 50 MHz oscillator ran 3 to 4.5 ppm slow against GNSS, drifting slowl
   standard deviation 6 ns.
 - A GNSS PPS on channel 0, v6: successive edges 1,599,995,336 units apart, so the
   oscillator was 2.9 ppm slow.
+
+### On de25-nano-debian v0.2 (cores 0.1 and 0.2, Quartus 26.3)
+
+- The core loads on the base's HPS image; selecting it needed no reflash.
+- `PTP_SYS_OFFSET_PRECISE`: 12 calls, no error, each within 0.1 to 0.8 µs of a bracketed
+  software read taken just after, which is that read's own noise.
+- The clock ran in a straight line against the system clock, within ±0.45 µs by software
+  reads over 21 s.
+- chrony with the TIC selected: the TIC's PPS, the same PPS without the hardware
+  cross-timestamp, and SatPulse's measurement of that PPS through the Ethernet PHC agreed
+  within about 100 ns.
+- A lesson about chrony: with a LAN NTP server also selectable, chrony combined it with the
+  TIC and held the system clock 35 µs from the PPS. An NTP server that is close but not
+  that close has to be `noselect`, or it drags the PPS source.
 
 ### Extra edges on a PPS line
 

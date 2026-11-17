@@ -29,8 +29,9 @@ This is a working prototype, not a release.
 
 | | |
 |---|---|
-| FPGA design | Builds on de25-nano-debian v0.2, timing met. The same design, built before the move to v0.2 with its own HPS image, has run on a board. **The build on v0.2 has not run on a board yet.** |
-| Driver `ptp_de25_tic` | Tested on a board with that earlier build: external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, chrony with `refclock PHC ... extpps`. Out of tree, packaged for one kernel at a time. |
+| FPGA design | Builds on de25-nano-debian v0.2 with Quartus 26.3, timing met. It runs on a board on the base's HPS image, selected with `de25-fpga select tic` and no reflash. |
+| Driver `ptp_de25_tic` | Tested on a board: external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, chrony with `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Out of tree, packaged for one kernel at a time. |
+| Not yet tested | Inputs other than channel 0, the internal channel 16, and the three added serial ports beyond their appearing in Linux. |
 | Calibration | None. Inputs differ from each other by fixed delays of up to about 0.9 ns, and the four 625 ps steps of a clock period are not equally wide (see [how-it-works.md](how-it-works.md)). |
 | Interfaces | The register map, the device tree binding and the names may still change. |
 
