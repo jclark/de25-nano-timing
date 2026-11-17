@@ -81,11 +81,18 @@ refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC
 A PPS gives the second's edge but not which second it is, so chrony needs another source
 for that. There are two ways:
 
-- **A network time server.** chrony uses the PPS once it is synchronised to a server,
-  which takes about two minutes after it starts unless the server has `iburst`. A server
-  that is close to the PPS but not as good, such as one on the local network, should have
-  `noselect` on its line: otherwise chrony averages it with the TIC, and the system clock
-  sits tens of microseconds from the PPS.
+- **A network time server.** Give the server `iburst`, so that chrony is synchronised
+  within seconds of starting and begins to accept the pulses, and give the TIC's source
+  `prefer`, so that once it is usable the server is not averaged with it (a server on the
+  local network is close enough to the PPS to be averaged in otherwise, and the system
+  clock then sits tens of microseconds from the PPS):
+
+  ```
+  server <ntp server> iburst
+  refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC prefer
+  ```
+
+  This arrangement has not been run on a board yet; the next one has.
 - **The receiver's serial messages, through SatPulse.** `satpulsed` gives chrony the time
   of day from the receiver, and the TIC's source is locked to that one, which only numbers
   the seconds. chrony then uses the TIC about 15 seconds after it starts, with no network:

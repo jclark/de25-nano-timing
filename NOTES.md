@@ -70,9 +70,11 @@ The board's 50 MHz oscillator ran 3 to 4.5 ppm slow against GNSS, drifting slowl
 - chrony with the TIC selected: the TIC's PPS, the same PPS without the hardware
   cross-timestamp, and SatPulse's measurement of that PPS through the Ethernet PHC agreed
   within about 100 ns.
-- A lesson about chrony: with a LAN NTP server also selectable, chrony combined it with the
-  TIC and held the system clock 35 µs from the PPS. An NTP server that is close but not
-  that close has to be `noselect`, or it drags the PPS source.
+- A lesson about chrony: with a LAN NTP server also selectable and nothing preferred,
+  chrony combined the server with the TIC and held the system clock 35 µs from the PPS.
+  Making the server `noselect` cured that, but left chrony waiting two minutes for an
+  internet server before it would use the pulses. `prefer` on the TIC's source, or locking
+  it to a time-of-day source, avoids both ([install.md](install.md)).
 
 ### Extra edges on a PPS line
 
