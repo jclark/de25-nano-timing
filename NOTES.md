@@ -105,18 +105,24 @@ What was learnt:
 The design uses variant D, with each header's samplers in a reserved region of two LABs
 where that header's inputs enter the fabric.
 
-### The present build
+### The builds so far
 
-Quartus 26.3, timing model, slow corner at 0 °C:
+From the timing model, slow corner at 0 °C. "Spread" is the spread of the four sampling
+instants within a channel: 0 would be four equal quarters.
 
-- Spread of the four instants within a channel: 56 to 173 ps on 13 channels; 316 ps on
-  channel 2, 371 ps on channel 11, 301 ps on channel 15. At the fast corner about half.
-- Offset of each channel from channel 0: −617 to +169 ps. Mostly the routes from the pins
-  to the samplers, 3.0 to 3.8 ns.
-- Which channels come out worst changes with every compile: the same design compiled with
-  Quartus 26.1.1 had one channel out of line (channel 9, 348 ps) and these three in line.
-- Channel 16, which comes from inside the SoC, is not in this analysis.
-- Timing: the 400 MHz counter clock has +0.016 ns of setup slack.
+| Build | Most channels | Channels out of line | TIC clock setup slack |
+|---|---|---|---|
+| Quartus 26.1.1 (v6) | 66 to 211 ps | 9: 348 ps | +0.133 ns |
+| Quartus 26.3, core 0.1 | 56 to 173 ps | 2: 316, 11: 371, 15: 301 ps | +0.016 ns |
+| Quartus 26.3, core 0.2 | 40 to 161 ps | 2: 299, 6: 265, 7: 339, 9: 388 ps | +0.150 ns |
+
+- The source is the same in all three: which channels come out worst, and how many, is
+  decided anew by each compile's routing.
+- At the fast corner the spreads are about half.
+- Offset of each channel from channel 0, core 0.2: −679 to +33 ps. Mostly the routes from
+  the pins to the samplers, 3.1 to 3.9 ns.
+- All 64 header samplers are in their reserved regions in each build. Channel 16, which
+  comes from inside the SoC, is not in this analysis.
 
 ## How the hub's counter input was found
 
