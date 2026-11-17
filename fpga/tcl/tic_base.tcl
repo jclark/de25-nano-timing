@@ -4,7 +4,7 @@
 #    four 400 MHz outputs: 0 the counter and the TIC's fast-side logic (tic_clk); 1 the same at 90
 #    degrees, for one hop of the four-phase samples (tic_clk90); 2 and 3 the samplers only, at 0
 #    and 90 degrees (tic_sclk0, tic_sclk90: nothing else on them, so that their trees reach the
-#    samplers alike; NOTES.md, "Four-phase capture: what was tried", variant D).
+#    samplers alike; NOTES.md, "Four-phase capture", variant D).
 # Run after tic_fabric.tcl:
 #   qsys-script --quartus-project=top.qpf --system-file=baseline_top.qsys --script=tic_base.tcl
 package require qsys

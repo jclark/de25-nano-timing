@@ -79,23 +79,12 @@ refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC
 `pin=-1` because the clock has no programmable pins; add `channel=N` for another channel.
 
 A PPS gives the second's edge but not which second it is, so chrony needs another source
-for that. There are two ways:
+for that.
 
-- **A network time server.** Give the server `iburst`, so that chrony is synchronised
-  within seconds of starting and begins to accept the pulses, and give the TIC's source
-  `prefer`, so that once it is usable the server is not averaged with it (a server on the
-  local network is close enough to the PPS to be averaged in otherwise, and the system
-  clock then sits tens of microseconds from the PPS):
-
-  ```
-  server <ntp server> iburst
-  refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC prefer
-  ```
-
-  This arrangement has not been run on a board yet; the next one has.
-- **The receiver's serial messages, through SatPulse.** `satpulsed` gives chrony the time
-  of day from the receiver, and the TIC's source is locked to that one, which only numbers
-  the seconds. chrony then uses the TIC about 15 seconds after it starts, with no network:
+- **Normally: the receiver's serial messages, through SatPulse.** `satpulsed` gives chrony
+  the time of day from the receiver, and the TIC's source is locked to that one, which only
+  numbers the seconds. chrony uses the TIC about 15 seconds after it starts, with no
+  network:
 
   ```
   refclock SOCK /var/run/chrony.satpulse.sock poll 0 filter 1 refid GNSS noselect
@@ -104,6 +93,14 @@ for that. There are two ways:
 
   For this, `satpulsed` runs without an Ethernet interface (no `interface` line in the
   `[phc]` section of `/etc/satpulse.toml`), so it does not steer the Ethernet port's clock.
+- **Without serial data: a network time server.** `iburst` on the server lets chrony
+  accept the pulses within seconds of starting; `prefer` on the TIC's source keeps the
+  server from being averaged with it afterwards:
+
+  ```
+  server <ntp server> iburst
+  refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC prefer
+  ```
 
 chrony must not start before the clock exists. With the udev rule above, a drop-in
 `/etc/systemd/system/chrony.service.d/wait-ptp-tic.conf` makes it wait:
@@ -122,14 +119,6 @@ Debian's chronyd is killed by its system call filter when it stops with a PHC re
 that uses `extpps`
 ([chrony issue 52](https://gitlab.com/chrony/chrony/-/work_items/52)). It happens only at
 shutdown and does no other harm.
-
-### SatPulse steering the Ethernet clock
-
-SatPulse can instead discipline the Ethernet port's clock from a PPS on JP1 pin 14, as on
-the base core. That works unchanged with the TIC core: the pin goes to both clocks.
-Channel 16 of the TIC timestamps the Ethernet clock's PPS output, so with that output
-switched on, the difference between channels 16 and 0 is the Ethernet clock's offset from
-the receiver's PPS, measured by an independent counter.
 
 ## If something is wrong
 
