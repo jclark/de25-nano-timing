@@ -77,8 +77,26 @@ refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC
 ```
 
 `pin=-1` because the clock has no programmable pins; add `channel=N` for another channel.
+
 A PPS gives the second's edge but not which second it is, so chrony needs another source
-for that: an NTP server, or the receiver's serial data.
+for that. There are two ways:
+
+- **A network time server.** chrony uses the PPS once it is synchronised to a server,
+  which takes about two minutes after it starts unless the server has `iburst`. A server
+  that is close to the PPS but not as good, such as one on the local network, should have
+  `noselect` on its line: otherwise chrony averages it with the TIC, and the system clock
+  sits tens of microseconds from the PPS.
+- **The receiver's serial messages, through SatPulse.** `satpulsed` gives chrony the time
+  of day from the receiver, and the TIC's source is locked to that one, which only numbers
+  the seconds. chrony then uses the TIC about 15 seconds after it starts, with no network:
+
+  ```
+  refclock SOCK /var/run/chrony.satpulse.sock poll 0 filter 1 refid GNSS noselect
+  refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC lock GNSS
+  ```
+
+  For this, `satpulsed` runs without an Ethernet interface (no `interface` line in the
+  `[phc]` section of `/etc/satpulse.toml`), so it does not steer the Ethernet port's clock.
 
 chrony must not start before the clock exists. With the udev rule above, a drop-in
 `/etc/systemd/system/chrony.service.d/wait-ptp-tic.conf` makes it wait:
@@ -98,13 +116,13 @@ that uses `extpps`
 ([chrony issue 52](https://gitlab.com/chrony/chrony/-/work_items/52)). It happens only at
 shutdown and does no other harm.
 
-### With SatPulse
+### SatPulse steering the Ethernet clock
 
-SatPulse and the base's set-up use the Ethernet port's clock with a PPS on JP1 pin 14.
-That keeps working unchanged with the TIC core: the pin goes to both clocks. Channel 16 of
-the TIC timestamps the Ethernet clock's PPS output, so with that output switched on, the
-difference between channels 16 and 0 is the Ethernet clock's offset from the receiver's
-PPS, measured by an independent counter.
+SatPulse can instead discipline the Ethernet port's clock from a PPS on JP1 pin 14, as on
+the base core. That works unchanged with the TIC core: the pin goes to both clocks.
+Channel 16 of the TIC timestamps the Ethernet clock's PPS output, so with that output
+switched on, the difference between channels 16 and 0 is the Ethernet clock's offset from
+the receiver's PPS, measured by an independent counter.
 
 ## If something is wrong
 
