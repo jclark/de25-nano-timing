@@ -31,14 +31,16 @@ hub was found, then one with the number of channels and the units:
 
 ```
 ptp-de25-tic 20011000.tic: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
-ptp-de25-tic 20011000.tic: ptp1: 17 channels (internal 0x10000), FIFO 64, 1600000000 Hz
+ptp-de25-tic 20011000.tic: ptp0: 17 channels (internal 0x10000), FIFO 64, 1600000000 Hz
 ```
 
 To go back: `sudo de25-fpga select base` and reboot.
 
 ### A fixed name for the clock
 
-PTP clocks are numbered in the order they appear, so the number can change. A udev rule
+PTP clocks are numbered in the order their drivers start, so the numbers are not fixed:
+with the TIC's driver loaded at boot the TIC is usually `/dev/ptp0` and the Ethernet
+port's clock `/dev/ptp1`, the other way round from the base core alone. A udev rule
 gives the TIC a fixed name, `/dev/ptp_tic`. In `/etc/udev/rules.d/80-ptp-tic.rules`:
 
 ```

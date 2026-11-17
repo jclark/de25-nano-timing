@@ -50,8 +50,8 @@ Each row of the table is a pair of facing pins. "TIC n" is timestamp channel n.
 | fake ground | 27 | 28 | **TIC 7** |
 | **3.3 V** | 29 | 30 | **GND** |
 | free | 31 | 32 | UART TX, `/dev/ttyS2` |
-| SPI SCLK (`spi0`) | 33 | 34 | UART RX, `/dev/ttyS2` |
-| SPI MOSI | 35 | 36 | I2C SCL (`i2c-2`) |
+| SPI SCLK (SPI master 0) | 33 | 34 | UART RX, `/dev/ttyS2` |
+| SPI MOSI | 35 | 36 | I2C SCL (`10c02a00.i2c`) |
 | SPI MISO | 37 | 38 | I2C SDA |
 | SPI CE0 | 39 | 40 | SPI CE1 |
 
@@ -75,8 +75,8 @@ Each row of the table is a pair of facing pins. "TIC n" is timestamp channel n.
 | fake ground | 27 | 28 | **TIC 15** |
 | **3.3 V** | 29 | 30 | **GND** |
 | free | 31 | 32 | UART TX, `/dev/ttyS4` |
-| SPI SCLK (`spi1`) | 33 | 34 | UART RX, `/dev/ttyS4` |
-| SPI MOSI | 35 | 36 | I2C SCL (`i2c-3`) |
+| SPI SCLK (SPI master 1) | 33 | 34 | UART RX, `/dev/ttyS4` |
+| SPI MOSI | 35 | 36 | I2C SCL (`10c02b00.i2c`) |
 | SPI MISO | 37 | 38 | I2C SDA |
 | SPI CE0 | 39 | 40 | SPI CE1 |
 
@@ -89,6 +89,10 @@ What the words mean:
 - **Reserved**: pins 1 and 3 of each header are the only header pins that can feed a clock
   to an FPGA PLL. They are kept for an external frequency reference and are not connected.
 - **Free**: not connected in this design.
+- The serial ports have fixed names. I2C buses and PTP clocks do not: Linux numbers them
+  in the order their drivers start. The bus number of an I2C controller is in
+  `/sys/bus/platform/devices/<address>.i2c/`, as a directory `i2c-<number>`; for the TIC's
+  clock see [install.md](install.md).
 
 The pins that the base core also has are in the same places with the same functions: on
 JP1 pins 6, 8, 10, 14 and 33 to 40, on JP2 pins 33 to 40. Wiring made for the base core
@@ -98,7 +102,7 @@ stays as it is.
 
 | Channel | Pin | |
 |---|---|---|
-| 0 | JP1 pin 14 | Shared with the Ethernet PHC's timestamp input (`extts` on the PHC of `eth0`), so one PPS wired here is timestamped by both clocks |
+| 0 | JP1 pin 14 | Shared with the Ethernet PHC's timestamp input (its `extts` channel 1), so one PPS wired here is timestamped by both clocks |
 | 1 to 7 | JP1 pins 16, 18, 20, 22, 24, 26, 28 | |
 | 8 to 15 | JP2 pins 14, 16, 18, 20, 22, 24, 26, 28 | |
 | 16 | none | Internal: the Ethernet PHC's periodic output, as it leaves for JP1 pin 6 |
