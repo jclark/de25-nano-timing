@@ -20,6 +20,10 @@ wire [63:0]  tic_cnt;
 assign hub_cnt_clk = tic_clk;
 assign hub_cnt     = tic_cnt;
 
+// The PTP reference clock input from the FPGA (de25-nano-debian 0.3's hook): a running clock.
+// The overlay does not set altr,f2h_ptp_ref_clk, so ptp0 keeps its internal clock.
+assign emac_ptp_ref_clk = sys_clk_100;
+
     // Time interval counter. Channels 0-7 on JP1 (channel 0: the GNSS PPS on pin 14, which also
     // goes to the MAC's timestamp input), 8-15 on JP2, in pin order; channel 16 is internal:
     // the MAC's PPS output, on its way to JP1 pin 6. Four-phase capture: timestamps in quarter

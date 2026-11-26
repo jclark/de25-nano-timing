@@ -51,9 +51,13 @@ the base design routes the unused second MAC to the FPGA.
 
 Other things found on the way:
 
-- Routing a MAC to the FPGA switches on, by default, an option that takes the PTP
-  reference clock of all three MACs from the FPGA. It has to be switched off, or the
-  Ethernet port's PHC loses its clock.
+- Routing a MAC to the FPGA switches on, by default, an option that offers all three MACs
+  a PTP reference clock from the FPGA (`FPGA_EMAC_PTP_clk_en`). Up to de25-nano-debian 0.2
+  the base switched it off as a precaution. It only offers the input: Linux's dwmac-socfpga
+  selects the FPGA clock for a MAC only when its device tree node has
+  `altr,f2h_ptp_ref_clk` (or the MAC is MII, GMII or SGMII; ptp0 is RGMII). From 0.3 the
+  base has it on, with the input as a hook (`emac_ptp_ref_clk`); this design gives it the
+  system clock and does not set the property, so ptp0 keeps its internal clock.
 - A MAC routed to the FPGA wants its receive and transmit clocks running before it leaves
   reset; the design gives it the 100 MHz system clock.
 - The hub is read over that MAC's own MDIO, at port 0x15, clause 22: four 16-bit registers
@@ -72,6 +76,17 @@ header and made 400 MHz from it, with timing met. So an external 10 MHz oscillat
 clock the counter directly. Pins 3 were not compiled. The layout keeps all four free.
 
 ## Planned
+
+- **ptp0 from a 10 MHz reference** (the breakout board, r0.3): an external 10 MHz on pin 1
+  and an onboard TCXO (frequency adjustable by a DAC over I2C) on pin 3, of whichever header
+  the board is on; pins 2 and 4 are their fake grounds (since 0.3). Each input to its own
+  IOPLL (pin 1 to 400 MHz from 10 MHz was test-compiled, timing met; pin 3 not yet). ptp0
+  takes the TCXO's PLL if it locks after the core loads, otherwise a clock made from the
+  board's 50 MHz, so one core works with or without the board; the overlay sets
+  `altr,f2h_ptp_ref_clk` on `&gmac0`. At 400 MHz the kernel's rate for ptp0 is unchanged.
+  The other reference can be divided down and timestamped, so the two are compared. Open:
+  what ptp0 does if its clock stops while Linux runs (it stops too); whether the SPL or
+  U-Boot select the FPGA clock before Linux does.
 
 - **Calibration.** Four values per channel (the three quarter positions and the channel's
   offset), used as a table: corrected time = 4 × count + table[channel][quarter]. Measured

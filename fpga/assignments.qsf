@@ -69,7 +69,8 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[6]
 set_location_assignment PIN_CE8 -to jp2_tic[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_tic[7]
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[7]
-# Fake grounds, driven low: JP1 pins 5, 13, 15, ..., 27; JP2 pins 13, 15, ..., 27
+# Fake grounds, driven low: JP1 pins 5, 13, 15, ..., 27; JP2 pins 13, 15, ..., 27; and pins
+# 2 and 4 of each header, beside pins 1 and 3 (the breakout board's 10 MHz inputs)
 # JP1 pin 5 (fake ground)
 set_location_assignment PIN_Y2 -to jp1_gnd[0]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[0]
@@ -121,6 +122,18 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[6]
 # JP2 pin 27 (fake ground)
 set_location_assignment PIN_CE11 -to jp2_gnd[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[7]
+# JP1 pin 2 (fake ground)
+set_location_assignment PIN_Y1 -to jp1_gnd[9]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[9]
+# JP1 pin 4 (fake ground)
+set_location_assignment PIN_P1 -to jp1_gnd[10]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[10]
+# JP2 pin 2 (fake ground)
+set_location_assignment PIN_CG26 -to jp2_gnd[8]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[8]
+# JP2 pin 4 (fake ground)
+set_location_assignment PIN_CD23 -to jp2_gnd[9]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[9]
 # Soft UARTs of the receiver blocks (TX out, RX in with a weak pull-up: idle high)
 # JP1 pin 32
 set_location_assignment PIN_AH19 -to jp1_32_uart1_tx
