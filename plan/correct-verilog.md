@@ -15,17 +15,58 @@ The SystemVerilog is written by hand, and checked by a Verilator test bench
 the quarter period, the missed counts, the FIFO, the snapshot register, the interrupt and
 the counter copy to the hub. It tests cases; it proves nothing.
 
-## To try
+## Division of labour
 
-- **Lean**, where a proof is worth more than a test bench: the register interface's
-  specification, written so that properties of it can be stated and proved; the
-  arithmetic from counts to time (rates, fixed-point scaling, the sub-nanosecond
-  fraction); properties of `ts.sv`, such as the event queue never losing or reordering an
-  event.
-- **Sparkle** (github.com/Verilean/sparkle): an HDL embedded in Lean 4, after Clash,
-  which simulates and generates SystemVerilog from the same code the proofs are about, and
-  has a clock-domain-crossing library. It would suit the queue, the registers and the
-  crossings to the system clock, not the parts that depend on the FPGA's clocking and
-  placement: the sampler clocks, the PLLs, the placement regions. It is young (0.1).
-- **Formal checks of the SystemVerilog as it stands** (assertions, an open-source checker
-  such as SymbiYosys), without changing language.
+An FPGA design has two kinds of work: chip-dependent physical/multi-clock wiring and
+system-independent logic and arithmetic. No single tool fits both, so the plan is to split
+modules cleanly along that boundary:
+
+- **Verilog-first (SymbiYosys + `yosys-slang` + Verilator)** for the physical and
+  multi-clock parts:
+  - Chip-dependent hardware: PLLs, pins, four-phase samplers (`ts_capv`), placement
+    regions, carry-chain delay lines, and 10 MHz clock selection.
+  - The multi-clock and bus shell: clock-domain crossings (400 MHz ↔ 100 MHz toggle
+    handshakes) and the Avalon-MM interface, where Quartus's timing file (`ts.sdc`) needs
+    stable register names.
+  - Formal harnesses live alongside the RTL (e.g. `fpga/formal/`), using unbounded
+    induction (`mode prove`) for safety invariants, multiclock bounded model checking for
+    async crossings, and mandatory `cover` checks so contradictory assumptions cannot make
+    a proof pass vacuously.
+- **Lean-first (plain Lean 4 and Sparkle)** for system-independent specifications,
+  arithmetic, and self-contained single-clock logic:
+  - **Plain Lean 4** (no HDL dependency): the register interface specification, the
+    fixed-point arithmetic from counts to time (rates, Q64.32 sub-nanosecond fractions,
+    overflow bounds), and calibration math.
+  - **Sparkle** (github.com/Verilean/sparkle, 0.2.x, Lean 4): self-contained single-clock
+    logic submodules where algorithmic correctness is the hard part (for example a TDC
+    delay-line decoder, an event queue core, or a programmable divider). Sparkle gives
+    kernel-checked Source → IR proofs (`#ved_*`) and emission checks (`#verify_emit`), and
+    emits a standalone `.sv` module that the outer SystemVerilog instantiates like any
+    other submodule.
+  - **Why Sparkle stays inside single-clock submodules**: Sparkle synthesises single-clock
+    modules only (its CDC library is a multi-threaded simulator, not synthesizable
+    multi-clock hardware), its built-in SV parser does not accept general hand-written
+    SystemVerilog, and its generated modules use internal names and packed outputs that
+    sit behind a thin SystemVerilog wrapper.
+  - Generated `.sv` files are committed (e.g. under `fpga/src/gen/`) so Quartus builds
+    need only SystemVerilog, with a check that Lean regenerates them unchanged. Where
+    hand-written SystemVerilog is preferred over Sparkle's emitted text, Yosys equivalence
+    checking (`equiv_induct`) can prove it bit-for-bit equivalent to the Sparkle module.
+
+## Next
+
+Experiment in a separate git worktree with applying these tools to concrete modules:
+
+- Add `fpga/formal/` with SymbiYosys proofs and `cover` checks for `fpga/src/ts.sv` (and
+  address the strict SystemVerilog use-before-declare references in `ts.sv` and the
+  mid-reset `NOW_LO` handshake corner case).
+- Try a Lean-first specification in `lean/` (starting with counts-to-time arithmetic or
+  the register interface) and a small Sparkle submodule emitting into `fpga/src/gen/`,
+  instantiated by `ts.sv` and verified end-to-end by both SymbiYosys and Verilator.
+
+## Open
+
+- Which modules of the design (existing and planned) belong in each bucket as the design
+  grows (10 MHz inputs, TDC, register interface).
+- How the verification toolchains (OSS CAD Suite for SymbiYosys/`yosys-slang`, Lean 4 /
+  Sparkle) are installed and invoked cleanly by scripts.
