@@ -50,25 +50,25 @@ to anyone.
 
 | | |
 |---|---|
-| `core.conf` | The core's name, `tic` |
-| `src/tic.sv` | The counter, samplers, FIFO and registers |
+| `core.conf` | The core's name, `timing` |
+| `src/ts.sv` | The counter, samplers, FIFO and registers |
 | `ext/ports.svh`, `ext/logic.svh`, `ext/connections.svh` | What the design adds to the base's top level, through its three hooks |
 | `platform-designer.txt`, `tcl/` | Platform Designer scripts: the TIC's PLL and its register bridge, the three UARTs |
 | `assignments.qsf` | Pins, placement regions for the samplers, source and constraint files |
-| `constraints/tic.sdc` | Timing constraints |
+| `constraints/ts.sdc` | Timing constraints |
 | `overlay/tic.dtso` | Device tree nodes for the TIC and the UARTs |
 | `BASE_TAG`, `VERSION` | The base's tag this is built on; the package's version |
 
 ### Simulation
 
 ```
-fpga/sim/run-tic.sh
+fpga/sim/run-ts.sh
 ```
 
 Seconds, with Verilator 5; no Quartus and no board. The bench drives edges at random times
 on every channel and checks each timestamp to the quarter period, the missed counts, the
 FIFO, the snapshot register, the interrupt and the copy of the counter that goes to the
-hub. Change `tic.sv` only with this passing.
+hub. Change `ts.sv` only with this passing.
 
 ## The kernel module
 

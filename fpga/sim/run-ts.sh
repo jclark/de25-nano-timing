@@ -1,0 +1,17 @@
+#!/bin/sh
+# Simulate src/ts.sv with Verilator 5 (tb_ts.sv). Usage: [BRIDGE=DIR] sim/run-ts.sh [+seed=N] [+us=N]
+# BRIDGE: the generated ip/fabric_subsys/ts_bridge directory of a built design; the bench then
+# reaches the timestamper through Platform Designer's Avalon bridge, as in the design.
+# Builds in sim/obj_ts (not in git).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here"
+verilator --lint-only -Wall ../src/ts.sv
+extra=
+if [ -n "${BRIDGE:-}" ]; then
+    extra="-DWITH_BRIDGE $BRIDGE/sim/ts_bridge.v $(ls "$BRIDGE"/altera_avalon_mm_bridge_*/sim/*.v)"
+fi
+# shellcheck disable=SC2086
+verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -j 0 --Mdir obj_ts \
+    --top-module tb_ts tb_ts.sv ../src/ts.sv $extra -o tb_ts >/dev/null
+exec obj_ts/tb_ts "$@"

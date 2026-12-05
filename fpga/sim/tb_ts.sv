@@ -1,4 +1,4 @@
-// Test bench for src/tic.sv (Verilator 5, --binary --timing).
+// Test bench for src/ts.sv (Verilator 5, --binary --timing).
 //
 // Rising edges at random times on all channels. The bench counts the sampling instants itself
 // (every quarter period: both edges of the 0 and 90 degree clocks), so it knows the exact
@@ -10,7 +10,7 @@
 // are checked against the bench's count at the time of the read. The clear bit is tested last.
 // Plusargs: +seed=N, +us=N (length of phase 1 in microseconds).
 `timescale 1ps/1ps
-module tb_tic;
+module tb_ts;
     localparam int NCH = 17;
     localparam int MW = (NCH + 3) / 4;
     localparam int TF2 = 1250;            // half period of the fast clock: 400 MHz
@@ -33,13 +33,13 @@ module tb_tic;
 
 `ifdef WITH_BRIDGE
     // The design's path: the bench drives the slave side of Platform Designer's generated
-    // tic_bridge (an altera_avalon_mm_bridge, as fpga/tcl/tic_fabric.tcl makes it), whose
-    // master side drives the TIC.
+    // ts_bridge (an altera_avalon_mm_bridge, as fpga/tcl/ts_fabric.tcl makes it), whose
+    // master side drives the timestamper.
     logic [7:0]  m_address;
     logic        m_read, m_write, m_readdatavalid, m_waitrequest;
     logic [31:0] m_writedata, m_readdata;
     logic [3:0]  m_byteenable;
-    tic_bridge bridge (
+    ts_bridge bridge (
         .clk(clk_s), .reset(!rst_s_n),
         .s0_waitrequest(waitrequest), .s0_readdata(readdata), .s0_readdatavalid(readdatavalid),
         .s0_burstcount(1'b1), .s0_writedata(writedata), .s0_address(address), .s0_write(write),
@@ -48,14 +48,14 @@ module tb_tic;
         .m0_readdatavalid(m_readdatavalid), .m0_burstcount(), .m0_writedata(m_writedata),
         .m0_address(m_address), .m0_write(m_write), .m0_read(m_read),
         .m0_byteenable(m_byteenable), .m0_debugaccess());
-    tic #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
+    ts #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(m_address), .avs_read(m_read), .avs_write(m_write),
         .avs_writedata(m_writedata), .avs_byteenable(m_byteenable), .avs_readdata(m_readdata),
         .avs_readdatavalid(m_readdatavalid), .avs_waitrequest(m_waitrequest),
         .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq));
 `else
-    tic #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
+    ts #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),

@@ -16,10 +16,10 @@ must approve (anything that writes the flash, shutting down or restarting the bo
   must not change the SoC's settings, use a pin the base uses, or need an edit to a file of
   the base's. If it needs something the base's hooks do not give, the change belongs in the
   base.
-- After a change to `fpga/src/tic.sv`: `fpga/sim/run-tic.sh` must pass. After any change
+- After a change to `fpga/src/ts.sv`: `fpga/sim/run-ts.sh` must pass. After any change
   to the design: build from a clean `fpga/work/build`, and raise `fpga/VERSION` if the
   result leaves the build machine.
-- The register map in the header of `fpga/src/tic.sv`, the table in `how-it-works.md`, the
+- The register map in the header of `fpga/src/ts.sv`, the table in `how-it-works.md`, the
   driver and the binding must agree. So must `wiring.md`, `fpga/assignments.qsf` and
   the comments in `fpga/ext/ports.svh`.
 - `NOTES.md` holds design reasoning and plans only. No records of test runs, and nothing

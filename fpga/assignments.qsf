@@ -4,71 +4,71 @@
 # Pin numbers from Terasic's golden top (DE25-Nano resource package, revision B):
 # GPIOn_D[0..9] = header pins 1-10, [10..25] = 13-28, [26..35] = 31-40.
 #============================================================
-# The TIC's PLL reference: CLOCK0_50
-set_location_assignment PIN_DJ35 -to tic_clk50
-set_instance_assignment -name IO_STANDARD "1.1-V" -to tic_clk50
-# TIC inputs: JP1 pins 16, 18, ..., 28 = jp1_tic[0..6] (channels 1-7)
+# The timestamper's PLL reference: CLOCK0_50
+set_location_assignment PIN_DJ35 -to ts_clk50
+set_instance_assignment -name IO_STANDARD "1.1-V" -to ts_clk50
+# Timestamper inputs: JP1 pins 16, 18, ..., 28 = jp1_ts[0..6] (channels 1-7)
 # JP1 pin 16
-set_location_assignment PIN_H6 -to jp1_tic[0]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_tic[0]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_tic[0]
+set_location_assignment PIN_H6 -to jp1_ts[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_ts[0]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_ts[0]
 # JP1 pin 18
-set_location_assignment PIN_H11 -to jp1_tic[1]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_tic[1]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_tic[1]
+set_location_assignment PIN_H11 -to jp1_ts[1]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_ts[1]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_ts[1]
 # JP1 pin 20
-set_location_assignment PIN_B10 -to jp1_tic[2]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_tic[2]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_tic[2]
+set_location_assignment PIN_B10 -to jp1_ts[2]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_ts[2]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_ts[2]
 # JP1 pin 22
-set_location_assignment PIN_A10 -to jp1_tic[3]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_tic[3]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_tic[3]
+set_location_assignment PIN_A10 -to jp1_ts[3]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_ts[3]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_ts[3]
 # JP1 pin 24
-set_location_assignment PIN_B15 -to jp1_tic[4]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_tic[4]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_tic[4]
+set_location_assignment PIN_B15 -to jp1_ts[4]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_ts[4]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_ts[4]
 # JP1 pin 26
-set_location_assignment PIN_A13 -to jp1_tic[5]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_tic[5]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_tic[5]
+set_location_assignment PIN_A13 -to jp1_ts[5]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_ts[5]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_ts[5]
 # JP1 pin 28
-set_location_assignment PIN_C19 -to jp1_tic[6]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_tic[6]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_tic[6]
-# TIC inputs: JP2 pins 14, 16, ..., 28 = jp2_tic[0..7] (channels 8-15)
+set_location_assignment PIN_C19 -to jp1_ts[6]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_ts[6]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_ts[6]
+# Timestamper inputs: JP2 pins 14, 16, ..., 28 = jp2_ts[0..7] (channels 8-15)
 # JP2 pin 14
-set_location_assignment PIN_CH11 -to jp2_tic[0]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_tic[0]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[0]
+set_location_assignment PIN_CH11 -to jp2_ts[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[0]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[0]
 # JP2 pin 16
-set_location_assignment PIN_CR14 -to jp2_tic[1]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_tic[1]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[1]
+set_location_assignment PIN_CR14 -to jp2_ts[1]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[1]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[1]
 # JP2 pin 18
-set_location_assignment PIN_CR11 -to jp2_tic[2]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_tic[2]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[2]
+set_location_assignment PIN_CR11 -to jp2_ts[2]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[2]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[2]
 # JP2 pin 20
-set_location_assignment PIN_CV11 -to jp2_tic[3]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_tic[3]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[3]
+set_location_assignment PIN_CV11 -to jp2_ts[3]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[3]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[3]
 # JP2 pin 22
-set_location_assignment PIN_DJ3 -to jp2_tic[4]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_tic[4]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[4]
+set_location_assignment PIN_DJ3 -to jp2_ts[4]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[4]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[4]
 # JP2 pin 24
-set_location_assignment PIN_DN2 -to jp2_tic[5]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_tic[5]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[5]
+set_location_assignment PIN_DN2 -to jp2_ts[5]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[5]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[5]
 # JP2 pin 26
-set_location_assignment PIN_DD3 -to jp2_tic[6]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_tic[6]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[6]
+set_location_assignment PIN_DD3 -to jp2_ts[6]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[6]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[6]
 # JP2 pin 28
-set_location_assignment PIN_CE8 -to jp2_tic[7]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_tic[7]
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_tic[7]
+set_location_assignment PIN_CE8 -to jp2_ts[7]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[7]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[7]
 # Fake grounds, driven low: JP1 pins 5, 13, 15, ..., 27; JP2 pins 13, 15, ..., 27; and pins
 # 2 and 4 of each header, beside pins 1 and 3 (the breakout board's 10 MHz inputs)
 # JP1 pin 5 (fake ground)
@@ -160,11 +160,11 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_34_uart3_rx
 # clock) where that header's inputs enter the fabric (test-fourphase/place17.sh: unconstrained,
 # the fitter puts a header's samplers at X117-X120, Y49 for JP1 and Y9 for JP2). JP1's group also
 # samples channel 16, the MAC's PPS output.
-set_instance_assignment -name PLACE_REGION "X119 Y49 X120 Y49" -to "u_tic|u_cap_a"
-set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_tic|u_cap_a"
-set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_tic|u_cap_a"
-set_instance_assignment -name PLACE_REGION "X119 Y9 X120 Y9" -to "u_tic|g_b.u_cap_b"
-set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_tic|g_b.u_cap_b"
-set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_tic|g_b.u_cap_b"
-set_global_assignment -name SYSTEMVERILOG_FILE src/tic.sv
-set_global_assignment -name SDC_FILE tic.sdc
+set_instance_assignment -name PLACE_REGION "X119 Y49 X120 Y49" -to "u_ts|u_cap_a"
+set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|u_cap_a"
+set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|u_cap_a"
+set_instance_assignment -name PLACE_REGION "X119 Y9 X120 Y9" -to "u_ts|g_b.u_cap_b"
+set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|g_b.u_cap_b"
+set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|g_b.u_cap_b"
+set_global_assignment -name SYSTEMVERILOG_FILE src/ts.sv
+set_global_assignment -name SDC_FILE ts.sdc

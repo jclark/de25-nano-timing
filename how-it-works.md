@@ -27,7 +27,7 @@ software: a counter value, the time at that value, and a rate. Setting or adjust
 clock changes those three numbers and nothing in the FPGA, so the timestamps of all
 channels always come from one undisturbed counter.
 
-The source is `fpga/src/tic.sv`; its header comment is the reference for what follows.
+The source is `fpga/src/ts.sv`; its header comment is the reference for what follows.
 
 ## Timestamps in 625 ps units
 

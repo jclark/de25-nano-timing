@@ -1,6 +1,6 @@
 # Build trees and outputs (large, on disk only)
 /fpga/work/
 /fpga/out/
-/fpga/sim/obj_tic/
+/fpga/sim/obj_ts/
 # On the kernel build machine: a worktree of the kernel tree (see kernel/)
 /linux/

@@ -49,7 +49,7 @@ This is a working prototype, not a release.
 | | |
 |---|---|
 | `fpga/` | The FPGA design: a directory built by de25-nano-debian's FPGA build, through its hooks for derived designs |
-| `fpga/src/tic.sv` | The counter, the samplers and the registers |
+| `fpga/src/ts.sv` | The counter, the samplers and the registers |
 | `fpga/sim/` | A test bench for it (Verilator) |
 | `fpga/test-fourphase/`, `fpga/test-refclk/` | Experiments behind the design: sampler placement, and a header pin as a PLL reference |
 | `kernel/driver/` | The Linux driver, `ptp_de25_tic` |

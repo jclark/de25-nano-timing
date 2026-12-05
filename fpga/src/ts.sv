@@ -1,4 +1,4 @@
-// Time interval counter (TIC): timestamps rising edges on NCH inputs against a free-running
+// Timestamper: timestamps rising edges on NCH inputs against a free-running
 // 64-bit counter on a fast clock, and hands them to Linux through a FIFO behind Avalon-MM
 // registers on the system clock.
 //
@@ -8,7 +8,7 @@
 // counted as missed. The counter also goes out (cnt_out) to the SMTG hubs.
 //
 // Four-phase capture: each input is sampled four times a period, at 0, 90, 180 and 270 degrees,
-// by four flip-flops (in tic_capv, two instances: u_cap_a for the channels not in CAP_B, u_cap_b
+// by four flip-flops (in ts_capv, two instances: u_cap_a for the channels not in CAP_B, u_cap_b
 // for those in it, so that the .qsf can give each group a placement region near its pins) on two
 // sampler clocks (clk_a0, clk_a90: copies of clk_f and clk_f90 from the same PLL with nothing else
 // on them), both edges of each. The samples are moved into clk_f's domain with no hop shorter
@@ -48,7 +48,7 @@
 // hubs see it): a constant delay, the same on every channel. (The bench's form: 20 + the number
 // of sampling instants, every quarter period from the first clock edge, before the edge.)
 /* verilator lint_off UNUSEDSIGNAL */  // address[1:0], most write data bits, now_s[31:0]
-module tic #(
+module ts #(
     parameter int NCH = 17,
     parameter int FIFO_AW = 6,
     parameter int FREQ_HZ = 1_600_000_000,   // timestamp units per second: 4 x clk_f
@@ -108,10 +108,10 @@ module tic #(
         for (int i = 0; i < NCH; i++)
             if (IN_B[i]) db[gpos(i)] = tin[i]; else da[gpos(i)] = tin[i];
     end
-    tic_capv #(.N(NA)) u_cap_a (.s0(clk_a0), .s90(clk_a90), .d(da),
+    ts_capv #(.N(NA)) u_cap_a (.s0(clk_a0), .s90(clk_a90), .d(da),
                                 .q0(qa0), .q1(qa1), .q2(qa2), .q3(qa3));
     if (NB > 0) begin : g_b
-        tic_capv #(.N(NB)) u_cap_b (.s0(clk_a0), .s90(clk_a90), .d(db),
+        ts_capv #(.N(NB)) u_cap_b (.s0(clk_a0), .s90(clk_a90), .d(db),
                                     .q0(qb0), .q1(qb1), .q2(qb2), .q3(qb3));
     end else begin : g_nob
         assign {qb0, qb1, qb2, qb3} = '0;
@@ -321,7 +321,7 @@ endmodule
 // of its own so that the .qsf can place a group of channels next to their pins (a LAB takes two
 // clock signals at most, so the group needs two LABs at least: s0's registers and s90's).
 /* verilator lint_off DECLFILENAME */
-module tic_capv #(parameter int N = 1) (
+module ts_capv #(parameter int N = 1) (
     input  logic         s0,
     input  logic         s90,
     input  logic [N-1:0] d,
