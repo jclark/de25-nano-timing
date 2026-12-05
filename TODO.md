@@ -2,9 +2,8 @@
 
 Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 
-- **Testing the existing PPS inputs**: only channel 0 has been tried.
-- **Testing the serial ports**, together with the timing board's UART interface.
-- **Testing the internal channel 16**: ptp0's PPS, inside the FPGA.
+## Without the timing board
+
 - **The pin map.** Bring `wiring.md`, `fpga/assignments.qsf` and the comments in
   `fpga/ext/ports.svh` up to date with the board: the TCXO on pin 3, the SMA 10 MHz on
   pin 1, the TMP117 on the header's I2C (pins 36, 38), the PPS-out SMA
@@ -15,3 +14,8 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
   per clock; ignored assignments or unmatched names that belong to this design; whether
   the placement regions applied; the sampling spread per channel
   (`fpga/test-fourphase/window6.sh`), with channels over a limit reported.
+
+## With the timing board
+
+- **Testing the existing PPS inputs**: only channel 0 has been tried.
+- **Testing the serial ports**, together with the timing board's UART interface.
