@@ -1,0 +1,20 @@
+# Plan
+
+The larger pieces of work: those that need designing. In order; each has its own page in
+[plan/](plan/), with what has been worked out and decided for it. Jobs that only need
+doing are in [TODO.md](TODO.md).
+
+1. **The 10 MHz inputs**: support in the FPGA design and the driver for the timing
+   board's 10 MHz inputs ([plan/10mhz.md](plan/10mhz.md)).
+2. **Sub-nanosecond timing**: Linux's PTP core, the driver, and a TDC in the FPGA design
+   ([plan/subnanosecond.md](plan/subnanosecond.md)).
+3. **Producing correct Verilog with AI**: writing the design's SystemVerilog and verifying
+   that it is correct, not its synthesis ([plan/correct-verilog.md](plan/correct-verilog.md)).
+4. **A well-defined register interface**, and a driver that depends only on it
+   ([plan/register-interface.md](plan/register-interface.md)).
+5. **Calibration**: the internal offsets and delays, which matter, and how to compensate
+   for them ([plan/calibration.md](plan/calibration.md)).
+6. **Making the repository public**: how to describe what this is, the documentation, and
+   private details ([plan/public.md](plan/public.md)).
+7. **The PPS outputs**: what the timing boards' PPS outputs carry, and what control there
+   is over them ([plan/pps-outputs.md](plan/pps-outputs.md)).

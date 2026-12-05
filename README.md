@@ -42,7 +42,9 @@ This is a working prototype, not a release.
 - **[build.md](build.md)**: build the core image and the driver from source.
 - **[how-it-works.md](how-it-works.md)**: the design, the registers, the cross-timestamp,
   and what limits the accuracy.
-- **[NOTES.md](NOTES.md)**: why the design is as it is, and what is planned.
+- **[NOTES.md](NOTES.md)**: why the design is as it is.
+- **[PLAN.md](PLAN.md)**: the larger pieces of work, in order, with their plans in `plan/`.
+- **[TODO.md](TODO.md)**: simple jobs.
 
 ## What is here
 
