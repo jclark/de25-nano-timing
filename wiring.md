@@ -1,6 +1,6 @@
 # Wiring
 
-What is on the two 40-pin headers with the TIC core loaded, and how to connect GNSS
+What is on the two 40-pin headers with this core loaded, and how to connect GNSS
 receivers to it.
 
 ## Rules
@@ -9,7 +9,7 @@ receivers to it.
   supply only.
 - A receiver's **TX goes to an RX pin** here, and its RX to a TX pin.
 - Inputs have a weak pull-up, so an unconnected input reads high and gives no events.
-- The signal pins do what this page says only while the TIC core is loaded. With no core
+- The signal pins do what this page says only while this core is loaded. With no core
   loaded (before U-Boot loads it, or if it is refused) they are not driven.
 - Supply limits, from Terasic's manual: 5 V up to 1 A and 3.3 V up to 1.5 A per header.
 

@@ -1,31 +1,31 @@
 # Installing and using it
 
 For a DE25-Nano that runs [de25-nano-debian](https://github.com/jclark/de25-nano-debian)
-v0.2 or later, stage 2 (the board's flash holds that project's HPS image). There is no
-release of this repository yet: the two packages come from your own build
-([build.md](build.md)).
+v0.3 or later. A board on an earlier release is brought up to date as that project's
+install.md says, under "Updating". There is no release of this repository yet: the two
+packages come from your own build ([build.md](build.md)).
 
 ## Install
 
-Copy the two packages to the board: `de25-nano-core-tic_<version>_arm64.deb`, and
+Copy the two packages to the board: `de25-nano-core-timing_<version>_arm64.deb`, and
 `de25-nano-tic-modules-<kernel release>_<version>_arm64.deb` for the kernel the board runs
 (`uname -r`). Then:
 
 ```
-sudo apt install ./de25-nano-core-tic_*.deb ./de25-nano-tic-modules-*.deb
-sudo de25-fpga select tic
+sudo apt install ./de25-nano-core-timing_*.deb ./de25-nano-tic-modules-*.deb
+sudo de25-fpga select timing
 sudo reboot
 ```
 
 - The core package holds the core image and its device tree overlay. It depends on
-  `de25-nano-boot-base`, the HPS image it was built for, which a board running the base
+  `de25-nano-hps-image-base`, the HPS image it was built for, which a board running the base
   core already has in its flash. So `de25-fpga select` only puts the core on the card for
   the next boot; the flash is not written.
 - The modules package holds the driver, built for one kernel. It is loaded at boot by
-  itself when the TIC core is the one running. A newer kernel needs the package made for
+  itself when this core is the one running. A newer kernel needs the package made for
   that kernel: install it together with the kernel.
 
-After the reboot, `sudo de25-fpga status` names `tic` as the running core, the three extra
+After the reboot, `sudo de25-fpga status` names `timing` as the running core, the three extra
 serial ports exist (`ls /dev/ttyS[2-4]`), and `dmesg` shows a line saying that the timestamp
 hub was found, then one with the number of channels and the units:
 
@@ -122,7 +122,7 @@ shutdown and does no other harm.
 
 ## If something is wrong
 
-- **`de25-fpga select tic` says the flash has to be written**: the board's flash holds
+- **`de25-fpga select timing` says the flash has to be written**: the board's flash holds
   another HPS image than the one the core was built for. On a board running the base core
   that does not happen. `sudo de25-fpga status` says what the flash and the card hold.
 - **No `ptp` device after `modprobe`**: `dmesg | grep tic`. "ID ..., not a TIC" means

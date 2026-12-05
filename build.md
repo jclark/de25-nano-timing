@@ -10,14 +10,14 @@ must be built first: this repository has no FPGA build of its own.
 flowchart LR
   b(["de25-nano-debian<br/>its FPGA build, at the tag in fpga/BASE_TAG"]) --> q["Apply and compile<br/>the base's fpga/build.sh"]
   t(["fpga/<br/>this design"]) --> q
-  q --> o1[/"fpga.rbf, fpga.dtbo"/] --> p["Package<br/>the base's mkdeb-core"] --> o2[/"de25-nano-core-tic_&lt;version&gt;_arm64.deb"/]
+  q --> o1[/"fpga.rbf, fpga.dtbo"/] --> p["Package<br/>the base's mkdeb-core"] --> o2[/"de25-nano-core-timing_&lt;version&gt;_arm64.deb"/]
 ```
 
 ### What it needs first
 
 A checkout of de25-nano-debian in which its Task B (U-Boot) has been built, and everything
 its Task F (the FPGA design) needs: see that repository's `build.md` and `fpga/README.md`
-for Quartus and its licence. The TIC must be compiled with the same Quartus version as the
+for Quartus and its licence. This design must be compiled with the same Quartus version as the
 base's HPS image; using the base's build takes care of that.
 
 ### Commands
@@ -38,7 +38,7 @@ design would change the SoC's settings. Results, in `fpga/out/`:
 |---|---|
 | `fpga.rbf` | The core image, about 2 MB |
 | `fpga.dtbo` | Its device tree overlay: the base's, plus `fpga/overlay/tic.dtso` |
-| `de25-nano-core-tic_<version>_arm64.deb` | The two as a package, for [install.md](install.md) |
+| `de25-nano-core-timing_<version>_arm64.deb` | The two as a package, for [install.md](install.md) |
 
 The build tree is `fpga/work/build`. After changing a source, delete it and build again:
 the compile does not notice changed sources.

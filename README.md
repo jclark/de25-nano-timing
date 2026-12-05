@@ -1,9 +1,9 @@
 # A multi-channel timestamping clock for the Terasic DE25-Nano
 
-This repository adds a time interval counter (TIC) to the
+This repository adds timing hardware to the
 [Terasic DE25-Nano](https://www.terasic.com.tw/) (Altera Agilex 5 SoC FPGA) running
-[de25-nano-debian](https://github.com/jclark/de25-nano-debian). It is an FPGA core image and
-a Linux driver:
+[de25-nano-debian](https://github.com/jclark/de25-nano-debian). It is an FPGA core image,
+`timing`, and a Linux driver:
 
 - **16 timestamping inputs** on the two 40-pin GPIO headers, and one internal channel. A
   rising edge on any of them is timestamped against one free-running counter, in units of
@@ -20,7 +20,7 @@ clocks, and compare them with each other and with the system clock to about a na
 
 It is built on de25-nano-debian's base FPGA design and keeps everything the base has
 (Ethernet with its PTP clock, HDMI, the fan, UART, I2C and SPI on the headers). It is
-installed as a package beside the base core and selected with `de25-fpga select tic`; the
+installed as a package beside the base core and selected with `de25-fpga select timing`; the
 board's flash is not written.
 
 ## Status: prototype
@@ -29,7 +29,7 @@ This is a working prototype, not a release.
 
 | | |
 |---|---|
-| FPGA design | Builds on de25-nano-debian v0.2 with Quartus 26.3, timing met. It runs on a board on the base's HPS image, selected with `de25-fpga select tic` and no reflash. |
+| FPGA design | Builds on de25-nano-debian v0.3 with Quartus 26.3, timing met. It runs on a board on the base's HPS image, selected with `de25-fpga select timing` and no reflash. |
 | Driver `ptp_de25_tic` | Tested on a board: external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, chrony with `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Out of tree, packaged for one kernel at a time. |
 | Not yet tested | Inputs other than channel 0, the internal channel 16, and the three added serial ports beyond their appearing in Linux. |
 | Calibration | None. Inputs differ from each other by fixed delays of up to about 0.9 ns, and the four 625 ps steps of a clock period are not equally wide (see [how-it-works.md](how-it-works.md)). |

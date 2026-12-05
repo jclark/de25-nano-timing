@@ -93,7 +93,7 @@ Section: kernel
 Priority: optional
 Description: PTP clock driver for the DE25-Nano time interval counter
  The kernel module ptp_de25_tic, built for the kernel $release.
- It is loaded when the core image de25-nano-core-tic is the one running.
+ It is loaded when the core image de25-nano-core-timing is the one running.
 EOF
 for s in postinst postrm; do
     printf '#!/bin/sh\nset -e\nif [ -d /lib/modules/%s ]; then depmod %s || true; fi\n' "$release" "$release" > "$root/DEBIAN/$s"
