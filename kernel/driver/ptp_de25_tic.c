@@ -22,6 +22,12 @@
  * same whatever the reference. Each 10 MHz input is also a channel with a
  * divider, which timestamps every Nth edge (module parameter "ref_rate").
  *
+ * If the counter's clock fails after that (its PLL loses its lock, or a
+ * counter snapshot does not come back: the hardware then gives up and reads
+ * all ones), the clock is marked bad: its time functions return -EIO and
+ * its events are dropped, until the driver is loaded again. A check once a
+ * second reports a lost lock of either PLL.
+ *
  * Cross timestamps (PTP_SYS_OFFSET_PRECISE) come from the SMTG hub of an HPS
  * Ethernet MAC (Synopsys XGMAC) that is otherwise unused. The fabric feeds the
  * TIC counter into the hubs' fabric counter input, and one trigger (the MAC's
@@ -52,6 +58,7 @@
 #include <linux/reset.h>
 #include <linux/spinlock.h>
 #include <linux/timekeeping.h>
+#include <linux/workqueue.h>
 
 #include <clocksource/arm_arch_timer.h>
 
@@ -85,15 +92,23 @@
 #define TIC_STATUS_LOCKED	BIT(0)
 #define TIC_STATUS_SWITCHING	BIT(1)
 #define TIC_STATUS_SWITCH_FAIL	BIT(2)
+#define TIC_STATUS_LOCK_LOST	BIT(3)
 #define TIC_STATUS_CLKCUR	GENMASK(6, 4)
+#define TIC_STATUS_NOW_FAILED	BIT(7)
+#define TIC_STATUS_MEASURED	BIT(16)
 #define TIC_MACCLK_SRC		GENMASK(2, 0)
 #define TIC_MACCLK_CHOSEN	BIT(8)
 #define TIC_MACCLK_LOCKED	BIT(9)
+#define TIC_MACCLK_LOST		BIT(10)
+#define TIC_MACCLK_DEAD		BIT(11)
 #define TIC_REFINFO_CHAN	GENMASK(4, 0)
 #define TIC_REFINFO_KIND	GENMASK(7, 6)
 #define TIC_REF_EXTERNAL	1
 #define TIC_REF_OSCILLATOR	2
 #define TIC_MAX_REFS		4	/* REFINFO has a byte for each */
+#define TIC_MAX_REF_RATE	1000	/* events a second on a reference channel */
+#define TIC_DIV_MAX		GENMASK(23, 0)
+#define TIC_NOW_NONE		U64_MAX	/* NOW_LO/HI when the snapshot failed */
 #define TIC_CTRL_IRQ_EN		BIT(0)
 #define TIC_CLEAR_ALL		BIT(0)
 #define TIC_EVT_VALID		BIT(31)
@@ -140,12 +155,12 @@
 static int clock = -1;
 module_param(clock, int, 0444);
 MODULE_PARM_DESC(clock,
-	"Reference of the counter's clock, chosen at probe: -1 (default) the first timing board oscillator (TCXO) present, else 0; 0 the board's own oscillator; 1-4 a 10 MHz input");
+	"Reference of the counter's clock, chosen at probe: -1 (default) the first timing board oscillator (TCXO) present, else 0; 0 the board's own oscillator; 1-4 a 10 MHz input (if it cannot be used: 0)");
 
 static unsigned int ref_rate = 1;
 module_param(ref_rate, uint, 0444);
 MODULE_PARM_DESC(ref_rate,
-	"Timestamps per second on a 10 MHz input's channel (it timestamps every Nth edge); default 1");
+	"Timestamps per second on a 10 MHz input's channel (it timestamps every Nth edge): 1 to 1000, dividing the input's frequency exactly; default 1");
 
 struct tic_hub {
 	void __iomem *base;
@@ -175,7 +190,10 @@ struct tic {
 	u64 base_mult;
 	u32 enabled;
 	u8 missed[TIC_MAX_CHANNELS];
+	bool bad;		/* the counter's clock has failed */
+	bool mac_lost_seen;
 
+	struct delayed_work check;	/* the PLLs' locks, once a second */
 	struct tic_hub *hub;
 };
 
@@ -192,16 +210,33 @@ static void tic_write(struct tic *tic, unsigned int off, u32 val)
 }
 
 /* Called with tic->lock held. */
+/* Called with tic->lock held. */
+static void tic_mark_bad(struct tic *tic, const char *why)
+{
+	if (!tic->bad)
+		dev_err(tic->dev, "counter clock failed (%s): time unavailable until the driver is loaded again\n",
+			why);
+	tic->bad = true;
+}
+
+/*
+ * Called with tic->lock held. Returns TIC_NOW_NONE, and marks the clock bad,
+ * if the hardware gave up on the snapshot (the counter's clock stopped).
+ */
 static u64 tic_now(struct tic *tic, struct ptp_system_timestamp *sts)
 {
 	u32 lo, hi;
+	u64 now;
 
 	ptp_read_system_prets(sts);
 	lo = tic_read(tic, TIC_NOW_LO);
 	ptp_read_system_postts(sts);
 	hi = tic_read(tic, TIC_NOW_HI);
 
-	return (u64)hi << 32 | lo;
+	now = (u64)hi << 32 | lo;
+	if (now == TIC_NOW_NONE)
+		tic_mark_bad(tic, "no counter snapshot");
+	return now;
 }
 
 /* Called with tic->lock held. The counter does not wrap (365 years). */
@@ -223,7 +258,11 @@ static int tic_adjfine(struct ptp_clock_info *info, long scaled_ppm)
 
 	/* Move the anchor to now, so that the new rate applies from now. */
 	spin_lock_irqsave(&tic->lock, flags);
-	now = tic_now(tic, NULL);
+	now = tic->bad ? TIC_NOW_NONE : tic_now(tic, NULL);
+	if (now == TIC_NOW_NONE) {
+		spin_unlock_irqrestore(&tic->lock, flags);
+		return -EIO;
+	}
 	tic->anchor_ns = tic_cyc2ns(tic, now);
 	tic->anchor_cyc = now;
 	tic->mult = adjust_by_scaled_ppm(tic->base_mult, scaled_ppm);
@@ -251,8 +290,15 @@ static int tic_gettimex64(struct ptp_clock_info *info, struct timespec64 *ts,
 	unsigned long flags;
 	u64 ns;
 
+	u64 now;
+
 	spin_lock_irqsave(&tic->lock, flags);
-	ns = tic_cyc2ns(tic, tic_now(tic, sts));
+	now = tic->bad ? TIC_NOW_NONE : tic_now(tic, sts);
+	if (now == TIC_NOW_NONE) {
+		spin_unlock_irqrestore(&tic->lock, flags);
+		return -EIO;
+	}
+	ns = tic_cyc2ns(tic, now);
 	spin_unlock_irqrestore(&tic->lock, flags);
 
 	*ts = ns_to_timespec64(ns);
@@ -266,8 +312,15 @@ static int tic_settime64(struct ptp_clock_info *info,
 	struct tic *tic = container_of(info, struct tic, info);
 	unsigned long flags;
 
+	u64 now;
+
 	spin_lock_irqsave(&tic->lock, flags);
-	tic->anchor_cyc = tic_now(tic, NULL);
+	now = tic->bad ? TIC_NOW_NONE : tic_now(tic, NULL);
+	if (now == TIC_NOW_NONE) {
+		spin_unlock_irqrestore(&tic->lock, flags);
+		return -EIO;
+	}
+	tic->anchor_cyc = now;
 	tic->anchor_ns = timespec64_to_ns(ts);
 	spin_unlock_irqrestore(&tic->lock, flags);
 
@@ -355,8 +408,8 @@ static irqreturn_t tic_irq(int irq, void *data)
 		hi = tic_read(tic, TIC_EVT_HI);
 
 		ch = FIELD_GET(TIC_EVT_CHAN, evt);
-		/* An event from a channel just disabled. */
-		if (ch >= tic->nch || !(tic->enabled & BIT(ch)))
+		/* An event from a channel just disabled, or on a failed clock. */
+		if (ch >= tic->nch || !(tic->enabled & BIT(ch)) || tic->bad)
 			continue;
 
 		cyc = ((u64)hi << 32 | lo) - TIC_EVT_DELAY;
@@ -454,8 +507,10 @@ static int tic_hub_capture(struct tic *tic, struct tic_xtstamp *xt)
 	tic_hub_gpo0(hub, false);
 
 	spin_lock_irqsave(&tic->lock, flags);
-	tic0 = tic_now(tic, NULL);
+	tic0 = tic->bad ? TIC_NOW_NONE : tic_now(tic, NULL);
 	spin_unlock_irqrestore(&tic->lock, flags);
+	if (tic0 == TIC_NOW_NONE)
+		return -EIO;
 	sys0 = arch_timer_read_counter();
 
 	/* The rising edge of GPO0 triggers the capture. */
@@ -466,6 +521,10 @@ static int tic_hub_capture(struct tic *tic, struct tic_xtstamp *xt)
 	spin_lock_irqsave(&tic->lock, flags);
 	tic1 = tic_now(tic, NULL);
 	spin_unlock_irqrestore(&tic->lock, flags);
+	if (tic1 == TIC_NOW_NONE) {
+		tic_hub_gpo0(hub, false);
+		return -EIO;
+	}
 
 	ret = tic_hub_read64(hub, SMTG_SYS_COUNTER, &sys_cap);
 	if (!ret)
@@ -709,6 +768,8 @@ static const char *tic_ref_kind(u32 refinfo, unsigned int k)
 {
 	if (!k)
 		return "board oscillator";
+	if (k > TIC_MAX_REFS)
+		return "input";
 	switch (FIELD_GET(TIC_REFINFO_KIND, refinfo >> (8 * (k - 1)))) {
 	case TIC_REF_OSCILLATOR:
 		return "timing board oscillator";
@@ -719,23 +780,49 @@ static const char *tic_ref_kind(u32 refinfo, unsigned int k)
 	}
 }
 
+/* Ask for a switch of the counter clock and wait for it to end; returns STATUS. */
+static int tic_switch(struct tic *tic, unsigned int ref, u32 *st)
+{
+	int ret;
+
+	tic_write(tic, TIC_CLKSEL, ref);
+	/* Two attempts at most, each given up within about 11 ms. */
+	ret = readl_poll_timeout(tic->base + TIC_STATUS, *st,
+				 !(*st & TIC_STATUS_SWITCHING), 1000, 200000);
+	if (ret)
+		dev_err(tic->dev, "counter clock switch to reference %u did not end\n",
+			ref);
+	return ret;
+}
+
 /*
  * Choose the counter's reference (before the counter is used: a switch stops
  * the counter clock and leaves the counter meaningless) and set the dividers
- * of the reference channels.
+ * of the reference channels. If the reference asked for cannot be used, the
+ * counter goes on reference 0, the board's own oscillator.
  */
 static int tic_clock_setup(struct tic *tic, unsigned int nref)
 {
 	struct device *dev = tic->dev;
 	u32 ok, refinfo, divmask, refhz, st, mac;
-	unsigned int k, cur;
-	int want = clock, ret;
+	unsigned int k, cur, want = 0;
+	int ret;
 
 	nref = min_t(unsigned int, nref, TIC_MAX_REFS);
-	ok = tic_read(tic, TIC_REFOK);
+
+	/* The references are measured over two counts (about 21 ms) after the
+	 * FPGA starts, and a switch left from before may still be under way.
+	 */
+	ret = readl_poll_timeout(tic->base + TIC_STATUS, st,
+				 (st & TIC_STATUS_MEASURED) &&
+				 !(st & TIC_STATUS_SWITCHING), 1000, 300000);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "clock controller not ready (STATUS %#x)\n", st);
+
+	ok = tic_read(tic, TIC_REFOK) & GENMASK(nref - 1, 0);
 	refinfo = tic_read(tic, TIC_REFINFO);
-	if (want < 0) {
-		want = 0;
+	if (clock == -1) {
 		for (k = 1; k <= nref; k++)
 			if ((ok & BIT(k - 1)) &&
 			    FIELD_GET(TIC_REFINFO_KIND, refinfo >> (8 * (k - 1))) ==
@@ -743,32 +830,41 @@ static int tic_clock_setup(struct tic *tic, unsigned int nref)
 				want = k;
 				break;
 			}
-	} else if ((unsigned int)want > nref) {
-		dev_warn(dev, "clock=%d: no such reference, using 0\n", want);
-		want = 0;
+	} else if (clock < -1 || clock > (int)nref) {
+		dev_warn(dev, "clock=%d: no such reference, using 0\n", clock);
+	} else if (clock > 0 && !(ok & BIT(clock - 1))) {
+		dev_warn(dev, "clock=%d: reference %d (%s) not present, using 0\n",
+			 clock, clock, tic_ref_kind(refinfo, clock));
+	} else {
+		want = clock;
 	}
 
-	st = tic_read(tic, TIC_STATUS);
-	if (FIELD_GET(TIC_STATUS_CLKCUR, st) != want) {
-		tic_write(tic, TIC_CLKSEL, want);
-		/* The hardware gives up on a lock within about 25 ms. */
-		ret = readl_poll_timeout(tic->base + TIC_STATUS, st,
-					 !(st & TIC_STATUS_SWITCHING),
-					 1000, 200000);
+	/* Switch unless already on it and locked. */
+	if (FIELD_GET(TIC_STATUS_CLKCUR, st) != want ||
+	    !(st & TIC_STATUS_LOCKED) || (st & TIC_STATUS_LOCK_LOST)) {
+		ret = tic_switch(tic, want, &st);
 		if (ret)
-			return dev_err_probe(dev, ret,
-					     "counter clock switch did not end\n");
-		if (st & TIC_STATUS_SWITCH_FAIL)
-			dev_warn(dev, "reference %d (%s) %s\n", want,
-				 tic_ref_kind(refinfo, want),
-				 (!want || (ok & BIT(want - 1))) ?
-					 "did not lock" : "not present");
+			return ret;
+		if (st & TIC_STATUS_SWITCH_FAIL) {
+			dev_warn(dev, "reference %u (%s) did not lock, using 0\n",
+				 want, tic_ref_kind(refinfo, want));
+			if (want && FIELD_GET(TIC_STATUS_CLKCUR, st) != 0) {
+				ret = tic_switch(tic, 0, &st);
+				if (ret)
+					return ret;
+			}
+		}
 	}
 	cur = FIELD_GET(TIC_STATUS_CLKCUR, st);
+	if (cur != 0 && cur != want)
+		return dev_err_probe(dev, -EIO,
+				     "counter clock on reference %u, not %u or 0\n",
+				     cur, want);
 
 	divmask = tic_read(tic, TIC_DIVMASK);
 	refhz = tic_read(tic, TIC_REFFREQ);
-	if (ref_rate && ref_rate <= refhz) {
+	if (ref_rate && ref_rate <= TIC_MAX_REF_RATE && !(refhz % ref_rate) &&
+	    refhz / ref_rate - 1 <= TIC_DIV_MAX) {
 		for (k = 1; k <= nref; k++) {
 			unsigned int ch = FIELD_GET(TIC_REFINFO_CHAN,
 						    refinfo >> (8 * (k - 1)));
@@ -778,19 +874,48 @@ static int tic_clock_setup(struct tic *tic, unsigned int nref)
 					  refhz / ref_rate - 1);
 		}
 	} else {
-		dev_warn(dev, "ref_rate=%u: out of range, dividers left as they are\n",
-			 ref_rate);
+		dev_warn(dev, "ref_rate=%u: not 1 to %u dividing %u Hz; dividers left as they are\n",
+			 ref_rate, TIC_MAX_REF_RATE, refhz);
 	}
 
 	mac = tic_read(tic, TIC_MACCLK);
 	dev_info(dev,
 		 "counter clock on reference %u (%s); 10 MHz inputs present %#x; MAC PTP clock on reference %lu (%s)%s\n",
-		 cur, tic_ref_kind(refinfo, cur), (u32)(ok & GENMASK(nref - 1, 0)),
+		 cur, tic_ref_kind(refinfo, cur), ok,
 		 FIELD_GET(TIC_MACCLK_SRC, mac),
 		 tic_ref_kind(refinfo, FIELD_GET(TIC_MACCLK_SRC, mac)),
-		 (mac & TIC_MACCLK_CHOSEN) && (mac & TIC_MACCLK_LOCKED) ?
+		 (mac & TIC_MACCLK_DEAD) ? ", no reference locked" :
+		 ((mac & TIC_MACCLK_CHOSEN) && (mac & TIC_MACCLK_LOCKED)) ?
 			 "" : ", not locked");
 	return 0;
+}
+
+/* Once a second: has either PLL lost its lock? */
+static void tic_check_work(struct work_struct *work)
+{
+	struct tic *tic = container_of(to_delayed_work(work), struct tic, check);
+	unsigned long flags;
+	u32 st, mac;
+
+	st = tic_read(tic, TIC_STATUS);
+	if ((st & TIC_STATUS_LOCK_LOST) || !(st & TIC_STATUS_LOCKED)) {
+		spin_lock_irqsave(&tic->lock, flags);
+		tic_mark_bad(tic, "the counter PLL lost its lock");
+		spin_unlock_irqrestore(&tic->lock, flags);
+	}
+	mac = tic_read(tic, TIC_MACCLK);
+	if ((mac & TIC_MACCLK_LOST) && !tic->mac_lost_seen) {
+		dev_warn(tic->dev, "the MAC PTP clock's PLL lost its lock (eth0's PHC on that clock is unreliable)\n");
+		tic->mac_lost_seen = true;
+	}
+	schedule_delayed_work(&tic->check, HZ);
+}
+
+static void tic_check_stop(void *data)
+{
+	struct tic *tic = data;
+
+	cancel_delayed_work_sync(&tic->check);
 }
 
 static int tic_probe(struct platform_device *pdev)
@@ -833,7 +958,7 @@ static int tic_probe(struct platform_device *pdev)
 	/* No interrupt and no channels while the counter clock may switch. */
 	tic_write(tic, TIC_CTRL, 0);
 	tic_write(tic, TIC_ENABLE, 0);
-	nref = FIELD_GET(TIC_INFO_NREF, tic_read(tic, TIC_INFO));
+	nref = FIELD_GET(TIC_INFO_NREF, val);
 	if (nref) {
 		ret = tic_clock_setup(tic, nref);
 		if (ret)
@@ -889,6 +1014,13 @@ static int tic_probe(struct platform_device *pdev)
 	ret = devm_add_action_or_reset(dev, tic_irq_disable, tic);
 	if (ret)
 		return ret;
+
+	/* Stopped before anything above is undone (devm runs in reverse). */
+	INIT_DELAYED_WORK(&tic->check, tic_check_work);
+	ret = devm_add_action_or_reset(dev, tic_check_stop, tic);
+	if (ret)
+		return ret;
+	schedule_delayed_work(&tic->check, HZ);
 
 	dev_info(dev,
 		 "ptp%d: %u channels (internal %#x), FIFO %u, %u Hz\n",
