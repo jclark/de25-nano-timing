@@ -31,3 +31,27 @@ The driver is named after the interface, not this board, so these change with it
 driver (`ptp_de25_tic`), its compatible (`jclark,de25-nano-tic`), the PHC's name
 ("DE25-Nano TIC"), the module package (`de25-nano-tic-modules`), the ID register's value
 and the overlay. They are free to change until a first release.
+
+## Specification and verification
+
+Specify the register interface formally in plain Lean 4 (a design-time dependency only,
+not a build dependency; see [correct-verilog.md](correct-verilog.md)):
+
+- **Layout and behaviour in Lean 4**: define both the static register map (offsets,
+  bitfields, access modes, with proofs that offsets and fields do not overlap) and an
+  executable hardware state machine over 32-bit reads, writes and captured edges,
+  together with an abstract driver model. Prove end-to-end protocol properties: untorn
+  `NOW_LO`/`NOW_HI` snapshots under locking, in-order event delivery and conservation
+  across `EVT` reads, atomic `CLEAR` and `MISSED` wrap-around accounting, consistent
+  `EVT_DELAY` handling, and Q64.32 counts-to-time / `adjfine` re-anchoring (including
+  events captured before a re-anchor).
+- **RTL against the specification**: SymbiYosys (`yosys-slang`) proves the same
+  invariants directly on the SystemVerilog; the executable Lean model can also generate
+  sequences of bus operations and expected responses to replay against the RTL in
+  Verilator (differential testing).
+- **Driver against the RTL**: verify the real C driver logic against the real Verilog by
+  wiring `readl`/`writel` in a small test harness to Verilator's compiled RTL, testing
+  register accesses, IRQ draining, `MISSED` wrap accounting and timestamp conversion on
+  the build host without a board or Quartus run. Do not try to formally verify Linux
+  kernel C code in Lean; for isolated C arithmetic functions (such as `tic_cyc2ns`), a C
+  bounded model checker (such as CBMC) is an optional extra.
