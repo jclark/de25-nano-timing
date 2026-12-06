@@ -58,7 +58,7 @@ options ptp_de25_tic clock=1 ref_rate=1
   not lock is not used: the clock goes on reference 0 and `dmesg` says so.
 - `ref_rate`: timestamps a second on the 10 MHz inputs' channels (17 to 20), when a program
   enables them: 1 to 1000, a value that divides 10 MHz exactly (1, 2, 4, 5, 8, 10, 16, ...);
-  default 1. Another value is refused, with a message, and the dividers stay as they were.
+  default 1. Another value is refused, with a message, and 1 is used.
   At high rates, a program reading the TIC's events must keep up with every enabled channel
   or set a channel mask (`PTP_MASK_*`); chrony does so from version 4.6.
 

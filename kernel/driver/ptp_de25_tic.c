@@ -24,9 +24,12 @@
  *
  * If the counter's clock fails after that (its PLL loses its lock, or a
  * counter snapshot does not come back: the hardware then gives up and reads
- * all ones), the clock is marked bad: its time functions return -EIO and
- * its events are dropped, until the driver is loaded again. A check once a
- * second reports a lost lock of either PLL.
+ * all ones), the clock is marked bad: its channels are disabled, its time
+ * functions return -EIO and its events are dropped, until the driver is loaded
+ * again. STATUS records both failures until the next switch or CLEAR, and is
+ * checked on every use of the counter. A check once a second also catches a
+ * failure while the clock is idle, and reports a lost lock of the PLL that
+ * makes the Ethernet MACs' PTP clock.
  *
  * Cross timestamps (PTP_SYS_OFFSET_PRECISE) come from the SMTG hub of an HPS
  * Ethernet MAC (Synopsys XGMAC) that is otherwise unused. The fabric feeds the
@@ -172,6 +175,7 @@ struct tic {
 	struct device *dev;
 	void __iomem *base;
 	unsigned int nch;
+	unsigned int nref;	/* references besides 0; 0: no clock control */
 	unsigned int fifo_depth;
 	u32 internal;
 
@@ -192,6 +196,7 @@ struct tic {
 	u8 missed[TIC_MAX_CHANNELS];
 	bool bad;		/* the counter's clock has failed */
 	bool mac_lost_seen;
+	bool mac_dead_seen;
 
 	struct delayed_work check;	/* the PLLs' locks, once a second */
 	struct tic_hub *hub;
@@ -209,24 +214,54 @@ static void tic_write(struct tic *tic, unsigned int off, u32 val)
 	readl(tic->base + off);
 }
 
-/* Called with tic->lock held. */
-/* Called with tic->lock held. */
+/*
+ * Called with tic->lock held. The counter's time is lost for good: stop the
+ * channels, so that they no longer interrupt, and refuse time from now on.
+ */
 static void tic_mark_bad(struct tic *tic, const char *why)
 {
-	if (!tic->bad)
-		dev_err(tic->dev, "counter clock failed (%s): time unavailable until the driver is loaded again\n",
-			why);
+	if (tic->bad)
+		return;
+	dev_err(tic->dev, "counter clock failed (%s): time unavailable until the driver is loaded again\n",
+		why);
 	tic->bad = true;
+	tic->enabled = 0;
+	tic_write(tic, TIC_ENABLE, 0);
 }
 
 /*
- * Called with tic->lock held. Returns TIC_NOW_NONE, and marks the clock bad,
- * if the hardware gave up on the snapshot (the counter's clock stopped).
+ * Called with tic->lock held. Has the counter's clock failed? STATUS keeps a
+ * lost lock until the next switch, and a failed snapshot until CLEAR, so this
+ * sees a failure however brief, whenever it happened since probe.
+ */
+static bool tic_failed(struct tic *tic)
+{
+	u32 st;
+
+	if (tic->bad)
+		return true;
+	st = tic_read(tic, TIC_STATUS);
+	if (!(st & TIC_STATUS_LOCKED) ||
+	    (tic->nref && (st & TIC_STATUS_LOCK_LOST)))
+		tic_mark_bad(tic, "the counter PLL lost its lock");
+	else if (st & TIC_STATUS_NOW_FAILED)
+		tic_mark_bad(tic, "no counter snapshot");
+	return tic->bad;
+}
+
+/*
+ * Called with tic->lock held. Returns TIC_NOW_NONE if the counter's clock has
+ * failed, now or before (the hardware returns all ones when it gives up on a
+ * snapshot). STATUS is read after the snapshot, so that a failure before it
+ * is seen.
  */
 static u64 tic_now(struct tic *tic, struct ptp_system_timestamp *sts)
 {
 	u32 lo, hi;
 	u64 now;
+
+	if (tic->bad)
+		return TIC_NOW_NONE;
 
 	ptp_read_system_prets(sts);
 	lo = tic_read(tic, TIC_NOW_LO);
@@ -236,6 +271,8 @@ static u64 tic_now(struct tic *tic, struct ptp_system_timestamp *sts)
 	now = (u64)hi << 32 | lo;
 	if (now == TIC_NOW_NONE)
 		tic_mark_bad(tic, "no counter snapshot");
+	if (tic_failed(tic))
+		return TIC_NOW_NONE;
 	return now;
 }
 
@@ -258,7 +295,7 @@ static int tic_adjfine(struct ptp_clock_info *info, long scaled_ppm)
 
 	/* Move the anchor to now, so that the new rate applies from now. */
 	spin_lock_irqsave(&tic->lock, flags);
-	now = tic->bad ? TIC_NOW_NONE : tic_now(tic, NULL);
+	now = tic_now(tic, NULL);
 	if (now == TIC_NOW_NONE) {
 		spin_unlock_irqrestore(&tic->lock, flags);
 		return -EIO;
@@ -277,6 +314,10 @@ static int tic_adjtime(struct ptp_clock_info *info, s64 delta)
 	unsigned long flags;
 
 	spin_lock_irqsave(&tic->lock, flags);
+	if (tic_failed(tic)) {
+		spin_unlock_irqrestore(&tic->lock, flags);
+		return -EIO;
+	}
 	tic->anchor_ns += delta;
 	spin_unlock_irqrestore(&tic->lock, flags);
 
@@ -288,12 +329,10 @@ static int tic_gettimex64(struct ptp_clock_info *info, struct timespec64 *ts,
 {
 	struct tic *tic = container_of(info, struct tic, info);
 	unsigned long flags;
-	u64 ns;
-
-	u64 now;
+	u64 now, ns;
 
 	spin_lock_irqsave(&tic->lock, flags);
-	now = tic->bad ? TIC_NOW_NONE : tic_now(tic, sts);
+	now = tic_now(tic, sts);
 	if (now == TIC_NOW_NONE) {
 		spin_unlock_irqrestore(&tic->lock, flags);
 		return -EIO;
@@ -311,11 +350,10 @@ static int tic_settime64(struct ptp_clock_info *info,
 {
 	struct tic *tic = container_of(info, struct tic, info);
 	unsigned long flags;
-
 	u64 now;
 
 	spin_lock_irqsave(&tic->lock, flags);
-	now = tic->bad ? TIC_NOW_NONE : tic_now(tic, NULL);
+	now = tic_now(tic, NULL);
 	if (now == TIC_NOW_NONE) {
 		spin_unlock_irqrestore(&tic->lock, flags);
 		return -EIO;
@@ -342,6 +380,10 @@ static int tic_enable(struct ptp_clock_info *info,
 	ch = rq->extts.index;
 
 	spin_lock_irqsave(&tic->lock, flags);
+	if (on && tic_failed(tic)) {
+		spin_unlock_irqrestore(&tic->lock, flags);
+		return -EIO;
+	}
 	if (on) {
 		/* Count only the edges missed from now on. */
 		missed = tic_read(tic, TIC_MISSED(ch / 4));
@@ -393,6 +435,9 @@ static irqreturn_t tic_irq(int irq, void *data)
 	u64 cyc;
 
 	spin_lock(&tic->lock);
+
+	/* Once per drain: on a failed clock the events are taken and dropped. */
+	tic_failed(tic);
 
 	/*
 	 * The line is high while the FIFO holds an event, and goes low once
@@ -507,7 +552,7 @@ static int tic_hub_capture(struct tic *tic, struct tic_xtstamp *xt)
 	tic_hub_gpo0(hub, false);
 
 	spin_lock_irqsave(&tic->lock, flags);
-	tic0 = tic->bad ? TIC_NOW_NONE : tic_now(tic, NULL);
+	tic0 = tic_now(tic, NULL);
 	spin_unlock_irqrestore(&tic->lock, flags);
 	if (tic0 == TIC_NOW_NONE)
 		return -EIO;
@@ -551,7 +596,12 @@ static int tic_hub_capture(struct tic *tic, struct tic_xtstamp *xt)
 		return -EIO;
 	}
 
+	/* The counter's clock may have failed since tic1. */
 	spin_lock_irqsave(&tic->lock, flags);
+	if (tic_failed(tic)) {
+		spin_unlock_irqrestore(&tic->lock, flags);
+		return -EIO;
+	}
 	xt->device = ns_to_ktime(tic_cyc2ns(tic, tic_cap));
 	spin_unlock_irqrestore(&tic->lock, flags);
 
@@ -780,7 +830,10 @@ static const char *tic_ref_kind(u32 refinfo, unsigned int k)
 	}
 }
 
-/* Ask for a switch of the counter clock and wait for it to end; returns STATUS. */
+/*
+ * Ask for a switch of the counter clock and wait for it to end, leaving STATUS
+ * in *st. SWITCHING is set as the write lands, so the poll cannot end early.
+ */
 static int tic_switch(struct tic *tic, unsigned int ref, u32 *st)
 {
 	int ret;
@@ -795,6 +848,13 @@ static int tic_switch(struct tic *tic, unsigned int ref, u32 *st)
 	return ret;
 }
 
+/* Can the reference channels' dividers give rate timestamps a second? */
+static bool tic_rate_ok(u32 refhz, unsigned int rate)
+{
+	return rate && rate <= TIC_MAX_REF_RATE && refhz && !(refhz % rate) &&
+	       refhz / rate - 1 <= TIC_DIV_MAX;
+}
+
 /*
  * Choose the counter's reference (before the counter is used: a switch stops
  * the counter clock and leaves the counter meaningless) and set the dividers
@@ -805,7 +865,7 @@ static int tic_clock_setup(struct tic *tic, unsigned int nref)
 {
 	struct device *dev = tic->dev;
 	u32 ok, refinfo, divmask, refhz, st, mac;
-	unsigned int k, cur, want = 0;
+	unsigned int k, cur, rate, want = 0;
 	int ret;
 
 	nref = min_t(unsigned int, nref, TIC_MAX_REFS);
@@ -845,37 +905,47 @@ static int tic_clock_setup(struct tic *tic, unsigned int nref)
 		ret = tic_switch(tic, want, &st);
 		if (ret)
 			return ret;
-		if (st & TIC_STATUS_SWITCH_FAIL) {
+		if ((st & TIC_STATUS_SWITCH_FAIL) && want) {
 			dev_warn(dev, "reference %u (%s) did not lock, using 0\n",
 				 want, tic_ref_kind(refinfo, want));
-			if (want && FIELD_GET(TIC_STATUS_CLKCUR, st) != 0) {
-				ret = tic_switch(tic, 0, &st);
-				if (ret)
-					return ret;
-			}
+			/*
+			 * Even if the counter is still on 0: a switch to it
+			 * qualifies its lock afresh and clears LOCK_LOST.
+			 */
+			want = 0;
+			ret = tic_switch(tic, 0, &st);
+			if (ret)
+				return ret;
 		}
+		if (st & TIC_STATUS_SWITCH_FAIL)
+			return dev_err_probe(dev, -EIO,
+					     "counter PLL did not lock on the board oscillator (STATUS %#x)\n",
+					     st);
 	}
 	cur = FIELD_GET(TIC_STATUS_CLKCUR, st);
-	if (cur != 0 && cur != want)
+	if (cur != want)
 		return dev_err_probe(dev, -EIO,
-				     "counter clock on reference %u, not %u or 0\n",
+				     "counter clock on reference %u, not %u\n",
 				     cur, want);
 
 	divmask = tic_read(tic, TIC_DIVMASK);
 	refhz = tic_read(tic, TIC_REFFREQ);
-	if (ref_rate && ref_rate <= TIC_MAX_REF_RATE && !(refhz % ref_rate) &&
-	    refhz / ref_rate - 1 <= TIC_DIV_MAX) {
+	rate = ref_rate;
+	if (!tic_rate_ok(refhz, rate)) {
+		dev_warn(dev, "ref_rate=%u: not 1 to %u dividing %u Hz; using 1\n",
+			 rate, TIC_MAX_REF_RATE, refhz);
+		rate = 1;
+	}
+	if (!tic_rate_ok(refhz, rate)) {
+		dev_warn(dev, "REFFREQ %u Hz: dividers left as they are\n", refhz);
+	} else {
 		for (k = 1; k <= nref; k++) {
 			unsigned int ch = FIELD_GET(TIC_REFINFO_CHAN,
 						    refinfo >> (8 * (k - 1)));
 
 			if (ch < tic->nch && (divmask & BIT(ch)))
-				tic_write(tic, TIC_DIV(ch),
-					  refhz / ref_rate - 1);
+				tic_write(tic, TIC_DIV(ch), refhz / rate - 1);
 		}
-	} else {
-		dev_warn(dev, "ref_rate=%u: not 1 to %u dividing %u Hz; dividers left as they are\n",
-			 ref_rate, TIC_MAX_REF_RATE, refhz);
 	}
 
 	mac = tic_read(tic, TIC_MACCLK);
@@ -890,23 +960,29 @@ static int tic_clock_setup(struct tic *tic, unsigned int nref)
 	return 0;
 }
 
-/* Once a second: has either PLL lost its lock? */
+/*
+ * Once a second: has the counter's clock failed while nothing used it, and has
+ * the PLL of the Ethernet MACs' PTP clock lost its lock or given up?
+ */
 static void tic_check_work(struct work_struct *work)
 {
 	struct tic *tic = container_of(to_delayed_work(work), struct tic, check);
 	unsigned long flags;
-	u32 st, mac;
+	u32 mac;
 
-	st = tic_read(tic, TIC_STATUS);
-	if ((st & TIC_STATUS_LOCK_LOST) || !(st & TIC_STATUS_LOCKED)) {
-		spin_lock_irqsave(&tic->lock, flags);
-		tic_mark_bad(tic, "the counter PLL lost its lock");
-		spin_unlock_irqrestore(&tic->lock, flags);
-	}
-	mac = tic_read(tic, TIC_MACCLK);
+	spin_lock_irqsave(&tic->lock, flags);
+	tic_failed(tic);
+	spin_unlock_irqrestore(&tic->lock, flags);
+
+	/* MACCLK reads 0 without clock control. */
+	mac = tic->nref ? tic_read(tic, TIC_MACCLK) : 0;
 	if ((mac & TIC_MACCLK_LOST) && !tic->mac_lost_seen) {
-		dev_warn(tic->dev, "the MAC PTP clock's PLL lost its lock (eth0's PHC on that clock is unreliable)\n");
+		dev_warn(tic->dev, "the PLL of the Ethernet MACs' PTP clock (from the FPGA) lost its lock: a PHC on that clock is unreliable\n");
 		tic->mac_lost_seen = true;
+	}
+	if ((mac & TIC_MACCLK_DEAD) && !tic->mac_dead_seen) {
+		dev_warn(tic->dev, "the PLL of the Ethernet MACs' PTP clock (from the FPGA) locked on no reference\n");
+		tic->mac_dead_seen = true;
 	}
 	schedule_delayed_work(&tic->check, HZ);
 }
@@ -921,8 +997,8 @@ static void tic_check_stop(void *data)
 static int tic_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
+	unsigned long flags;
 	unsigned int irq;
-	unsigned int nref;
 	struct tic *tic;
 	u32 val, freq;
 	int ret;
@@ -958,27 +1034,33 @@ static int tic_probe(struct platform_device *pdev)
 	/* No interrupt and no channels while the counter clock may switch. */
 	tic_write(tic, TIC_CTRL, 0);
 	tic_write(tic, TIC_ENABLE, 0);
-	nref = FIELD_GET(TIC_INFO_NREF, val);
-	if (nref) {
-		ret = tic_clock_setup(tic, nref);
+	tic->nref = FIELD_GET(TIC_INFO_NREF, val);
+	if (tic->nref) {
+		ret = tic_clock_setup(tic, tic->nref);
 		if (ret)
 			return ret;
 	}
 
+	/* A lock lost since the last switch would make tic_failed() refuse. */
 	ret = readl_poll_timeout(tic->base + TIC_STATUS, val,
-				 val & TIC_STATUS_LOCKED, 1000, 100000);
+				 (val & TIC_STATUS_LOCKED) &&
+				 !(tic->nref && (val & TIC_STATUS_LOCK_LOST)),
+				 1000, 100000);
 	if (ret)
-		return dev_err_probe(dev, ret, "counter PLL not locked\n");
+		return dev_err_probe(dev, ret, "counter PLL not locked (STATUS %#x)\n",
+				     val);
 
-	/* No interrupt, no channels, nothing in the FIFO. */
-	tic_write(tic, TIC_CTRL, 0);
-	tic_write(tic, TIC_ENABLE, 0);
+	/* Nothing in the FIFO; NOW_FAILED cleared. */
 	tic_write(tic, TIC_CLEAR, TIC_CLEAR_ALL);
 
 	tic->base_mult = div_u64(((u64)NSEC_PER_SEC << TIC_SHIFT) + freq / 2,
 				 freq);
 	tic->mult = tic->base_mult;
+	spin_lock_irqsave(&tic->lock, flags);
 	tic->anchor_cyc = tic_now(tic, NULL);
+	spin_unlock_irqrestore(&tic->lock, flags);
+	if (tic->anchor_cyc == TIC_NOW_NONE)
+		return dev_err_probe(dev, -EIO, "no counter snapshot\n");
 	tic->anchor_ns = ktime_get_real_ns();
 
 	ret = tic_hub_probe(tic);

@@ -239,15 +239,17 @@ It reads the number of channels, the internal channels and the units from `INFO`
 
 Before registering the clock it waits for the references to have been measured, chooses
 the counter's reference (module parameter `clock`: -1, the default, the first timing board
-TCXO present, else 0; or 0 to 4; a reference that cannot be used gives 0), sets the
-dividers of the reference channels (`ref_rate`, timestamps a second: 1 to 1000, dividing
-10 MHz exactly; default 1), and logs which reference the counter and eth0's PHC are on.
+TCXO present, else 0; or 0 to 4; a reference that cannot be used gives 0; if even 0
+does not lock, the driver does not load), sets the dividers of the reference channels
+(`ref_rate`, timestamps a second: 1 to 1000, dividing 10 MHz exactly; default 1, and 1 in
+place of any other value), and logs which reference the counter and eth0's PHC are on.
 
 If the counter's clock fails while the driver runs (its PLL loses its lock, or a read of
-the counter returns no snapshot), the driver logs it once and from then on returns `-EIO`
-from its time functions and the cross-timestamp, and drops events, until it is loaded
-again: no wrong times. It checks both PLLs' locks once a second; a lost lock on eth0's
-PLL is only logged.
+the counter returns no snapshot), the driver logs it once, disables the channels, and from
+then on returns `-EIO` from its time functions, from enabling a channel and from the
+cross-timestamp, until it is loaded again: no wrong times. `STATUS` keeps both failures,
+and the driver reads it each time it uses the counter and once a second. A lost lock on
+eth0's PLL, or its failing to lock at all, is only logged.
 
 Do not read or write the TIC's registers or EMAC1's through `/dev/mem` while the driver is
 loaded.
