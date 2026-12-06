@@ -55,22 +55,18 @@ modules cleanly along that boundary:
 
 ## Done
 
-The experiment's result is three skills: `symbiyosys-formal` (SymbiYosys, `yosys-slang`),
-`verilator-sim` (lint and simulation) and `lean-hw-spec` (plain Lean 4 specifications).
-They are how the design's SystemVerilog is now written and checked.
+The experiment's result is three reusable skills (`symbiyosys-formal`, `verilator-sim`
+and `lean-hw-spec`) and a settled workflow:
 
-## Next
+- Plain Lean 4 is a **design-time** dependency for specifications and arithmetic, not a
+  build dependency of the FPGA image or kernel module.
+- SystemVerilog is verified directly with SymbiYosys (`yosys-slang` + Bitwuzla) and
+  Verilator.
+- **Sparkle** was evaluated and works for self-contained single-clock submodules, but is
+  not taken on as a dependency for now (its single-clock limit, experimental VED surface,
+  and toolchain coupling outweigh its benefit for RTL of this size; revisit if a future
+  single-clock algorithm such as a complex TDC decoder warrants it).
 
-Apply them to the design on main:
-
-- Formal harnesses in `fpga/formal/` for `fpga/src/tsclk.sv` and `fpga/src/ts.sv`: the
-  10 MHz clock control and its crossings first, then the existing handshakes, including
-  the mid-reset `NOW_LO` corner case and the use-before-declare references in `ts.sv`.
-- The register interface in Lean, as in [register-interface.md](register-interface.md).
-
-## Open
-
-- Which modules of the design (existing and planned) belong in each bucket as the design
-  grows (10 MHz inputs, TDC, register interface).
-- How the verification toolchains (OSS CAD Suite for SymbiYosys/`yosys-slang`, Lean 4 /
-  Sparkle) are installed and invoked cleanly by scripts.
+Applying these tools is now part of normal work on each module (such as `fpga/formal/`
+for `tsclk.sv` and `ts.sv`, and the Lean register specification in
+[../register-interface.md](../register-interface.md)).

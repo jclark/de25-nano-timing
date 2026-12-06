@@ -104,3 +104,28 @@ package, the ID register (which reads "TIC") and the overlay wait for the regist
 interface, since a driver for any design that implements it should be named after the
 interface, not this board. The register map, the binding and the driver's name are free
 to change until a first release.
+
+## Verification workflow
+
+For verifying SystemVerilog and its specifications without running Quartus, three tools
+split the work cleanly:
+
+- **Plain Lean 4** (design-time dependency only, zero external packages): system-independent
+  specifications, fixed-point counts-to-time and calibration arithmetic, and unbounded
+  queue/protocol proofs. Not a build dependency of the core image or kernel module.
+- **SymbiYosys + `yosys-slang` + Bitwuzla**: formal proofs directly on the production
+  SystemVerilog (unbounded induction for safety and CDC toggle-handshake ring stability,
+  multiclock BMC for async crossings and mid-run resets, and mandatory `cover` checks to
+  prevent vacuous assumptions).
+- **Verilator**: strict `-Wall` linting and full-scale randomized multi-phase simulation
+  (including picosecond timing and vendor bridge IP).
+
+**Sparkle** (Lean 4 HDL, v0.2.x) was evaluated: it can prove and emit self-contained
+single-clock submodules with kernel-checked Source → IR theorems (`#ved_*`) and emission
+checks (`#verify_emit`), and Yosys `equiv_induct` can prove hand-written SystemVerilog
+equivalent to it. It was not adopted as a dependency because it synthesises single-clock
+modules only (its CDC layer is a multi-threaded simulator, not synthesizable hardware
+CDC), its built-in SV parser does not accept general hand-written SystemVerilog, it emits
+fixed-width modules with generated internal names that do not suit `.sdc` constraints,
+and its multi-output/memory proof entries are still experimental. Plain Lean 4 plus
+SymbiYosys gives most of the assurance with far less toolchain coupling.

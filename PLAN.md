@@ -8,8 +8,9 @@ doing are in [TODO.md](TODO.md).
    board's 10 MHz inputs ([plan/10mhz.md](plan/10mhz.md)).
 2. **Sub-nanosecond timing**: Linux's PTP core, the driver, and a TDC in the FPGA design
    ([plan/subnanosecond.md](plan/subnanosecond.md)).
-3. **Producing correct Verilog with AI**: writing the design's SystemVerilog and verifying
-   that it is correct, not its synthesis ([plan/correct-verilog.md](plan/correct-verilog.md)).
+3. **Producing correct Verilog with AI** *(done)*: writing the design's SystemVerilog and
+   verifying that it is correct, not its synthesis
+   ([plan/archive/correct-verilog.md](plan/archive/correct-verilog.md)).
 4. **A well-defined register interface**, and a driver that depends only on it
    ([plan/register-interface.md](plan/register-interface.md)).
 5. **Calibration**: the internal offsets and delays, which matter, and how to compensate

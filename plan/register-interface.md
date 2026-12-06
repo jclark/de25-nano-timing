@@ -35,7 +35,7 @@ and the overlay. They are free to change until a first release.
 ## Specification and verification
 
 Specify the register interface formally in plain Lean 4 (a design-time dependency only,
-not a build dependency; see [correct-verilog.md](correct-verilog.md)):
+not a build dependency; see [archive/correct-verilog.md](archive/correct-verilog.md)):
 
 - **Layout and behaviour in Lean 4**: define both the static register map (offsets,
   bitfields, access modes, with proofs that offsets and fields do not overlap) and an
