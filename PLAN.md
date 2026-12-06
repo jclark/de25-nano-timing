@@ -13,9 +13,12 @@ doing are in [TODO.md](TODO.md).
    ([plan/archive/correct-verilog.md](plan/archive/correct-verilog.md)).
 4. **A well-defined register interface**, and a driver that depends only on it
    ([plan/register-interface.md](plan/register-interface.md)).
-5. **Calibration**: the internal offsets and delays, which matter, and how to compensate
+5. **Linux's DPLL subsystem**: the clocks' references visible and controllable through the
+   kernel's standard interface for them, in place of a module parameter
+   ([plan/dpll.md](plan/dpll.md)).
+6. **Calibration**: the internal offsets and delays, which matter, and how to compensate
    for them ([plan/calibration.md](plan/calibration.md)).
-6. **Making the repository public**: how to describe what this is, the documentation, and
+7. **Making the repository public**: how to describe what this is, the documentation, and
    private details ([plan/public.md](plan/public.md)).
-7. **The PPS outputs**: what the timing boards' PPS outputs carry, and what control there
+8. **The PPS outputs**: what the timing boards' PPS outputs carry, and what control there
    is over them ([plan/pps-outputs.md](plan/pps-outputs.md)).
