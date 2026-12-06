@@ -53,16 +53,20 @@ modules cleanly along that boundary:
     hand-written SystemVerilog is preferred over Sparkle's emitted text, Yosys equivalence
     checking (`equiv_induct`) can prove it bit-for-bit equivalent to the Sparkle module.
 
+## Done
+
+The experiment's result is three skills: `symbiyosys-formal` (SymbiYosys, `yosys-slang`),
+`verilator-sim` (lint and simulation) and `lean-hw-spec` (plain Lean 4 specifications).
+They are how the design's SystemVerilog is now written and checked.
+
 ## Next
 
-Experiment in a separate git worktree with applying these tools to concrete modules:
+Apply them to the design on main:
 
-- Add `fpga/formal/` with SymbiYosys proofs and `cover` checks for `fpga/src/ts.sv` (and
-  address the strict SystemVerilog use-before-declare references in `ts.sv` and the
-  mid-reset `NOW_LO` handshake corner case).
-- Try a Lean-first specification in `lean/` (starting with counts-to-time arithmetic or
-  the register interface) and a small Sparkle submodule emitting into `fpga/src/gen/`,
-  instantiated by `ts.sv` and verified end-to-end by both SymbiYosys and Verilator.
+- Formal harnesses in `fpga/formal/` for `fpga/src/tsclk.sv` and `fpga/src/ts.sv`: the
+  10 MHz clock control and its crossings first, then the existing handshakes, including
+  the mid-reset `NOW_LO` corner case and the use-before-declare references in `ts.sv`.
+- The register interface in Lean, as in [register-interface.md](register-interface.md).
 
 ## Open
 
