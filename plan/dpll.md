@@ -7,9 +7,9 @@ it is locked, in place of the driver's own module parameter (`clock`) and log li
 ## Where it stands
 
 In the reference implementation, the driver chooses the FPGA PHC's reference once, when it
-loads, from the module parameter `clock`; it reports what it chose, and what eth0's PHC is
-on, in `dmesg`; a lost lock makes the FPGA PHC refuse to give the time until the driver is
-loaded again. Nothing about the references is visible to user space otherwise.
+loads, from the module parameter `clock`; it reports what it chose in `dmesg`; a lost lock
+makes the FPGA PHC refuse to give the time until the driver is loaded again. Nothing about
+the references is visible to user space otherwise.
 
 ## The subsystem
 
@@ -63,12 +63,11 @@ A reference that feeds several PLLs is a pin shared between their devices. Names
 and devices (what a connector or an output is called on the board) are in neither the
 registers nor the driver: DPLL's label fields would come from the device tree.
 
-What the reference implementation has today, in these terms: five references (the board's
-50 MHz divided by 5, and on each timing board a TCXO and an SMA input), described by
-REFINFO, REFFREQ and REFOK; the counter's PLL, chosen by software (CLKSEL, STATUS); and a
-PLL for eth0's PHC, chosen by the hardware, in registers of its own (MACCLK), which the
-driver has to know about. In a general interface that second PLL would be one more entry in
-a list.
+What the reference implementation has today, in these terms: five references (the board's 50
+MHz divided by 5, and on each timing board a TCXO and an SMA input), described by REFINFO,
+REFFREQ and REFOK; and one PLL, the counter's, chosen by software (CLKSEL, STATUS). eth0's
+PLL, which takes the same header pins, is the base's, not the MCTC's (since 2026-12-07), so
+it is not part of this interface.
 
 ## Open
 
@@ -77,9 +76,9 @@ a list.
   under a running Linux"). Either the driver accepts a switch while the PHC is in use and
   deals with the jump (re-anchoring, and saying so), or it refuses one once the clock is
   in use.
-- **PLLs that choose for themselves**: report only, or let user space choose their
-  reference too (in the reference implementation, the choice for eth0's PHC must be made
-  before eth0's MAC leaves reset).
+- **PLLs that choose for themselves**: whether the interface needs them at all (the
+  reference implementation has none now); if so, report only, or let user space choose their
+  reference too.
 - **The description in the interface**: its layout (a list of PLLs and references in
   place of fixed registers), and whether to include a measured frequency offset per
   reference (the dividers' channels measure each input against the counter).

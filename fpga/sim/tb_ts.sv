@@ -55,8 +55,7 @@ module tb_ts;
         .avs_readdatavalid(m_readdatavalid), .avs_waitrequest(m_waitrequest),
         .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
-        .ref_ok(7'd0), .ref_valid(1'b0), .mac_src(3'd0), .mac_chosen(1'b0), .mac_locked(1'b0),
-        .mac_lost(1'b0), .mac_dead(1'b0));
+        .ref_ok(7'd0), .ref_valid(1'b0));
 `else
     ts #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
@@ -65,8 +64,7 @@ module tb_ts;
         .avs_waitrequest(waitrequest),
         .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
-        .ref_ok(7'd0), .ref_valid(1'b0), .mac_src(3'd0), .mac_chosen(1'b0), .mac_locked(1'b0),
-        .mac_lost(1'b0), .mac_dead(1'b0));
+        .ref_ok(7'd0), .ref_valid(1'b0));
 `endif
 
     // The bench's own count of fast clock edges.

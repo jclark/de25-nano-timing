@@ -54,13 +54,13 @@ Other things found on the way:
 
 - Routing a MAC to the FPGA switches on, by default, an option that offers all three MACs
   a PTP reference clock from the FPGA (`FPGA_EMAC_PTP_clk_en`). Up to de25-nano-debian 0.2
-  the base switched it off as a precaution. It only offers the input: Linux's dwmac-socfpga
-  selects the FPGA clock for a MAC only when its device tree node has
-  `altr,f2h_ptp_ref_clk` (or the MAC is MII, GMII or SGMII; ptp0 is RGMII). From 0.3 the
-  base has it on, with the input as a hook (`emac_ptp_ref_clk`); this design gives it the
-  system clock and does not set the property, so ptp0 keeps its internal clock.
+  the base switched it off as a precaution. It only offers the input; one bit for all three
+  MACs (`ptp_clk_sel` in TSN_GLOBAL, cleared only by a cold reset) selects it, set by a
+  fixed dwmac-socfpga when a MAC's device tree node has `altr,f2h_ptp_ref_clk`. The base
+  drives the input itself and asks for it only when its eth0 clock setting names a header
+  pin that passes its check at boot; this design does neither.
 - A MAC routed to the FPGA wants its receive and transmit clocks running before it leaves
-  reset; the design gives it the 100 MHz system clock.
+  reset; the base gives it the 100 MHz system clock.
 - The hub is read over that MAC's own MDIO, at port 0x15, clause 22: four 16-bit registers
   for each captured value.
 - The Linux kernel already uses the first MAC's hub for that MAC's own PHC

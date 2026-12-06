@@ -9,8 +9,9 @@ This repository adds timing hardware to the
   rising edge on any of them is timestamped against one free-running counter, in units of
   625 ps.
 - **The timing board's 10 MHz inputs** (a TCXO and an SMA input on each board): the
-  counter's clock can run from any of them, the Ethernet PHC's from a TCXO, and each is a
-  channel of its own that timestamps every Nth edge.
+  counter's clock can run from any of them, and each is a channel of its own that
+  timestamps every Nth edge. (The base can also run the Ethernet PHC from one: a setting of
+  its own, `de25-fpga set eth0-clock`.)
 - **A PTP hardware clock** (`/dev/ptpN`, "jclark MCTC") with no network interface. Each
   input is an external timestamp (`extts`) channel, so chrony, SatPulse, `ts2phc` and
   `testptp` use it as they use any PHC.
@@ -23,8 +24,7 @@ clocks, and compare them with each other and with the system clock to about a na
 Used this way it is a multi-channel time interval counter.
 
 It is built on de25-nano-debian's base FPGA design and keeps everything the base has
-(Ethernet with its PTP clock, HDMI, the fan, UART, I2C and SPI on the headers); it supplies
-the Ethernet PHC's clock from a TCXO when a timing board is fitted. It is
+(Ethernet with its PTP clock, HDMI, the fan, UART, I2C and SPI on the headers). It is
 installed as a package beside the base core and selected with `de25-fpga select timing`; the
 board's flash is not written.
 

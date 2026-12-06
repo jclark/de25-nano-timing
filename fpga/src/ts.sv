@@ -68,10 +68,7 @@
 //   0x34 CLKSEL    rw  [2:0] write: switch the counter clock to this reference (ignored while a
 //                      switch is under way, or if above NREF); read: the last written
 //   0x38 REFOK     ro  bit k-1: reference k is present (a steady 10 MHz, measured every 10 ms)
-//   0x3C MACCLK    ro  (this SoC: the Ethernet MAC's PTP reference clock from the FPGA) [2:0]
-//                      the reference it is on, chosen once after the reset, [8] chosen and
-//                      locked, [9] its PLL locked now, [10] it has lost its lock since it was
-//                      chosen, [11] no reference locked (left running on 0)
+//   0x3C           reserved, reads 0
 //   0x40+4k MISSED[k] ro  missed-edge counts of channels 4k..4k+3, 8 bits each, lowest channel
 //                      in [7:0], wrapping
 //   0x60 REFINFO   ro  byte k-1 for reference k: [4:0] the channel it is on, [7:6] its kind
@@ -128,12 +125,7 @@ module ts #(
     input  logic            clk_fail,
     input  logic            clk_lost,         // the counter PLL lost its lock since the switch
     input  logic [6:0]      ref_ok,
-    input  logic            ref_valid,
-    input  logic [2:0]      mac_src,
-    input  logic            mac_chosen,
-    input  logic            mac_locked,
-    input  logic            mac_lost,
-    input  logic            mac_dead
+    input  logic            ref_valid
 );
     localparam int MW = (NCH + 3) / 4;        // MISSED words
     initial assert (NCH >= 1 && NCH <= 32) else $fatal(1, "NCH must be 1 to 32");
@@ -272,10 +264,10 @@ module ts #(
     // switch shows as under way until the clock after it (cd_d), so no new snapshot or
     // event handshake can start in the clock the resync overwrites.
     logic           cd_m1 = 1'b0, cd_m2 = 1'b0, cd_s = 1'b0, cd_d = 1'b0;
-    logic [2:0]     cur_m1 = '0, cur_s = '0, msrc_m1 = '0, msrc_s = '0;
+    logic [2:0]     cur_m1 = '0, cur_s = '0;
     logic           fail_m1 = 1'b0, fail_s = 1'b0;
     logic [6:0]     rok_m1 = '0, rok_s = '0;
-    logic [5:0]     mch_m1 = '0, mch_s = '0;  // {ref_valid, clk_lost, mac_dead, mac_lost, mac_chosen, mac_locked}
+    logic [1:0]     cst_m1 = '0, cst_s = '0;  // {ref_valid, clk_lost}
     logic [2:0]     cur_l = '0;           // the reference and failure of the last switch to end
     logic           fail_l = 1'b0;
 
@@ -288,8 +280,7 @@ module ts #(
         cur_m1 <= clk_cur;   cur_s <= cur_m1;
         fail_m1 <= clk_fail; fail_s <= fail_m1;
         rok_m1 <= ref_ok;    rok_s <= rok_m1;
-        msrc_m1 <= mac_src;  msrc_s <= msrc_m1;
-        mch_m1 <= {ref_valid, clk_lost, mac_dead, mac_lost, mac_chosen, mac_locked}; mch_s <= mch_m1;
+        cst_m1 <= {ref_valid, clk_lost}; cst_s <= cst_m1;
     end
 
     // FIFO of {channel, timestamp}.
@@ -329,7 +320,7 @@ module ts #(
     localparam logic [5:0] R_ID = 6'h00, R_INFO = 6'h01, R_FREQ = 6'h02, R_STATUS = 6'h03,
         R_CTRL = 6'h04, R_CLEAR = 6'h05, R_ENABLE = 6'h06, R_INTERNAL = 6'h07,
         R_NOW_LO = 6'h08, R_NOW_HI = 6'h09, R_EVT = 6'h0a, R_EVT_LO = 6'h0b, R_EVT_HI = 6'h0c,
-        R_CLKSEL = 6'h0d, R_REFOK = 6'h0e, R_MACCLK = 6'h0f,
+        R_CLKSEL = 6'h0d, R_REFOK = 6'h0e,
         R_MISSED = 6'h10,                 // R_MISSED + k, k < 8
         R_REFINFO = 6'h18, R_REFFREQ = 6'h19, R_DIVMASK = 6'h1a,
         R_DIV = 6'h20;                    // R_DIV + n, n < 32
@@ -435,10 +426,9 @@ module ts #(
             R_ID:       rdata = 32'h4D43_5443;
             R_INFO:     rdata = {12'd0, 4'(NREF), 8'(FIFO_AW), 8'(NCH)};
             R_FREQ:     rdata = 32'(FREQ_HZ);
-            R_STATUS:   rdata = {15'd0, mch_s[5], 8'(level), now_bad, cur_l, mch_s[4], fail_l, clk_busy, lock_m[1]};
+            R_STATUS:   rdata = {15'd0, cst_s[1], 8'(level), now_bad, cur_l, cst_s[0], fail_l, clk_busy, lock_m[1]};
             R_CLKSEL:   rdata = {29'd0, clksel};
             R_REFOK:    rdata = 32'(rok_s) & 32'((64'd1 << NREF) - 1);
-            R_MACCLK:   rdata = (NREF > 0) ? {20'd0, mch_s[3], mch_s[2], mch_s[0], mch_s[1] && mch_s[0], 5'd0, msrc_s} : 32'd0;
             R_REFINFO:  rdata = REF_INFO;
             R_REFFREQ:  rdata = (NREF > 0) ? 32'(REF_HZ) : 32'd0;
             R_DIVMASK:  rdata = 32'(PRE);

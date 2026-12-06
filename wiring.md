@@ -87,20 +87,19 @@ What the words mean:
   beside it, which matters for fast edges on a ribbon cable or on separate jumper wires. It
   is not a supply ground: take a receiver's supply current through pin 12 or 30. Connecting
   a fake ground to ground is harmless; never connect one to a supply.
-- **10 MHz in**: pins 1 and 3 of each header take the timing board's 10 MHz signals, its
-  SMA input on pin 1 and its TCXO on pin 3; pins 2 and 4, facing them, are their fake
-  grounds. They are inputs only, with weak pull-ups, so nothing toggles there without a
-  board. Each can be the reference of the MCTC's counter clock; the TCXOs (pin 3) can also
-  be the reference of the Ethernet PHC's clock. Each is an MCTC channel that timestamps
-  every Nth edge (once a second by default), not every edge. See "The clocks" in
-  [how-it-works.md](how-it-works.md).
+- **10 MHz in**: pins 1 and 3 of each header are the base's 10 MHz inputs, which take the
+  timing board's signals, its SMA input on pin 1 and its TCXO on pin 3; pins 2 and 4, facing
+  them, are returns the base drives low. They are inputs only, with weak pull-ups, so
+  nothing toggles there without a board. Each can be the reference of the MCTC's counter
+  clock, and each is an MCTC channel that timestamps every Nth edge (once a second by
+  default), not every edge. See "The clocks" in [how-it-works.md](how-it-works.md). The
+  base can also run the Ethernet PHC from one of them, if asked (install.md, "The Ethernet
+  port's clock").
 - **Free**: not connected in this design.
 - The serial ports have fixed names. I2C buses and PTP clocks do not: Linux numbers them
   in the order their drivers start. The bus number of an I2C controller is in
   `/sys/bus/platform/devices/<address>.i2c/`, as a directory `i2c-<number>`; for the MCTC's
   clock see [install.md](install.md).
-
-Pins 2 and 4 were free up to core version 0.2.
 
 The pins that the base core also has are in the same places with the same functions: on
 JP1 pins 6, 8, 10, 14 and 33 to 40, on JP2 pins 33 to 40. Wiring made for the base core

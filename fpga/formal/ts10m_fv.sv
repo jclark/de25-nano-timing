@@ -108,8 +108,7 @@ module ts10m_fv (
         .clk_f(clk_f), .clk_f90(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(!c_rst_eff),
         .tin(tin), .cnt_out(), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(x_done), .clk_cur(x_cur),
-        .clk_fail(x_fail), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1),
-        .mac_src(3'd0), .mac_chosen(1'b0), .mac_locked(1'b0), .mac_lost(1'b0), .mac_dead(1'b0));
+        .clk_fail(x_fail), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1));
 
     // ------------------------------------------------------------ the bus master
     // Registers: 0 STATUS, 1 CLEAR, 2 ENABLE, 3 NOW_LO, 4 EVT, 5 CLKSEL, 6 DIV[1], 7 NOW_HI,

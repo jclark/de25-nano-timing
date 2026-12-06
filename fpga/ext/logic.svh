@@ -9,10 +9,10 @@ wire         ts_irq, uart1_irq, uart2_irq, uart3_irq;
 assign fpga2hps_interrupts = {28'b0, uart3_irq, uart2_irq, uart1_irq, ts_irq};
 
 wire         ts_clk, ts_clk90, ts_sclk0, ts_sclk90, ts_pll_locked;
-wire         ts_ref, ts_pll_rst, ts_mac_ref, ts_mac_pll_rst, ts_mac_clk, ts_mac_locked;
-wire [2:0]   ts_clk_sel, ts_clk_cur, ts_mac_src;
-wire         ts_clk_req, ts_clk_done, ts_clk_fail, ts_clk_lost, ts_mac_chosen;
-wire         ts_ref_valid, ts_mac_lost, ts_mac_dead;
+wire         ts_ref, ts_pll_rst;
+wire [2:0]   ts_clk_sel, ts_clk_cur;
+wire         ts_clk_req, ts_clk_done, ts_clk_fail, ts_clk_lost;
+wire         ts_ref_valid;
 wire [3:0]   ts_ref_ok;
 wire [7:0]   ts_csr_address;
 wire         ts_csr_read, ts_csr_write, ts_csr_readdatavalid, ts_csr_waitrequest;
@@ -25,17 +25,12 @@ wire [63:0]  ts_cnt;
 assign hub_cnt_clk = ts_clk;
 assign hub_cnt     = ts_cnt;
 
-// The PTP reference clock input from the FPGA (de25-nano-debian 0.3's hook): 400 MHz from the
-// MAC's PLL, whose reference tsclk chooses once after the reset (a timing board's TCXO if one
-// runs, JP1's first; else the board's 50 MHz). The overlay sets altr,f2h_ptp_ref_clk on gmac0,
-// asking for eth0's PHC to count it.
-assign emac_ptp_ref_clk = ts_mac_clk;
-
-// Clock control, on the board's 50 MHz: the 10 MHz references of the two PLLs. References:
-// 0 the 50 MHz divided by 5; 1 JP1 pin 1 (SMA); 2 JP1 pin 3 (TCXO); 3 JP2 pin 1 (SMA); 4 JP2
-// pin 3 (TCXO). The MAC takes JP1's TCXO, else JP2's, else 0. Held in reset by the base's
-// system reset, which is low until the device has entered user mode.
-tsclk #(.NREF(4), .MAC_PREF(32'h0000_0402)) u_tsclk (
+// Clock control, on the board's 50 MHz: the 10 MHz reference of the counter's PLL.
+// References: 0 the 50 MHz divided by 5; 1 JP1 pin 1; 2 JP1 pin 3; 3 JP2 pin 1; 4 JP2 pin 3
+// (the base's 10 MHz input ports; on a timing board, pin 1 is its SMA input and pin 3 its
+// TCXO). Held in reset by the base's system reset, which is low until the device has entered
+// user mode. (eth0's PTP clock from a header pin is the base's, not this design's.)
+tsclk #(.NREF(4)) u_tsclk (
     .clk50       (ts_clk50),
     .rst_n       (sys_clk_100_reset_n),
     .ref_in      ({jp2_3_10m, jp2_1_10m, jp1_3_10m, jp1_1_10m}),
@@ -49,14 +44,7 @@ tsclk #(.NREF(4), .MAC_PREF(32'h0000_0402)) u_tsclk (
     .ts_done     (ts_clk_done),
     .ts_cur      (ts_clk_cur),
     .ts_fail     (ts_clk_fail),
-    .ts_lost     (ts_clk_lost),
-    .mac_ref     (ts_mac_ref),
-    .mac_pll_rst (ts_mac_pll_rst),
-    .mac_locked  (ts_mac_locked),
-    .mac_src     (ts_mac_src),
-    .mac_chosen  (ts_mac_chosen),
-    .mac_lost    (ts_mac_lost),
-    .mac_dead    (ts_mac_dead)
+    .ts_lost     (ts_clk_lost)
 );
 
     // Timestamper. Channels 0-7 on JP1 (channel 0: the GNSS PPS on pin 14, which also
@@ -97,10 +85,5 @@ tsclk #(.NREF(4), .MAC_PREF(32'h0000_0402)) u_tsclk (
         .clk_fail          (ts_clk_fail),
         .clk_lost          (ts_clk_lost),
         .ref_ok            ({3'd0, ts_ref_ok}),
-        .ref_valid         (ts_ref_valid),
-        .mac_src           (ts_mac_src),
-        .mac_chosen        (ts_mac_chosen),
-        .mac_locked        (ts_mac_locked),
-        .mac_lost          (ts_mac_lost),
-        .mac_dead          (ts_mac_dead)
+        .ref_valid         (ts_ref_valid)
     );

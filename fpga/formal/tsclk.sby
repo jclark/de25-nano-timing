@@ -1,7 +1,7 @@
 # Formal checks of src/tsclk.sv (harness tsclk_fv.sv), small parameters. Run: sby -f tsclk.sby
 #   prove: the safety properties, unbounded (k-induction)
-#   bmc:   the response bounds (P3, P12), on every run of DEPTH clocks
-#   cover: every outcome of a request and of the MAC's choice can happen
+#   bmc:   the response bound (P3), on every run of DEPTH clocks
+#   cover: every outcome of a request can happen
 [tasks]
 prove
 bmc
@@ -11,9 +11,9 @@ cover
 prove: mode prove
 prove: depth 30
 bmc: mode bmc
-bmc: depth 260
+bmc: depth 130
 cover: mode cover
-cover: depth 260
+cover: depth 200
 
 [engines]
 smtbmc bitwuzla

@@ -17,17 +17,6 @@
 };
 
 /*
- * eth0's PHC (EMAC0's PTP clock) counts the PTP reference clock from the FPGA: 400 MHz from
- * the core's MAC PLL, on a timing board's TCXO when one is fitted (chosen at configuration),
- * else on the board's 50 MHz. 400 MHz is the rate the SoC settings record for EMAC0's own
- * PTP clock, which the kernel takes as ptp_ref's rate. The select bit is shared by the three
- * MACs; only EMAC0 is used by stmmac.
- */
-&gmac0 {
-	altr,f2h_ptp_ref_clk;
-};
-
-/*
  * Soft UARTs (Altera's 16550-compatible core, Linux's 8250 driver) for the GNSS receiver blocks,
  * on the lightweight bridge; interrupts on fpga2hps_interrupt_irq1[1..3] = GIC SPI 50-52, level;
  * 100 MHz system clock. Aliases give them fixed names: ttyS2 = JP1's 3.3 V block (pins 32 TX,

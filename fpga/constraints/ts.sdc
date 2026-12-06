@@ -37,9 +37,11 @@ set_false_path -from [get_ports {jp1_34_uart1_rx jp2_10_uart2_rx jp2_34_uart3_rx
 
 # The controller's clocks. ts_clk50 is the board's 50 MHz. The four 10 MHz pins get clocks of
 # their own, so that none is "a clock without a clock" and each is analysed alike, whichever
-# one the PLLs' IP picks: each PLL's IP traces its reference back through tsclk's mux to one
-# source and puts a 10 MHz clock there (a pin, or ts_clk50 through the divider's registers),
-# which is enough for the PLL: every source is a nominal 10 MHz. Hence -add on every one.
+# one the PLL's IP picks: the IP traces its reference back through tsclk's mux to one source
+# and puts a 10 MHz clock there (a pin, or ts_clk50 through the divider's registers), which is
+# enough for the PLL: every source is a nominal 10 MHz. Hence -add on every one. (The pins are
+# the base's ports; its own PLL for eth0, behind its own mux, has a clock of its own on its
+# reference input, which stops these there: the base's ptp_refclk_in.sdc.)
 # Clocks on different pins are asynchronous; an IP's clock on the same pin as one of these is
 # physically exclusive with it (which pin that is changes from build to build, so it is
 # looked up). Nothing is clocked by a 10 MHz pin: the pins reach logic only as data (the
@@ -55,7 +57,7 @@ set ts_on_pin [dict create ts_clk50 ts_clk50 jp1_1_10m ts_ref1 jp1_3_10m ts_ref2
                    jp2_1_10m ts_ref3 jp2_3_10m ts_ref4]
 set ts_groups [dict create ts_clk50 {ts_clk50} ts_ref1 {ts_ref1} ts_ref2 {ts_ref2} \
                    ts_ref3 {ts_ref3} ts_ref4 {ts_ref4}]
-foreach ts_ipc {{*ts_pll|altera_iopll_inst_refclk} {*ts_mac_pll|altera_iopll_inst_refclk}} {
+foreach ts_ipc {{*ts_pll|altera_iopll_inst_refclk}} {
     set ts_c [get_clocks -nowarn $ts_ipc]
     if {[get_collection_size $ts_c] == 0} { continue }
     set ts_cname [get_clock_info -name $ts_c]
@@ -78,11 +80,10 @@ dict for {ts_k ts_v} $ts_groups { lappend ts_args -group [get_clocks $ts_v] }
 set_clock_groups -asynchronous {*}$ts_args
 
 # The controller's inputs: the 10 MHz pins (as data, into the detectors' synchronisers), the
-# PLLs' locked signals, and the timestamper's request toggle with the reference it asks for
+# PLL's locked signal, and the timestamper's request toggle with the reference it asks for
 # (read two 50 MHz clocks after the toggle arrives).
 set_false_path -to   [get_registers {*u_tsclk|m1[*]}]
 set_false_path -to   [get_registers {*u_tsclk|tl[0]}]
-set_false_path -to   [get_registers {*u_tsclk|ml[0]}]
 # (the reset's release, from the system clock's domain, into its synchroniser)
 set_false_path -from $SYS_CLK -to [get_registers {*u_tsclk|rs[*]}]
 set_false_path -to   [get_registers {*u_tsclk|rq[0]}]
@@ -99,5 +100,4 @@ set_net_delay -max 5.000 \
     -from [get_registers {*u_tsclk|ts_done *u_tsclk|ts_mux[*] *u_tsclk|ts_fail}] \
     -to   [get_registers {*u_ts|cd_m1 *u_ts|cur_m1[*] *u_ts|fail_m1}]
 set_false_path -to   [get_registers {*u_ts|rok_m1[*]}]
-set_false_path -to   [get_registers {*u_ts|msrc_m1[*]}]
-set_false_path -to   [get_registers {*u_ts|mch_m1[*]}]
+set_false_path -to   [get_registers {*u_ts|cst_m1[*]}]

@@ -30,32 +30,31 @@ serial ports exist (`ls /dev/ttyS[2-4]`), and `dmesg` shows a line saying that t
 hub was found, then one with the number of channels and the units:
 
 ```
-ptp-jclark-mctc 20011000.mctc: counter clock on reference 2 (timing board oscillator); 10 MHz inputs present 0x2; MAC PTP clock on reference 2 (timing board oscillator)
+ptp-jclark-mctc 20011000.mctc: counter clock on reference 2 (timing board oscillator); 10 MHz inputs present 0x2
 ptp-jclark-mctc 20011000.mctc: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
 ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x10000), FIFO 64, 1600000000 Hz
 ```
 
-(Here with a timing board on JP1: its TCXO is reference 2. With no timing board both
-clocks are on reference 0, the board's own oscillator.)
+(Here with a timing board on JP1: its TCXO is reference 2. With no timing board the clock
+is on reference 0, the board's own oscillator.)
 
 To go back: `sudo de25-fpga select base` and reboot.
 
 ### The clocks' references
 
-With a timing board fitted, the MCTC's clock and the Ethernet port's clock run from its
-TCXO (JP1's if there is one on each header); see "The clocks" in
-[how-it-works.md](how-it-works.md). The Ethernet port's choice is made by the core when it
-is loaded. The MCTC's is made by the driver when it loads, and two module parameters change
-it, in `/etc/modprobe.d/ptp-jclark-mctc.conf`:
+With a timing board fitted, the MCTC's clock runs from its TCXO (JP1's if there is one on
+each header); see "The clocks" in [how-it-works.md](how-it-works.md). The choice is made by
+the driver when it loads, and two module parameters change it, in
+`/etc/modprobe.d/ptp-jclark-mctc.conf`:
 
 ```
 options ptp_jclark_mctc clock=1 ref_rate=1
 ```
 
-- `clock`: the reference of the MCTC's counter. -1 (the default): the first timing board TCXO that
-  is present, else 0. 0: the board's own 50 MHz oscillator. 1 to 4: JP1 pin 1 (SMA), JP1
-  pin 3 (TCXO), JP2 pin 1 (SMA), JP2 pin 3 (TCXO). A reference that is not present or does
-  not lock is not used: the clock goes on reference 0 and `dmesg` says so.
+- `clock`: the reference of the MCTC's counter. -1 (the default): the first timing board
+  TCXO that is present, else 0. 0: the board's own 50 MHz oscillator. 1 to 4: JP1 pin 1
+  (SMA), JP1 pin 3 (TCXO), JP2 pin 1 (SMA), JP2 pin 3 (TCXO). A reference that is not
+  present or does not lock is not used: the clock goes on reference 0 and `dmesg` says so.
 - `ref_rate`: timestamps a second on the 10 MHz inputs' channels (17 to 20), when a program
   enables them: 1 to 1000, a value that divides 10 MHz exactly (1, 2, 4, 5, 8, 10, 16, ...);
   default 1. Another value is refused, with a message, and 1 is used.
@@ -69,6 +68,24 @@ the clock afresh.
 If the MCTC's reference fails while it runs (the cable to the SMA pulled, say), `dmesg` says
 "counter clock failed", and the clock gives no time (its time calls fail with an I/O
 error) until the driver is loaded again: it never gives a wrong time.
+
+### The Ethernet port's clock
+
+The Ethernet port's PHC keeps its own clock unless you ask for another. To run it from a
+timing board's TCXO, for better holdover as a PTP grandmaster, name the header pin with the
+base's setting and reboot; for a board on JP1:
+
+```
+sudo de25-fpga set eth0-clock jp1-3
+```
+
+The base checks the pin once at boot: about 10 MHz there, and its PLL locked. `sudo
+de25-fpga status` says whether the clock is in use. If the check fails, the port keeps its
+own clock. `jp1-1` would be the board's SMA input instead. To go back, `sudo de25-fpga set
+eth0-clock internal` and **power the board off and on**: a reboot is not enough, since only
+a cold start clears the switch. This is the base's setting, not this core's: it works with
+the base core too (de25-nano-debian's how-it-works.md, "eth0's PTP clock from a header
+pin").
 
 ### A fixed name for the clock
 

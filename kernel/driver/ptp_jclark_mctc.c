@@ -29,8 +29,7 @@
  * functions return -EIO and its events are dropped, until the driver is loaded
  * again. STATUS records both failures until the next switch or CLEAR, and is
  * checked on every use of the counter. A check once a second also catches a
- * failure while the clock is idle, and reports a lost lock of the PLL that
- * makes the Ethernet MACs' PTP clock.
+ * failure while the clock is idle.
  *
  * Cross timestamps (PTP_SYS_OFFSET_PRECISE) come from the SMTG hub of an HPS
  * Ethernet MAC (Synopsys XGMAC) that is otherwise unused. The fabric feeds the
@@ -82,7 +81,6 @@
 #define MCTC_EVT_HI		0x30
 #define MCTC_CLKSEL		0x34
 #define MCTC_REFOK		0x38
-#define MCTC_MACCLK		0x3c
 #define MCTC_MISSED(k)		(0x40 + 4 * (k))
 #define MCTC_REFINFO		0x60
 #define MCTC_REFFREQ		0x64
@@ -100,11 +98,6 @@
 #define MCTC_STATUS_CLKCUR	GENMASK(6, 4)
 #define MCTC_STATUS_NOW_FAILED	BIT(7)
 #define MCTC_STATUS_MEASURED	BIT(16)
-#define MCTC_MACCLK_SRC		GENMASK(2, 0)
-#define MCTC_MACCLK_CHOSEN	BIT(8)
-#define MCTC_MACCLK_LOCKED	BIT(9)
-#define MCTC_MACCLK_LOST		BIT(10)
-#define MCTC_MACCLK_DEAD		BIT(11)
 #define MCTC_REFINFO_CHAN	GENMASK(4, 0)
 #define MCTC_REFINFO_KIND	GENMASK(7, 6)
 #define MCTC_REF_EXTERNAL	1
@@ -196,10 +189,8 @@ struct mctc {
 	u32 enabled;
 	u8 missed[MCTC_MAX_CHANNELS];
 	bool bad;		/* the counter's clock has failed */
-	bool mac_lost_seen;
-	bool mac_dead_seen;
 
-	struct delayed_work check;	/* the PLLs' locks, once a second */
+	struct delayed_work check;	/* the counter's clock, once a second */
 	struct mctc_hub *hub;
 };
 
@@ -865,7 +856,7 @@ static bool mctc_rate_ok(u32 refhz, unsigned int rate)
 static int mctc_clock_setup(struct mctc *mctc, unsigned int nref)
 {
 	struct device *dev = mctc->dev;
-	u32 ok, refinfo, divmask, refhz, st, mac;
+	u32 ok, refinfo, divmask, refhz, st;
 	unsigned int k, cur, rate, want = 0;
 	int ret;
 
@@ -949,42 +940,21 @@ static int mctc_clock_setup(struct mctc *mctc, unsigned int nref)
 		}
 	}
 
-	mac = mctc_read(mctc, MCTC_MACCLK);
-	dev_info(dev,
-		 "counter clock on reference %u (%s); 10 MHz inputs present %#x; MAC PTP clock on reference %lu (%s)%s\n",
-		 cur, mctc_ref_kind(refinfo, cur), ok,
-		 FIELD_GET(MCTC_MACCLK_SRC, mac),
-		 mctc_ref_kind(refinfo, FIELD_GET(MCTC_MACCLK_SRC, mac)),
-		 (mac & MCTC_MACCLK_DEAD) ? ", no reference locked" :
-		 ((mac & MCTC_MACCLK_CHOSEN) && (mac & MCTC_MACCLK_LOCKED)) ?
-			 "" : ", not locked");
+	dev_info(dev, "counter clock on reference %u (%s); 10 MHz inputs present %#x\n",
+		 cur, mctc_ref_kind(refinfo, cur), ok);
 	return 0;
 }
 
-/*
- * Once a second: has the counter's clock failed while nothing used it, and has
- * the PLL of the Ethernet MACs' PTP clock lost its lock or given up?
- */
+/* Once a second: has the counter's clock failed while nothing used it? */
 static void mctc_check_work(struct work_struct *work)
 {
 	struct mctc *mctc = container_of(to_delayed_work(work), struct mctc, check);
 	unsigned long flags;
-	u32 mac;
 
 	spin_lock_irqsave(&mctc->lock, flags);
 	mctc_failed(mctc);
 	spin_unlock_irqrestore(&mctc->lock, flags);
 
-	/* MACCLK reads 0 without clock control. */
-	mac = mctc->nref ? mctc_read(mctc, MCTC_MACCLK) : 0;
-	if ((mac & MCTC_MACCLK_LOST) && !mctc->mac_lost_seen) {
-		dev_warn(mctc->dev, "the PLL of the Ethernet MACs' PTP clock (from the FPGA) lost its lock: a PHC on that clock is unreliable\n");
-		mctc->mac_lost_seen = true;
-	}
-	if ((mac & MCTC_MACCLK_DEAD) && !mctc->mac_dead_seen) {
-		dev_warn(mctc->dev, "the PLL of the Ethernet MACs' PTP clock (from the FPGA) locked on no reference\n");
-		mctc->mac_dead_seen = true;
-	}
 	schedule_delayed_work(&mctc->check, HZ);
 }
 

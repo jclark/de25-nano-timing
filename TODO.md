@@ -27,10 +27,10 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 ## With the timing board
 
 - **Testing the 10 MHz inputs**, as in [plan/10mhz.md](plan/10mhz.md), "Testing", and:
-  - eth0's PHC on a TCXO (on reference 0 it is shown to count the FPGA's clock:
-    `TSN_GLOBAL` reads 1 and it keeps the FPGA PHC's rate);
-  - `dmesg` names the references both clocks are on; many power cycles, reading eth0's
-    choice each time;
+  - eth0's PHC on the TCXO by the base's setting (`de25-fpga set eth0-clock jp1-3`) while
+    the MCTC's counter is on it too: both PHCs at the same rate (channel 16 against the
+    counter);
+  - `dmesg` names the reference the counter is on; many power cycles;
   - channels 17-20 give events at `ref_rate`, for rates that divide 10 MHz and ones that
     do not (refused); REFOK over minutes with nothing on the SMA, and what pin 1 reads then;
   - the board's 10 MHz signals near 50% duty, as the PLLs need;
@@ -40,7 +40,7 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
     reference; a warm reboot;
   - the MCTC driver probing before and after eth0, and `PTP_SYS_OFFSET_PRECISE` with the
     counter on a TCXO (the select bit is shared with EMAC1, whose hub it uses);
-  - with Signal Tap once: each PLL's lock output against its reset, the lock time against
-    the 10 ms limit, the 400 MHz while relocking.
+  - with Signal Tap once: the counter PLL's lock output against its reset, the lock time
+    against the 10 ms limit, the 400 MHz while relocking.
 - **Testing the existing PPS inputs**: only channel 0 has been tried.
 - **Testing the serial ports**, together with the timing board's UART interface.

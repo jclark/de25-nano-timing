@@ -7,25 +7,6 @@
 # The clock controller's clock (src/tsclk.sv), and its reference 0 once divided by 5: CLOCK0_50
 set_location_assignment PIN_DJ35 -to ts_clk50
 set_instance_assignment -name IO_STANDARD "1.1-V" -to ts_clk50
-# The timing boards' 10 MHz inputs: pin 1 of each header (SMA, through the board's comparator),
-# pin 3 (TCXO). Inputs only. Weak pull-ups: with no board a pin stays high, so it is not present.
-# They reach the PLLs through the fabric's clock network (tsclk's muxes), and are channels 17-20.
-# JP1 pin 1
-set_location_assignment PIN_H16 -to jp1_1_10m
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_1_10m
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_1_10m
-# JP1 pin 3
-set_location_assignment PIN_C2 -to jp1_3_10m
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_3_10m
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_3_10m
-# JP2 pin 1
-set_location_assignment PIN_BV14 -to jp2_1_10m
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_1_10m
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_1_10m
-# JP2 pin 3
-set_location_assignment PIN_DM2 -to jp2_3_10m
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_3_10m
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_3_10m
 # Timestamper inputs: JP1 pins 16, 18, ..., 28 = jp1_ts[0..6] (channels 1-7)
 # JP1 pin 16
 set_location_assignment PIN_H6 -to jp1_ts[0]
@@ -88,8 +69,8 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[6]
 set_location_assignment PIN_CE8 -to jp2_ts[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[7]
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[7]
-# Fake grounds, driven low: JP1 pins 5, 13, 15, ..., 27; JP2 pins 13, 15, ..., 27; and pins
-# 2 and 4 of each header, beside pins 1 and 3 (the timing board's 10 MHz inputs)
+# Fake grounds, driven low: JP1 pins 5, 13, 15, ..., 27; JP2 pins 13, 15, ..., 27. (Pins 1-4 of
+# each header, the 10 MHz inputs and their returns, are the base's.)
 # JP1 pin 5 (fake ground)
 set_location_assignment PIN_Y2 -to jp1_gnd[0]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[0]
@@ -141,18 +122,6 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[6]
 # JP2 pin 27 (fake ground)
 set_location_assignment PIN_CE11 -to jp2_gnd[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[7]
-# JP1 pin 2 (fake ground)
-set_location_assignment PIN_Y1 -to jp1_gnd[9]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[9]
-# JP1 pin 4 (fake ground)
-set_location_assignment PIN_P1 -to jp1_gnd[10]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[10]
-# JP2 pin 2 (fake ground)
-set_location_assignment PIN_CG26 -to jp2_gnd[8]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[8]
-# JP2 pin 4 (fake ground)
-set_location_assignment PIN_CD23 -to jp2_gnd[9]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[9]
 # Soft UARTs of the receiver blocks (TX out, RX in with a weak pull-up: idle high)
 # JP1 pin 32
 set_location_assignment PIN_AH19 -to jp1_32_uart1_tx
