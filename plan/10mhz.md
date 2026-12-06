@@ -58,7 +58,8 @@ already: its PPS is on internal channel 16.
   than that of its own clock. Useful with or without any timestamping.
 - **Moved to the base** (de25-nano-debian, 2026-12-07): eth0's PHC is the base's, not part
   of the MCTC. The base's own PLL and setting (`de25-fpga set eth0-clock`, naming a header
-  pin; off by default; checked once at boot) do it, and this design has no part in it.
+  pin or the board clock; off by default; a pin is checked once at boot) do it, and this
+  design has no part in it.
 
 ## Testing
 
@@ -85,11 +86,12 @@ Implemented in `fpga/src/tsclk.sv`, `fpga/src/ts.sv` and the driver; checked by
 - **The FPGA PHC's input** is chosen by the driver when it loads, before it registers the
   clock (module parameter `clock`, default the first TCXO present). An input that is
   absent or does not lock gives reference 0, the board's 50 MHz.
-- **eth0's PHC's input** is the base's (since 2026-12-07): a setting read at boot names a
-  header pin, off by default, checked once (about 10 MHz there, its PLL locked); if the
-  check fails eth0 keeps its own clock. The base knows only its header pins, not the timing
-  board. The first version of this design chose eth0's input itself by a fixed rule (JP1's
-  TCXO, else JP2's, else reference 0), which was never decided and is gone.
+- **eth0's PHC's input** is the base's (since 2026-12-07): off by default; a setting read at
+  boot names a header pin or the board clock; a pin is checked once (about 10 MHz there, its
+  PLL locked), and if it fails the base makes the clock from the board clock instead, so the
+  clock Linux is told about is always there. The base knows only its header pins, not the
+  timing board. The first version of this design chose eth0's input itself by a fixed rule
+  (JP1's TCXO, else JP2's, else reference 0), which was never decided and is gone.
 - **Measured inputs** are pin channels 17-20, not internal ones, each timestamping every
   Nth edge (`ref_rate`: 1 to 1000 a second, dividing 10 MHz exactly).
 - **A reference lost after it was chosen** is reported, not replaced: the driver stops

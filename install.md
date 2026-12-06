@@ -77,15 +77,17 @@ base's setting and reboot; for a board on JP1:
 
 ```
 sudo de25-fpga set eth0-clock jp1-3
+sudo reboot
+de25-fpga status
 ```
 
-The base checks the pin once at boot: about 10 MHz there, and its PLL locked. `sudo
-de25-fpga status` says whether the clock is in use. If the check fails, the port keeps its
-own clock. `jp1-1` would be the board's SMA input instead. To go back, `sudo de25-fpga set
-eth0-clock internal` and **power the board off and on**: a reboot is not enough, since only
-a cold start clears the switch. This is the base's setting, not this core's: it works with
-the base core too (de25-nano-debian's how-it-works.md, "eth0's PTP clock from a header
-pin").
+At boot the base checks the pin once (about 10 MHz there, and its PLL locked) and makes the
+port's clock from it. If the pin fails the check, it makes the clock from the board's own
+clock instead, and `de25-fpga status` says why. `jp1-1` would be the board's SMA input
+instead. To go back, `sudo de25-fpga set eth0-clock internal` and **power the board off and
+on**: a reboot is not enough, since only a cold start clears the switch. This is the base's
+setting, not this core's, and it works with the base core too: de25-nano-debian's
+how-it-works.md, "eth0's PTP clock from the FPGA", has the details.
 
 ### A fixed name for the clock
 

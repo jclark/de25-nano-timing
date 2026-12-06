@@ -111,9 +111,10 @@ switch ends as failed with the PLL left running unlocked. The driver puts the co
 reference 0 whenever the reference it asked for cannot be used.
 
 eth0's PHC is not part of the MCTC. The base can run it from a 10 MHz on the same header
-pins, with a PLL and a setting of its own, checked once at boot (`de25-fpga set eth0-clock`;
-de25-nano-debian's how-it-works.md, "eth0's PTP clock from a header pin"). The pins are the
-base's inputs, and this design reads them too.
+pins, or from its own board clock, with a PLL and a setting of its own (`de25-fpga set
+eth0-clock`; off by default; a pin is checked once at boot: de25-nano-debian's
+how-it-works.md, "eth0's PTP clock from the FPGA"). The pins are the base's inputs, and this
+design reads them too.
 
 A reference that goes away after it was chosen is not replaced: the PLL records a lost lock
 (STATUS[3]), and the driver stops giving the FPGA PHC's time (see "The
