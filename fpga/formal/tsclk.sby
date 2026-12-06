@@ -1,0 +1,36 @@
+# Formal checks of src/tsclk.sv (harness tsclk_fv.sv), small parameters. Run: sby -f tsclk.sby
+#   prove: the safety properties, unbounded (k-induction), all but P3
+#   resp:  P3 (a request is over within RESP clocks), by induction deeper than RESP
+#   cover: every path the properties talk about can happen
+[tasks]
+prove
+resp
+cover
+
+[options]
+prove: mode prove
+prove: depth 30
+resp: mode prove
+resp: depth 80
+cover: mode cover
+cover: depth 90
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i slang
+prove: read_slang -D NO_RESP --top tsclk_fv tsclk_fv.sv tsclk.sv
+resp:  read_slang --top tsclk_fv tsclk_fv.sv tsclk.sv
+cover: read_slang --top tsclk_fv tsclk_fv.sv tsclk.sv
+prep -top tsclk_fv
+flatten
+# The half-clock register of the 50 MHz / 5 divider (negedge) only feeds the clock muxes'
+# outputs: cut it, so that one formal clock suffices; reference 0 is then any signal at all.
+select -set r10n w:dut.r10n %ci1:+$dff,$adff,$sdff c:* %i
+delete @r10n
+setundef -undriven -anyseq
+
+[files]
+tsclk_fv.sv
+../src/tsclk.sv

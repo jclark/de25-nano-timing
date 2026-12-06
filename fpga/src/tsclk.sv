@@ -12,7 +12,9 @@
 // weak pull-ups) or one far from 10 MHz is not.
 //
 // The timestamper's PLL: reference 0 from configuration. A request (ts_req toggles; ts_sel
-// holds the reference wanted, stable from before the toggle) switches it: if the reference is
+// holds the reference wanted, stable from before the toggle) is pending while the synchronised
+// ts_req differs from ts_done, so one that arrives during the start-up wait is not lost; when
+// the controller is idle it switches the PLL: if the reference is
 // not present the request fails at once; otherwise the PLL is held in reset, the mux changed,
 // the reset released, and the lock awaited for up to 2^GATE_LOG2 clocks. On a timeout it goes
 // back to reference 0 and the request fails. ts_done toggles when the request is over, with
@@ -20,7 +22,7 @@
 //
 // The MAC's PLL: held in reset from configuration until two gates have passed; then the first
 // reference in MAC_PREF that is present (else 0) is chosen and the PLL released, never to
-// change. If it does not lock in time, reference 0 instead.
+// change. If it does not lock in time, reference 0 instead (reset held first, as for a switch).
 /* verilator lint_off UNUSEDSIGNAL */
 module tsclk #(
     parameter int NREF = 4,
@@ -29,7 +31,10 @@ module tsclk #(
     parameter int GATE_LOG2 = 19,
     parameter int EXPECT = 104858,      // 10 MHz edges in a gate: 10e6 * 2^19 / 50e6 = 104857.6
     parameter int TOL = 256,            // 0.24%
-    parameter int SETTLE_LOG2 = 10      // clocks waited after lock before a request is over
+    parameter int SETTLE_LOG2 = 10,     // clocks waited after lock before a request is over
+    parameter int WAIT_LOG2 = 4         // clocks a PLL is held in reset before and after its
+                                        // mux changes (its reset needs 10 ns at least); twice
+                                        // that from configuration to the counter PLL's release
 ) (
     input  logic            clk50,
     input  logic [NREF-1:0] ref_in,
@@ -51,6 +56,8 @@ module tsclk #(
     output logic            mac_chosen
 );
     initial assert (NREF >= 1 && NREF <= 7) else $fatal(1, "NREF must be 1 to 7");
+    initial assert (GATE_LOG2 > SETTLE_LOG2 && GATE_LOG2 > WAIT_LOG2 + 1)
+        else $fatal(1, "the gate must be longer than the waits");
 
     // ------------------------------------------------ reference 0: clk50 / 5, 50% duty
     logic [2:0] d5 = '0;
@@ -99,8 +106,8 @@ module tsclk #(
 
     // ------------------------------------------------ the timestamper's PLL
     logic [1:0] tl = '0;                           // ts_locked synchronised
-    logic [2:0] rq = '0;                           // ts_req synchronised, and the one before
-    always_ff @(posedge clk50) begin tl <= {tl[0], ts_locked}; rq <= {rq[1:0], ts_req}; end
+    logic [1:0] rq = '0;                           // ts_req synchronised: rq[1]
+    always_ff @(posedge clk50) begin tl <= {tl[0], ts_locked}; rq <= {rq[0], ts_req}; end
     typedef enum logic [2:0] {T_START, T_IDLE, T_RST, T_MUX, T_LOCK, T_SETTLE} tstate_t;
     tstate_t ts_st = T_START;
     logic [GATE_LOG2-1:0] ts_t = '0;
@@ -110,8 +117,8 @@ module tsclk #(
     always_ff @(posedge clk50) begin
         ts_t <= ts_t + 1'b1;
         case (ts_st)
-            T_START: if (ts_t[5]) begin ts_pll_rst <= 1'b0; ts_st <= T_IDLE; end
-            T_IDLE: if (rq[2] != rq[1]) begin
+            T_START: if (ts_t[WAIT_LOG2 + 1]) begin ts_pll_rst <= 1'b0; ts_st <= T_IDLE; end
+            T_IDLE: if (rq[1] != ts_done) begin
                 if (!present(ts_sel, ref_ok)) begin
                     ts_fail <= 1'b1; ts_done <= ~ts_done;
                 end else begin
@@ -119,8 +126,8 @@ module tsclk #(
                     ts_pll_rst <= 1'b1; ts_t <= '0; ts_st <= T_RST;
                 end
             end
-            T_RST: if (ts_t[4]) begin ts_mux <= ts_want; ts_t <= '0; ts_st <= T_MUX; end
-            T_MUX: if (ts_t[4]) begin ts_pll_rst <= 1'b0; ts_t <= '0; ts_st <= T_LOCK; end
+            T_RST: if (ts_t[WAIT_LOG2]) begin ts_mux <= ts_want; ts_t <= '0; ts_st <= T_MUX; end
+            T_MUX: if (ts_t[WAIT_LOG2]) begin ts_pll_rst <= 1'b0; ts_t <= '0; ts_st <= T_LOCK; end
             T_LOCK:
                 if (tl[1]) begin ts_t <= '0; ts_st <= T_SETTLE; end
                 else if (&ts_t) begin                      // no lock: back to reference 0
@@ -136,7 +143,7 @@ module tsclk #(
     // ------------------------------------------------ the MAC's PLL
     logic [1:0] ml = '0;
     always_ff @(posedge clk50) ml <= {ml[0], mac_locked};
-    typedef enum logic [2:0] {M_WAIT, M_MUX, M_LOCK, M_RUN} mstate_t;
+    typedef enum logic [2:0] {M_WAIT, M_MUX, M_LOCK, M_RUN, M_RST} mstate_t;
     mstate_t mac_st = M_WAIT;
     logic [GATE_LOG2-1:0] mac_t = '0;
     initial begin mac_pll_rst = 1'b1; mac_chosen = 1'b0; end
@@ -157,12 +164,13 @@ module tsclk #(
         mac_t <= mac_t + 1'b1;
         case (mac_st)
             M_WAIT: if (gates >= 2'd2) begin mac_mux <= first_ok(ref_ok); mac_t <= '0; mac_st <= M_MUX; end
-            M_MUX:  if (mac_t[4]) begin mac_pll_rst <= 1'b0; mac_t <= '0; mac_st <= M_LOCK; end
+            M_MUX:  if (mac_t[WAIT_LOG2]) begin mac_pll_rst <= 1'b0; mac_t <= '0; mac_st <= M_LOCK; end
             M_LOCK:
                 if (ml[1]) begin mac_chosen <= 1'b1; mac_st <= M_RUN; end
                 else if (&mac_t) begin                     // no lock: reference 0
-                    mac_pll_rst <= 1'b1; mac_mux <= 3'd0; mac_t <= '0; mac_st <= M_MUX;
+                    mac_pll_rst <= 1'b1; mac_t <= '0; mac_st <= M_RST;
                 end
+            M_RST:  if (mac_t[WAIT_LOG2]) begin mac_mux <= 3'd0; mac_t <= '0; mac_st <= M_MUX; end
             default: ;
         endcase
     end
