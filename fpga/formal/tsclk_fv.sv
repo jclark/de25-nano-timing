@@ -21,6 +21,9 @@
 //  P6 The MAC's choice, when made, is the first present reference of MAC_PREF (2, then 4),
 //     else 0; once chosen and locked it never changes, nor is its PLL reset again.
 //  P7 An input that has not changed for two gates and the synchronisers is not present.
+//  P8 When ts_done toggles, the counter PLL is out of reset and has been for 2^SETTLE_LOG2
+//     clocks or more, unless the request never reset it (the timestamper's side relies on
+//     this: its clock is running again when the request is over).
 // P3 is proved by the resp task (induction deeper than RESP), the rest by prove. The A_*
 // assertions are auxiliary invariants that make the induction go through (each is proved too):
 // the request chain, the target and mux during a switch, each state's reset and its ages
@@ -87,17 +90,22 @@ module tsclk_fv (
     end
 
     // ------------------------------------------------------------ P2-P5: requests
+    wire busy = !(dut.ts_st == 3'd0 || dut.ts_st == 3'd1);   // not T_START or T_IDLE
     logic [7:0] age = '0;                        // clocks the current request has been outstanding
     logic [2:0]  cur_at_req = 3'd0;
     logic        started = 1'b0;                 // past the counter PLL's first release
+    logic        rst_in_req = 1'b0;              // the counter PLL was reset in this request
     always_ff @(posedge clk50) begin
         age <= outstanding ? (age != 8'hff ? age + 1'b1 : age) : '0;
         if (go && !outstanding && go_sel <= 3'(NREF)) cur_at_req <= ts_cur;
         if (!ts_pll_rst) started <= 1'b1;
+        if (go && !outstanding && go_sel <= 3'(NREF)) rst_in_req <= 1'b0;
+        else if (ts_pll_rst && busy) rst_in_req <= 1'b1;    // not the start-up reset
     end
     always_ff @(posedge clk50) if (past) begin
         if (ts_done != $past(ts_done)) begin
             P2_done_once: assert ($past(outstanding));
+            P8_running:   assert (!ts_pll_rst && (32'(rel_age) >= (1 << SETTLE_LOG2) || !rst_in_req));
             if (!ts_fail) P4_ok:   assert (ts_cur == sel);
             else          P4_fail: assert (ts_cur == 3'd0 || ts_cur == cur_at_req);
         end
@@ -114,7 +122,6 @@ module tsclk_fv (
     function automatic int changes(input logic a, b, c, d);
         return int'(a != b) + int'(b != c) + int'(c != d);
     endfunction
-    wire busy = !(dut.ts_st == 3'd0 || dut.ts_st == 3'd1);   // not T_START or T_IDLE
     always_comb begin
         A_chain: assert (changes(req, dut.rq[0], dut.rq[1], ts_done) <= 1);
         if (busy) A_busy: assert (outstanding && dut.rq[1] == req);

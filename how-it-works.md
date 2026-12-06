@@ -130,7 +130,7 @@ an event off the FIFO, and reading `NOW_LO` takes a snapshot.
 | 0x14 | CLEAR | wo | writing 1 in [0] empties the FIFO and zeroes every missed count; reads 0 |
 | 0x18 | ENABLE | rw | bit n enables channel n; 0 after reset |
 | 0x1C | INTERNAL | ro | bit n set: channel n is inside the FPGA, not on a header (`0x10000`) |
-| 0x20 | NOW_LO | ro | reading takes a snapshot of the counter (the read waits for it) and returns bits 31:0 |
+| 0x20 | NOW_LO | ro | reading takes a snapshot of the counter (the read waits for it) and returns bits 31:0; during a counter clock switch the read waits for the switch to end |
 | 0x24 | NOW_HI | ro | bits 63:32 of that snapshot |
 | 0x28 | EVT | ro | reading takes the oldest event off the FIFO: [31] valid (0: the FIFO was empty), [7:0] channel |
 | 0x2C | EVT_LO | ro | that event's timestamp, bits 31:0 |

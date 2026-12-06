@@ -48,7 +48,8 @@
 //   0x18 ENABLE    rw  [NCH-1:0] channel enables
 //   0x1C INTERNAL  ro  bit n: channel n is internal, not on a header
 //   0x20 NOW_LO    ro  reading it takes a snapshot of the counter (the read waits for it) and
-//                      returns bits 31:0; NOW_HI then returns bits 63:32 of the same snapshot
+//                      returns bits 31:0; NOW_HI then returns bits 63:32 of the same snapshot.
+//                      During a counter clock switch the read waits for the switch to end.
 //   0x24 NOW_HI    ro
 //   0x28 EVT       ro  reading it takes the oldest event off the FIFO: [31] valid (0: FIFO was
 //                      empty), [7:0] channel; EVT_LO and EVT_HI then hold its timestamp
@@ -122,6 +123,13 @@ module ts #(
     localparam int CW = (NCH > 1) ? $clog2(NCH) : 1;
     initial assert (NREF >= 0 && NREF <= 7) else $fatal(1, "NREF must be 0 to 7");
     localparam logic [NCH-1:0] PRE = NCH'(PRESCALE);
+
+    // System side registers that the fast side reads (declared here, before their first use).
+    logic [NCH-1:0] en_s = '0;
+    logic [NCH-1:0] ack_s = '0;           // never reset: it must stay in step with req_f
+    logic           snap_req_s = 1'b0;    // never reset: in step with snap_ack_f
+    logic [DIV_W-1:0] div_s [NCH];        // read by the fast side: written only while disabled
+    initial for (int i = 0; i < NCH; i++) div_s[i] = PRE[i] ? DIV_W'(DIV_DEF) : '0;
 
     // ---------------------------------------------------------------- fast side
     logic [63:0] cnt_f = '0;
@@ -234,15 +242,18 @@ module ts #(
     end
 
     // ---------------------------------------------------------------- system side
-    logic [NCH-1:0] en_s = '0;
-    logic [NCH-1:0] ack_s = '0;           // never reset: it must stay in step with req_f
-    logic           snap_req_s = 1'b0;    // never reset: in step with snap_ack_f
     logic [NCH-1:0] req_m1 = '0, req_s = '0;
     logic [NCH-1:0] miss_m1 = '0, miss_m2 = '0, miss_s = '0;
     logic           snap_ack_m1 = 1'b0, snap_ack_s = 1'b0;
     logic [1:0]     lock_m;
-    // From the clock controller: a toggle (cd_*), and values set before it toggles (*_m1, *_s).
-    logic           cd_m1 = 1'b0, cd_m2 = 1'b0, cd_s = 1'b0;
+    // From the clock controller: a toggle (cd_*), and values set before it toggles, at the
+    // latest together with it (*_m1, *_s). The toggle is used after three stages (cd_s), the
+    // values after two: a value and the toggle that changed in the same clock of the
+    // controller may reach their first stages one system clock apart, and the values are
+    // still in place when the toggle is seen. The resync is done when cd_s changes, and a
+    // switch shows as under way until the clock after it (cd_d), so no new snapshot or
+    // event handshake can start in the clock the resync overwrites.
+    logic           cd_m1 = 1'b0, cd_m2 = 1'b0, cd_s = 1'b0, cd_d = 1'b0;
     logic [2:0]     cur_m1 = '0, cur_s = '0, msrc_m1 = '0, msrc_s = '0;
     logic           fail_m1 = 1'b0, fail_s = 1'b0;
     logic [6:0]     rok_m1 = '0, rok_s = '0;
@@ -253,7 +264,7 @@ module ts #(
         miss_m1 <= miss_f; miss_m2 <= miss_m1; miss_s <= miss_m2;
         snap_ack_m1 <= snap_ack_f; snap_ack_s <= snap_ack_m1;
         lock_m <= {lock_m[0], pll_locked};
-        cd_m1 <= clk_done; cd_m2 <= cd_m1; cd_s <= cd_m2;
+        cd_m1 <= clk_done; cd_m2 <= cd_m1; cd_s <= cd_m2; cd_d <= cd_s;
         cur_m1 <= clk_cur;   cur_s <= cur_m1;
         fail_m1 <= clk_fail; fail_s <= fail_m1;
         rok_m1 <= ref_ok;    rok_s <= rok_m1;
@@ -279,11 +290,9 @@ module ts #(
     end
 
     logic [7:0]  missed [NCH];
-    logic [DIV_W-1:0] div_s [NCH];        // read by the fast side: written only while disabled
-    initial for (int i = 0; i < NCH; i++) div_s[i] = PRE[i] ? DIV_W'(DIV_DEF) : '0;
     logic [2:0]  clksel = '0;
     logic        creq = 1'b0;             // never reset: in step with the controller's done
-    wire         clk_busy = (creq != cd_m2);
+    wire         clk_busy = (creq != cd_d);   // until after the resync (cd_d != cd_s)
     assign clk_sel = clksel;
     assign clk_req = creq;
     logic [31:0] rdata;
@@ -316,8 +325,9 @@ module ts #(
             ack_s[take_ch] <= ~ack_s[take_ch];
         end
 
-        // The counter snapshot for NOW_LO.
-        if (rd_now && !snap_busy) begin
+        // The counter snapshot for NOW_LO. Not started while a counter clock switch is under
+        // way (the read waits): the resync at its end would cut a snapshot in flight.
+        if (rd_now && !snap_busy && !clk_busy) begin
             snap_req_s <= ~snap_req_s;
             snap_busy  <= 1'b1;
         end else if (rd_now && snap_ack_s == snap_req_s) begin
@@ -335,7 +345,7 @@ module ts #(
             clksel <= avs_writedata[2:0];
             creq   <= ~creq;
         end
-        if (cd_s != cd_m2) begin
+        if (cd_d != cd_s) begin
             ack_s      <= req_s;
             snap_req_s <= snap_ack_s;
             snap_busy  <= 1'b0;
