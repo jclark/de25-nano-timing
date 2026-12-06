@@ -8,11 +8,11 @@ packages come from your own build ([build.md](build.md)).
 ## Install
 
 Copy the two packages to the board: `de25-nano-core-timing_<version>_arm64.deb`, and
-`de25-nano-tic-modules-<kernel release>_<version>_arm64.deb` for the kernel the board runs
+`jclark-mctc-modules-<kernel release>_<version>_arm64.deb` for the kernel the board runs
 (`uname -r`). Then:
 
 ```
-sudo apt install ./de25-nano-core-timing_*.deb ./de25-nano-tic-modules-*.deb
+sudo apt install ./de25-nano-core-timing_*.deb ./jclark-mctc-modules-*.deb
 sudo de25-fpga select timing
 sudo reboot
 ```
@@ -30,9 +30,9 @@ serial ports exist (`ls /dev/ttyS[2-4]`), and `dmesg` shows a line saying that t
 hub was found, then one with the number of channels and the units:
 
 ```
-ptp-de25-tic 20011000.tic: counter clock on reference 2 (timing board oscillator); 10 MHz inputs present 0x2; MAC PTP clock on reference 2 (timing board oscillator)
-ptp-de25-tic 20011000.tic: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
-ptp-de25-tic 20011000.tic: ptp0: 21 channels (internal 0x10000), FIFO 64, 1600000000 Hz
+ptp-jclark-mctc 20011000.mctc: counter clock on reference 2 (timing board oscillator); 10 MHz inputs present 0x2; MAC PTP clock on reference 2 (timing board oscillator)
+ptp-jclark-mctc 20011000.mctc: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
+ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x10000), FIFO 64, 1600000000 Hz
 ```
 
 (Here with a timing board on JP1: its TCXO is reference 2. With no timing board both
@@ -42,49 +42,50 @@ To go back: `sudo de25-fpga select base` and reboot.
 
 ### The clocks' references
 
-With a timing board fitted, the TIC's clock and the Ethernet port's clock run from its
+With a timing board fitted, the MCTC's clock and the Ethernet port's clock run from its
 TCXO (JP1's if there is one on each header); see "The clocks" in
 [how-it-works.md](how-it-works.md). The Ethernet port's choice is made by the core when it
-is loaded. The TIC's is made by the driver when it loads, and two module parameters change
-it, in `/etc/modprobe.d/ptp-de25-tic.conf`:
+is loaded. The MCTC's is made by the driver when it loads, and two module parameters change
+it, in `/etc/modprobe.d/ptp-jclark-mctc.conf`:
 
 ```
-options ptp_de25_tic clock=1 ref_rate=1
+options ptp_jclark_mctc clock=1 ref_rate=1
 ```
 
-- `clock`: the TIC counter's reference. -1 (the default): the first timing board TCXO that
+- `clock`: the reference of the MCTC's counter. -1 (the default): the first timing board TCXO that
   is present, else 0. 0: the board's own 50 MHz oscillator. 1 to 4: JP1 pin 1 (SMA), JP1
   pin 3 (TCXO), JP2 pin 1 (SMA), JP2 pin 3 (TCXO). A reference that is not present or does
   not lock is not used: the clock goes on reference 0 and `dmesg` says so.
 - `ref_rate`: timestamps a second on the 10 MHz inputs' channels (17 to 20), when a program
   enables them: 1 to 1000, a value that divides 10 MHz exactly (1, 2, 4, 5, 8, 10, 16, ...);
   default 1. Another value is refused, with a message, and 1 is used.
-  At high rates, a program reading the TIC's events must keep up with every enabled channel
+  At high rates, a program reading the MCTC's events must keep up with every enabled channel
   or set a channel mask (`PTP_MASK_*`); chrony does so from version 4.6.
 
-Changing them needs the driver loaded again (`sudo modprobe -r ptp_de25_tic && sudo modprobe
-ptp_de25_tic`), which also starts the clock afresh.
+Changing them needs the driver loaded again
+(`sudo modprobe -r ptp_jclark_mctc && sudo modprobe ptp_jclark_mctc`), which also starts
+the clock afresh.
 
-If the TIC's reference fails while it runs (the cable to the SMA pulled, say), `dmesg` says
+If the MCTC's reference fails while it runs (the cable to the SMA pulled, say), `dmesg` says
 "counter clock failed", and the clock gives no time (its time calls fail with an I/O
 error) until the driver is loaded again: it never gives a wrong time.
 
 ### A fixed name for the clock
 
 PTP clocks are numbered in the order their drivers start, so the numbers are not fixed:
-with the TIC's driver loaded at boot the TIC is usually `/dev/ptp0` and the Ethernet
+with the MCTC's driver loaded at boot the MCTC is usually `/dev/ptp0` and the Ethernet
 port's clock `/dev/ptp1`, the other way round from the base core alone. A udev rule
-gives the TIC a fixed name, `/dev/ptp_tic`. In `/etc/udev/rules.d/80-ptp-tic.rules`:
+gives the MCTC a fixed name, `/dev/ptp_mctc`. In `/etc/udev/rules.d/80-ptp-mctc.rules`:
 
 ```
-SUBSYSTEM=="ptp", ATTR{clock_name}=="DE25-Nano TIC", SYMLINK+="ptp_tic", TAG+="systemd"
+SUBSYSTEM=="ptp", ATTR{clock_name}=="jclark MCTC", SYMLINK+="ptp_mctc", TAG+="systemd"
 ```
 
 Then `sudo udevadm control --reload` and `sudo udevadm trigger -s ptp`.
 
 ## Use it
 
-Find the clock: `grep . /sys/class/ptp/*/clock_name` lists "DE25-Nano TIC" beside the
+Find the clock: `grep . /sys/class/ptp/*/clock_name` lists "jclark MCTC" beside the
 Ethernet port's clock.
 
 ### Look at timestamps
@@ -93,7 +94,7 @@ With `testptp` from the kernel's `tools/testing/selftests/ptp`, eight events fro
 channel 0 (a PPS on JP1 pin 14):
 
 ```
-sudo testptp -d /dev/ptp_tic -i 0 -e 8
+sudo testptp -d /dev/ptp_mctc -i 0 -e 8
 ```
 
 With a PPS they are one second apart, less the few parts per million by which the board's
@@ -101,12 +102,12 @@ oscillator is off. `-X` asks for a hardware cross-timestamp.
 
 ### chrony
 
-chrony can take the system's time from a PPS on a TIC channel. It reads the events from
+chrony can take the system's time from a PPS on an MCTC channel. It reads the events from
 the clock and uses the hardware cross-timestamp to relate the clock to the system. In
-`/etc/chrony/conf.d/tic.conf`, for a PPS on channel 0:
+`/etc/chrony/conf.d/mctc.conf`, for a PPS on channel 0:
 
 ```
-refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC
+refclock PHC /dev/ptp_mctc:extpps:pin=-1 poll 2 refid MCTC
 ```
 
 `pin=-1` because the clock has no programmable pins; add `channel=N` for another channel.
@@ -115,36 +116,36 @@ A PPS gives the second's edge but not which second it is, so chrony needs anothe
 for that.
 
 - **Normally: the receiver's serial messages, through SatPulse.** `satpulsed` gives chrony
-  the time of day from the receiver, and the TIC's source is locked to that one, which only
-  numbers the seconds. chrony uses the TIC about 15 seconds after it starts, with no
+  the time of day from the receiver, and the MCTC's source is locked to that one, which only
+  numbers the seconds. chrony uses the MCTC about 15 seconds after it starts, with no
   network:
 
   ```
   refclock SOCK /var/run/chrony.satpulse.sock poll 0 filter 1 refid GNSS noselect
-  refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC lock GNSS
+  refclock PHC /dev/ptp_mctc:extpps:pin=-1 poll 2 refid MCTC lock GNSS
   ```
 
   For this, `satpulsed` runs without an Ethernet interface (no `interface` line in the
   `[phc]` section of `/etc/satpulse.toml`), so it does not steer the Ethernet port's clock.
 - **Without serial data: a network time server.** `iburst` on the server lets chrony
-  accept the pulses within seconds of starting; `prefer` on the TIC's source keeps the
+  accept the pulses within seconds of starting; `prefer` on the MCTC's source keeps the
   server from being averaged with it afterwards:
 
   ```
   server <ntp server> iburst
-  refclock PHC /dev/ptp_tic:extpps:pin=-1 poll 2 refid TIC prefer
+  refclock PHC /dev/ptp_mctc:extpps:pin=-1 poll 2 refid MCTC prefer
   ```
 
 chrony must not start before the clock exists. With the udev rule above, a drop-in
-`/etc/systemd/system/chrony.service.d/wait-ptp-tic.conf` makes it wait:
+`/etc/systemd/system/chrony.service.d/wait-ptp-mctc.conf` makes it wait:
 
 ```
 [Unit]
-Wants=dev-ptp_tic.device
-After=dev-ptp_tic.device
+Wants=dev-ptp_mctc.device
+After=dev-ptp_mctc.device
 ```
 
-Remove both files before going back to the base core. With `tic.conf` left, chrony fails
+Remove both files before going back to the base core. With `mctc.conf` left, chrony fails
 to start; with the drop-in left, every boot waits 90 seconds for a device that does not
 come before it starts chrony.
 
@@ -158,7 +159,7 @@ shutdown and does no other harm.
 - **`de25-fpga select timing` says the flash has to be written**: the board's flash holds
   another HPS image than the one the core was built for. On a board running the base core
   that does not happen. `sudo de25-fpga status` says what the flash and the card hold.
-- **No `ptp` device after `modprobe`**: `dmesg | grep tic`. "ID ..., not a TIC" means
+- **No `ptp` device after `modprobe`**: `dmesg | grep mctc`. "ID ..., not an MCTC" means
   another core is running.
 - **A 10 MHz input is not present**: no 10 MHz on that pin, or one more than 0.24% off.
   An SMA input with nothing connected is not present (or not reliably: the board's

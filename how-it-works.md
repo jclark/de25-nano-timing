@@ -12,7 +12,7 @@ flowchart LR
   c --> t
   t --> f["FIFO<br/>64 events"]
   f --> r["Registers<br/>and interrupt"]
-  r --> d(["Linux driver<br/>ptp_de25_tic"])
+  r --> d(["Linux driver<br/>ptp_jclark_mctc"])
   c --> h["Timestamp hub<br/>in the SoC"]
   h --> d
 ```
@@ -138,7 +138,7 @@ an event off the FIFO, and reading `NOW_LO` takes a snapshot.
 
 | Offset | Name | | Meaning |
 |---|---|---|---|
-| 0x00 | ID | ro | `0x54494300` ("TIC\0") |
+| 0x00 | ID | ro | `0x4D435443` ("MCTC") |
 | 0x04 | INFO | ro | [7:0] number of channels (21), [15:8] log2 of the FIFO depth (6), [19:16] number of 10 MHz references (4); other bits 0 |
 | 0x08 | FREQ | ro | timestamp units per second (1600000000), whatever the reference |
 | 0x0C | STATUS | ro | [0] counter PLL locked, [1] counter clock switch under way, [2] the last switch failed, [3] the counter PLL has lost its lock since the last switch, [6:4] the reference the counter clock is on, [7] a NOW_LO read has failed since the last CLEAR, [15:8] FIFO level, [16] the references have been measured; [2] and [6:4] are those of the last switch to end |
@@ -171,12 +171,12 @@ write.
 The register map has no version field, on purpose: until a first release, it may change
 without older maps being told apart.
 
-The device tree node, in the core's overlay (`fpga/overlay/tic.dtso`; the binding is
-`kernel/binding/jclark,de25-nano-tic.yaml`):
+The device tree node, in the core's overlay (`fpga/overlay/mctc.dtso`; the binding is
+`kernel/binding/jclark,mctc.yaml`):
 
 ```
-tic@20011000 {
-	compatible = "jclark,de25-nano-tic";
+mctc@20011000 {
+	compatible = "jclark,mctc";
 	reg = <0x20011000 0x100>;
 	interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
 	jclark,smtg-mac = <&gmac1>;
@@ -185,14 +185,14 @@ tic@20011000 {
 
 ## The cross-timestamp
 
-To discipline the system clock from the TIC, or to compare them, Linux needs pairs of
+To discipline the system clock from the MCTC, or to compare them, Linux needs pairs of
 readings of the two clocks taken at the same moment. Reading one and then the other in
 software leaves an uncertainty of tens to hundreds of microseconds.
 
 The SoC has hardware for this. Each of its three Ethernet MACs has a timestamp hub
 (Altera's name: SMTG, Synchronized Multidrop Timestamp Gathering) which, on one trigger,
 captures the SoC's system counter (the one behind Linux's clock) and a 64-bit counter
-supplied by the FPGA. The TIC feeds its counter into that input.
+supplied by the FPGA. The MCTC feeds its counter into that input.
 
 The driver uses the hub of the second MAC, EMAC1, which the board does not use for
 Ethernet (the base design routes it to the FPGA and ties it off, which is what makes the
@@ -204,13 +204,13 @@ registers. It checks that each lies between readings taken just before and just 
 and returns the pair through `PTP_SYS_OFFSET_PRECISE`. One call takes about 0.4 ms, nearly
 all of it MDIO.
 
-With the counter on reference 0, the TIC's counter and the SoC's system counter run from
+With the counter on reference 0, the MCTC's counter and the SoC's system counter run from
 the same 50 MHz oscillator, so their difference stays constant: successive cross-timestamps
 agree to a count or two. On a TCXO or an external input their rates differ, and the
 cross-timestamp measures that, as it should.
 
 Because this does not go through the Ethernet PHC's own timestamp input, it works while
-the TIC's inputs are enabled. (The Ethernet PHC's cross-timestamp shares hardware with its
+the MCTC's inputs are enabled. (The Ethernet PHC's cross-timestamp shares hardware with its
 external timestamp input and refuses to run while that is on.)
 
 The device tree property `jclark,smtg-mac` names the MAC. The driver takes that MAC's
@@ -222,9 +222,9 @@ most).
 
 ## The driver
 
-`kernel/driver/ptp_de25_tic.c` registers a PTP clock named "DE25-Nano TIC" with:
+`kernel/driver/ptp_jclark_mctc.c` registers a PTP clock named "jclark MCTC" with:
 
-- one `extts` channel per TIC channel, rising edges only, delivered from the interrupt;
+- one `extts` channel per MCTC channel, rising edges only, delivered from the interrupt;
 - `gettimex64` (`PTP_SYS_OFFSET_EXTENDED`) from a counter snapshot between two system
   clock readings;
 - `getcrosststamp` (`PTP_SYS_OFFSET_PRECISE`) from the hub;
@@ -232,7 +232,7 @@ most).
   starts as the system's time when the driver loads.
 
 It has no periodic outputs and no programmable pins: the channel number in an `extts`
-request is the TIC channel.
+request is the MCTC channel.
 
 It reads the number of channels, the internal channels and the units from `INFO`,
 `INTERNAL` and `FREQ`. The delay of 17 units is a constant in the driver.
@@ -251,7 +251,7 @@ cross-timestamp, until it is loaded again: no wrong times. `STATUS` keeps both f
 and the driver reads it each time it uses the counter and once a second. A lost lock on
 eth0's PLL, or its failing to lock at all, is only logged.
 
-Do not read or write the TIC's registers or EMAC1's through `/dev/mem` while the driver is
+Do not read or write the MCTC's registers or EMAC1's through `/dev/mem` while the driver is
 loaded.
 
 ## The serial ports
@@ -277,10 +277,10 @@ own. `fpga/` here is such a directory, and the base's build does the work.
 
 The settings of the SoC (which of its peripherals are routed to the FPGA, among others)
 live in the HPS image in the board's flash, and a core image loads only on an HPS image
-with the same settings. The TIC changes none of them: the base already routes EMAC1 to the
+with the same settings. The timing core changes none of them: the base already routes EMAC1 to the
 FPGA and gives a derived design the hub's counter input and the interrupt lines to drive.
 The base's build checks this and fails if a derived design changes the settings. That is
-why the TIC installs as a core package beside the base core, with no flash write.
+why the timing core installs as a core package beside the base core, with no flash write.
 
 See "Building on this design" in the base's
 [fpga/README.md](https://github.com/jclark/de25-nano-debian/blob/main/fpga/README.md).

@@ -30,24 +30,25 @@ the grounds are pins 12 and 30. A Raspberry Pi add-on board does not fit.
 
 ## JP1
 
-Each row of the table is a pair of facing pins. "TIC n" is timestamp channel n.
+Each row of the table is a pair of facing pins. "Channel n" is the MCTC's timestamp
+channel n.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| **10 MHz in** (timing board SMA), TIC 17 | 1 | 2 | fake ground |
-| **10 MHz in** (timing board TCXO), TIC 18 | 3 | 4 | fake ground |
-| fake ground | 5 | 6 | **PPS out**: the Ethernet PHC's periodic output (also TIC 16, inside the FPGA) |
+| **10 MHz in** (timing board SMA), channel 17 | 1 | 2 | fake ground |
+| **10 MHz in** (timing board TCXO), channel 18 | 3 | 4 | fake ground |
+| fake ground | 5 | 6 | **PPS out**: the Ethernet PHC's periodic output (also channel 16, inside the FPGA) |
 | free | 7 | 8 | UART TX, `/dev/ttyS1` |
 | free | 9 | 10 | UART RX, `/dev/ttyS1` |
 | **5 V** | 11 | 12 | **GND** |
-| fake ground | 13 | 14 | **TIC 0**; also the Ethernet PHC's timestamp input |
-| fake ground | 15 | 16 | **TIC 1** |
-| fake ground | 17 | 18 | **TIC 2** |
-| fake ground | 19 | 20 | **TIC 3** |
-| fake ground | 21 | 22 | **TIC 4** |
-| fake ground | 23 | 24 | **TIC 5** |
-| fake ground | 25 | 26 | **TIC 6** |
-| fake ground | 27 | 28 | **TIC 7** |
+| fake ground | 13 | 14 | **Channel 0**; also the Ethernet PHC's timestamp input |
+| fake ground | 15 | 16 | **Channel 1** |
+| fake ground | 17 | 18 | **Channel 2** |
+| fake ground | 19 | 20 | **Channel 3** |
+| fake ground | 21 | 22 | **Channel 4** |
+| fake ground | 23 | 24 | **Channel 5** |
+| fake ground | 25 | 26 | **Channel 6** |
+| fake ground | 27 | 28 | **Channel 7** |
 | **3.3 V** | 29 | 30 | **GND** |
 | free | 31 | 32 | UART TX, `/dev/ttyS2` |
 | SPI SCLK (SPI master 0) | 33 | 34 | UART RX, `/dev/ttyS2` |
@@ -59,20 +60,20 @@ Each row of the table is a pair of facing pins. "TIC n" is timestamp channel n.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| **10 MHz in** (timing board SMA), TIC 19 | 1 | 2 | fake ground |
-| **10 MHz in** (timing board TCXO), TIC 20 | 3 | 4 | fake ground |
+| **10 MHz in** (timing board SMA), channel 19 | 1 | 2 | fake ground |
+| **10 MHz in** (timing board TCXO), channel 20 | 3 | 4 | fake ground |
 | free | 5 | 6 | free |
 | free | 7 | 8 | UART TX, `/dev/ttyS3` |
 | free | 9 | 10 | UART RX, `/dev/ttyS3` |
 | **5 V** | 11 | 12 | **GND** |
-| fake ground | 13 | 14 | **TIC 8** |
-| fake ground | 15 | 16 | **TIC 9** |
-| fake ground | 17 | 18 | **TIC 10** |
-| fake ground | 19 | 20 | **TIC 11** |
-| fake ground | 21 | 22 | **TIC 12** |
-| fake ground | 23 | 24 | **TIC 13** |
-| fake ground | 25 | 26 | **TIC 14** |
-| fake ground | 27 | 28 | **TIC 15** |
+| fake ground | 13 | 14 | **Channel 8** |
+| fake ground | 15 | 16 | **Channel 9** |
+| fake ground | 17 | 18 | **Channel 10** |
+| fake ground | 19 | 20 | **Channel 11** |
+| fake ground | 21 | 22 | **Channel 12** |
+| fake ground | 23 | 24 | **Channel 13** |
+| fake ground | 25 | 26 | **Channel 14** |
+| fake ground | 27 | 28 | **Channel 15** |
 | **3.3 V** | 29 | 30 | **GND** |
 | free | 31 | 32 | UART TX, `/dev/ttyS4` |
 | SPI SCLK (SPI master 1) | 33 | 34 | UART RX, `/dev/ttyS4` |
@@ -89,14 +90,14 @@ What the words mean:
 - **10 MHz in**: pins 1 and 3 of each header take the timing board's 10 MHz signals, its
   SMA input on pin 1 and its TCXO on pin 3; pins 2 and 4, facing them, are their fake
   grounds. They are inputs only, with weak pull-ups, so nothing toggles there without a
-  board. Each can be the reference of the TIC's counter clock; the TCXOs (pin 3) can also
-  be the reference of the Ethernet PHC's clock. Each is a TIC channel that timestamps
+  board. Each can be the reference of the MCTC's counter clock; the TCXOs (pin 3) can also
+  be the reference of the Ethernet PHC's clock. Each is an MCTC channel that timestamps
   every Nth edge (once a second by default), not every edge. See "The clocks" in
   [how-it-works.md](how-it-works.md).
 - **Free**: not connected in this design.
 - The serial ports have fixed names. I2C buses and PTP clocks do not: Linux numbers them
   in the order their drivers start. The bus number of an I2C controller is in
-  `/sys/bus/platform/devices/<address>.i2c/`, as a directory `i2c-<number>`; for the TIC's
+  `/sys/bus/platform/devices/<address>.i2c/`, as a directory `i2c-<number>`; for the MCTC's
   clock see [install.md](install.md).
 
 Pins 2 and 4 were free up to core version 0.2.
@@ -153,7 +154,7 @@ the PPS lines when that connection is poor.
 
 ### Checking the outputs against the inputs
 
-A jumper from JP1 pin 6 (the Ethernet PHC's periodic output) to any input lets the TIC
+A jumper from JP1 pin 6 (the Ethernet PHC's periodic output) to any input lets the MCTC
 timestamp that output on a pin. Channel 16 timestamps the same signal inside the FPGA, so
 the difference between the two is the delay of the output pin, the jumper and the input
 pin.

@@ -37,7 +37,7 @@ design would change the SoC's settings. Results, in `fpga/out/`:
 | File | What it is |
 |---|---|
 | `fpga.rbf` | The core image, about 2 MB |
-| `fpga.dtbo` | Its device tree overlay: the base's, plus `fpga/overlay/tic.dtso` |
+| `fpga.dtbo` | Its device tree overlay: the base's, plus `fpga/overlay/mctc.dtso` |
 | `de25-nano-core-timing_<version>_arm64.deb` | The two as a package, for [install.md](install.md) |
 
 The build tree is `fpga/work/build`. After changing a source, delete it and build again:
@@ -53,10 +53,10 @@ to anyone.
 | `core.conf` | The core's name, `timing` |
 | `src/ts.sv` | The counter, samplers, FIFO and registers |
 | `ext/ports.svh`, `ext/logic.svh`, `ext/connections.svh` | What the design adds to the base's top level, through its three hooks |
-| `platform-designer.txt`, `tcl/` | Platform Designer scripts: the TIC's PLL and its register bridge, the three UARTs |
+| `platform-designer.txt`, `tcl/` | Platform Designer scripts: the MCTC's PLL and its register bridge, the three UARTs |
 | `assignments.qsf` | Pins, placement regions for the samplers, source and constraint files |
 | `constraints/ts.sdc` | Timing constraints |
-| `overlay/tic.dtso` | Device tree nodes for the TIC and the UARTs |
+| `overlay/mctc.dtso` | Device tree nodes for the MCTC and the UARTs |
 | `BASE_TAG`, `VERSION` | The base's tag this is built on; the package's version |
 
 ### Simulation
@@ -101,10 +101,10 @@ header says what is assumed and what is proved.
 flowchart LR
   k(["de25-nano-debian<br/>its kernel's build tree"]) --> m["Build the module<br/>kernel/build.sh"]
   d(["kernel/driver/"]) --> m
-  m --> o1[/"ptp_de25_tic.ko"/] --> o2[/"de25-nano-tic-modules-&lt;release&gt;_&lt;version&gt;_arm64.deb"/]
+  m --> o1[/"ptp_jclark_mctc.ko"/] --> o2[/"jclark-mctc-modules-&lt;release&gt;_&lt;version&gt;_arm64.deb"/]
 ```
 
-The driver is one file, `kernel/driver/ptp_de25_tic.c`, built out of tree for exactly one
+The driver is one file, `kernel/driver/ptp_jclark_mctc.c`, built out of tree for exactly one
 kernel. The package holds the built module and depends on that kernel's package.
 
 ### What it needs first
@@ -125,8 +125,8 @@ Seconds. Results, in `kernel/out/`:
 
 | File | What it is |
 |---|---|
-| `ptp_de25_tic.ko` | The module |
-| `de25-nano-tic-modules-<release>_<version>_arm64.deb` | The module as a package: it goes in `/lib/modules/<release>/updates/` |
+| `ptp_jclark_mctc.ko` | The module |
+| `jclark-mctc-modules-<release>_<version>_arm64.deb` | The module as a package: it goes in `/lib/modules/<release>/updates/` |
 
 The script stops if the module's version string is not the kernel's release. The version
 of the package is in `kernel/VERSION`.

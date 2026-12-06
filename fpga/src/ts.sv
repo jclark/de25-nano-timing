@@ -40,7 +40,7 @@
 // ones (NOW_HI too), a value the counter never reaches, and STATUS[7] is set.
 //
 // Registers (byte offsets, 32 bits, little endian; every access one 32-bit word):
-//   0x00 ID        ro  0x54494300 ("TIC\0")
+//   0x00 ID        ro  0x4D435443 ("MCTC")
 //   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth, [19:16] NREF; other bits 0
 //   0x08 FREQ      ro  timestamp units per second: 4 x the counter clock (1600000000), whatever
 //                      the reference
@@ -432,7 +432,7 @@ module ts #(
     always_comb begin
         rdata = 32'd0;
         case (reg_i)
-            R_ID:       rdata = 32'h5449_4300;
+            R_ID:       rdata = 32'h4D43_5443;
             R_INFO:     rdata = {12'd0, 4'(NREF), 8'(FIFO_AW), 8'(NCH)};
             R_FREQ:     rdata = 32'(FREQ_HZ);
             R_STATUS:   rdata = {15'd0, mch_s[5], 8'(level), now_bad, cur_l, mch_s[4], fail_l, clk_busy, lock_m[1]};

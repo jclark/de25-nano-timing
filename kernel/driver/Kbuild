@@ -1,1 +1,1 @@
-obj-m := ptp_de25_tic.o
+obj-m := ptp_jclark_mctc.o

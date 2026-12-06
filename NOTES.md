@@ -92,18 +92,19 @@ board's 50 MHz.
 
 ## The name
 
-"Time interval counter" undersells it: it is a clock with many timestamping inputs and a
-hardware cross-timestamp, and with the TCXOs several clocks. The name is
-`de25-nano-timing`, matching the timing board; the repository and the core
-(`de25-fpga select timing`, package `de25-nano-core-timing`) have it. Inside the design
-the timestamping unit is the timestamper, `ts` (not `timing`, which in Quartus means
-timing analysis).
+"Time interval counter" undersells it, though it can be used as one: it is a clock with many
+timestamping inputs and a hardware cross-timestamp, fed from selectable frequency
+references. That clock is the multi-channel timestamping clock, MCTC. The repository is
+`de25-nano-timing`, matching the timing board, and the core is `timing` (`de25-fpga select
+timing`, package `de25-nano-core-timing`). Inside the design the timestamping unit is the
+timestamper, `ts` (not `timing`, which in Quartus means timing analysis).
 
-The driver's names (`ptp_de25_tic`, `jclark,de25-nano-tic`, the PHC's name), the module
-package, the ID register (which reads "TIC") and the overlay wait for the register
-interface, since a driver for any design that implements it should be named after the
-interface, not this board. The register map, the binding and the driver's name are free
-to change until a first release.
+The driver and everything Linux sees are named after the MCTC, not this board, since a
+driver for any design that implements the register interface should not carry this
+board's name: the driver `ptp_jclark_mctc`, its compatible `jclark,mctc`, the PHC's name
+"jclark MCTC", the module package `jclark-mctc-modules`, and the ID register ("MCTC"). The
+register map, the binding and the names are free to change until a first release (see
+[plan/register-interface.md](plan/register-interface.md)).
 
 ## Verification workflow
 
