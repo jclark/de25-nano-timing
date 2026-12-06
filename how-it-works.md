@@ -87,12 +87,19 @@ pin 1, JP2 pin 3. Reference 0 is the board's 50 MHz divided by 5.
 
 None of these pins reaches a PLL directly (pin 3 has no route to any PLL; JP1 pin 1's only
 PLL is the base's system PLL), so each PLL takes its reference through a clock mux in the
-fabric. The fabric adds a little jitter, probably tens of picoseconds (not measured), small next to the
-timestamps' 625 ps steps and the Ethernet PHC's 5 ns ones.
+fabric, on ordinary routing. That adds a little jitter, probably tens of picoseconds (not
+measured), small next to the timestamps' 625 ps steps and the Ethernet PHC's 5 ns ones.
 
-`tsclk` runs on the board's 50 MHz. It counts each input's rising edges over 10 ms: an
-input is present when it was within 0.24% of 10 MHz in the last two counts. With no board
-fitted the pins are held high by weak pull-ups and are not present.
+`tsclk` runs on the board's 50 MHz, held in reset by the base's system reset until the
+device has fully started. It counts each input's rising edges over 10 ms: an input is present
+when it was within 0.24% of 10 MHz in the last two counts. That tests the rate of edges only
+(a 40 or 60 MHz signal can pass, through aliasing at the 50 MHz sampling); the PLL's lock is
+the real test. With no board fitted the pins are held high by weak pull-ups and are not
+present.
+
+A PLL's lock is believed only some time after its reset is released, and must then hold for
+about 20 us without a break; a lock that comes and goes counts as none. Waiting and holding
+together have 10 ms; then the attempt has failed.
 
 Two PLLs take a reference:
 
@@ -100,18 +107,27 @@ Two PLLs take a reference:
   it loads, before it registers the clock: by default the first timing board TCXO that is
   present, else reference 0 (module parameter `clock`). A switch holds the PLL in reset
   while the mux changes, so the counter clock stops for a moment and then runs at the same
-  rate from the new reference; if the reference is not present, or the PLL does not lock
-  in 10 ms, it goes back to reference 0 and says so.
+  rate from the new reference. A reference that is not present is refused at once; one
+  that does not lock is followed by a try on reference 0; if even that does not lock, the
+  switch ends as failed with the PLL left running unlocked. The driver puts the counter on
+  reference 0 whenever the reference it asked for cannot be used.
 - **The Ethernet MAC's PTP reference clock** (eth0's PHC), 400 MHz. eth0 starts before the
-  driver, so the core chooses this one itself when it is loaded, after two counts (20 ms):
-  JP1's TCXO if present, else JP2's, else reference 0. It never switches after that. The
-  overlay sets `altr,f2h_ptp_ref_clk` on gmac0, so eth0's PHC counts this clock. 400 MHz is
-  the rate the SoC settings record for EMAC0's own PTP clock, so the kernel's idea of the
-  rate is unchanged.
+  driver, so the core chooses this one itself, once, after the reset: JP1's TCXO as soon as
+  it is present; if it is not, it waits for it for about 100 ms, then takes JP2's TCXO if
+  present, else reference 0. If the chosen one does not lock, the next (JP2's TCXO, then
+  0); if not even 0 locks, it gives up. It never changes after a lock. The overlay sets
+  `altr,f2h_ptp_ref_clk` on gmac0, so eth0's PHC counts this clock. 400 MHz is the rate the
+  SoC settings record for EMAC0's own PTP clock, so the kernel's idea of the rate is
+  unchanged.
+
+A reference that goes away after it was chosen is not replaced: both PLLs record a lost
+lock (STATUS[3], MACCLK[10]), and the driver stops giving the FPGA PHC's time (see "The
+driver"). A read of the counter (NOW_LO) never holds the bus for long: if the counter clock
+does not answer within 2.56 us it returns all ones, a value the counter never reaches.
 
 The four inputs are also channels 17 to 20, each with a divider: it timestamps the first
 edge after the channel is enabled, then every Nth (`DIV`, N - 1; module parameter
-`ref_rate`, default 1 a second). Such a channel measures its input against the counter; on
+`ref_rate`, default 1 a second). A write to `DIV` while the channel is enabled is ignored. Such a channel measures its input against the counter; on
 the input the counter itself runs from, it shows nothing, since it always comes out exact.
 
 ## Registers
@@ -125,26 +141,27 @@ an event off the FIFO, and reading `NOW_LO` takes a snapshot.
 | 0x00 | ID | ro | `0x54494300` ("TIC\0") |
 | 0x04 | INFO | ro | [7:0] number of channels (21), [15:8] log2 of the FIFO depth (6), [19:16] number of 10 MHz references (4); other bits 0 |
 | 0x08 | FREQ | ro | timestamp units per second (1600000000), whatever the reference |
-| 0x0C | STATUS | ro | [0] counter PLL locked, [1] counter clock switch under way, [2] the last switch failed, [6:4] the reference the counter clock is on, [15:8] FIFO level |
+| 0x0C | STATUS | ro | [0] counter PLL locked, [1] counter clock switch under way, [2] the last switch failed, [3] the counter PLL has lost its lock since the last switch, [6:4] the reference the counter clock is on, [7] a NOW_LO read has failed since the last CLEAR, [15:8] FIFO level, [16] the references have been measured; [2] and [6:4] are those of the last switch to end |
 | 0x10 | CTRL | rw | [0] interrupt enable; 0 after reset |
-| 0x14 | CLEAR | wo | writing 1 in [0] empties the FIFO and zeroes every missed count; reads 0 |
+| 0x14 | CLEAR | wo | writing 1 in [0] empties the FIFO, zeroes every missed count and clears STATUS[7]; reads 0 |
 | 0x18 | ENABLE | rw | bit n enables channel n; 0 after reset |
 | 0x1C | INTERNAL | ro | bit n set: channel n is inside the FPGA, not on a header (`0x10000`) |
-| 0x20 | NOW_LO | ro | reading takes a snapshot of the counter (the read waits for it) and returns bits 31:0; during a counter clock switch the read waits for the switch to end |
+| 0x20 | NOW_LO | ro | reading takes a snapshot of the counter (the read waits for it, 2.56 us at most) and returns bits 31:0; all ones (NOW_HI too) when there was no snapshot: the counter clock stopped, or a switch under way |
 | 0x24 | NOW_HI | ro | bits 63:32 of that snapshot |
 | 0x28 | EVT | ro | reading takes the oldest event off the FIFO: [31] valid (0: the FIFO was empty), [7:0] channel |
 | 0x2C | EVT_LO | ro | that event's timestamp, bits 31:0 |
 | 0x30 | EVT_HI | ro | bits 63:32 |
 | 0x34 | CLKSEL | rw | writing [2:0] switches the counter clock to that reference (ignored while a switch is under way); reads the last written. Switch before using the counter: it stops while the PLL relocks |
 | 0x38 | REFOK | ro | bit k-1: reference k is present (a steady 10 MHz) |
-| 0x3C | MACCLK | ro | the Ethernet MAC's PTP reference clock: [2:0] its reference, [8] chosen and locked, [9] its PLL locked now |
+| 0x3C | MACCLK | ro | the Ethernet MAC's PTP reference clock: [2:0] its reference, [8] chosen and locked, [9] its PLL locked now, [10] it has lost its lock since, [11] no reference locked (it gave up) |
 | 0x40 + 4k | MISSED[k] | ro | missed-edge counts of channels 4k to 4k+3, 8 bits each, lowest channel in [7:0]; they wrap |
 | 0x60 | REFINFO | ro | byte k-1 for reference k: [4:0] its channel, [7:6] its kind (1 external input, 2 oscillator); `0x94539251` |
 | 0x64 | REFFREQ | ro | the references' nominal frequency in Hz (10000000) |
 | 0x68 | DIVMASK | ro | bit n: channel n has a divider (`0x1e0000`) |
-| 0x80 + 4n | DIV[n] | rw | channel n's divider, N - 1 (timestamps every Nth edge), 24 bits; write it while the channel is disabled; 9999999 after reset; 0 on a channel without one |
+| 0x80 + 4n | DIV[n] | rw | channel n's divider, N - 1 (timestamps every Nth edge), 24 bits; a write while the channel is enabled is ignored; 9999999 after reset; 0 on a channel without one |
 
-Other offsets read 0. The layout has room for 32 channels and 7 references.
+Other offsets read 0. The layout has room for 32 channels and 4 references (REFINFO has a
+byte for each).
 
 The interrupt is a level: high while `CTRL[0]` is set and the FIFO holds an event. It is
 the first of the FPGA-to-SoC interrupt lines, GIC SPI 49. Reading `EVT` until it returns
@@ -179,8 +196,9 @@ supplied by the FPGA. The TIC feeds its counter into that input.
 
 The driver uses the hub of the second MAC, EMAC1, which the board does not use for
 Ethernet (the base design routes it to the FPGA and ties it off, which is what makes the
-SoC offer the counter input at all). The first MAC, the board's Ethernet port and its PHC,
-is never touched. To take a cross-timestamp the driver toggles EMAC1's general-purpose
+SoC offer the counter input at all). The driver never touches the first MAC, the board's
+Ethernet port and its PHC (the overlay asks for that PHC's clock to come from the FPGA:
+see "The clocks"). To take a cross-timestamp the driver toggles EMAC1's general-purpose
 output, which is the trigger, and reads the two captured values through EMAC1's MDIO
 registers. It checks that each lies between readings taken just before and just after,
 and returns the pair through `PTP_SYS_OFFSET_PRECISE`. One call takes about 0.4 ms, nearly
@@ -219,10 +237,17 @@ request is the TIC channel.
 It reads the number of channels, the internal channels and the units from `INFO`,
 `INTERNAL` and `FREQ`. The delay of 17 units is a constant in the driver.
 
-Before registering the clock it chooses the counter's reference (module parameter
-`clock`: -1, the default, the first timing board TCXO present, else 0; or 0 to 4), sets
-the dividers of the reference channels (`ref_rate`, timestamps a second, default 1), and
-logs which reference the counter and eth0's PHC are on.
+Before registering the clock it waits for the references to have been measured, chooses
+the counter's reference (module parameter `clock`: -1, the default, the first timing board
+TCXO present, else 0; or 0 to 4; a reference that cannot be used gives 0), sets the
+dividers of the reference channels (`ref_rate`, timestamps a second: 1 to 1000, dividing
+10 MHz exactly; default 1), and logs which reference the counter and eth0's PHC are on.
+
+If the counter's clock fails while the driver runs (its PLL loses its lock, or a read of
+the counter returns no snapshot), the driver logs it once and from then on returns `-EIO`
+from its time functions and the cross-timestamp, and drops events, until it is loaded
+again: no wrong times. It checks both PLLs' locks once a second; a lost lock on eth0's
+PLL is only logged.
 
 Do not read or write the TIC's registers or EMAC1's through `/dev/mem` while the driver is
 loaded.

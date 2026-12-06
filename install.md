@@ -54,9 +54,20 @@ options ptp_de25_tic clock=1 ref_rate=1
 
 - `clock`: the TIC counter's reference. -1 (the default): the first timing board TCXO that
   is present, else 0. 0: the board's own 50 MHz oscillator. 1 to 4: JP1 pin 1 (SMA), JP1
-  pin 3 (TCXO), JP2 pin 1 (SMA), JP2 pin 3 (TCXO). A reference that is not present is not
-  used: the clock stays on reference 0 and `dmesg` says so.
-- `ref_rate`: timestamps a second on the 10 MHz inputs' channels (17 to 20), default 1.
+  pin 3 (TCXO), JP2 pin 1 (SMA), JP2 pin 3 (TCXO). A reference that is not present or does
+  not lock is not used: the clock goes on reference 0 and `dmesg` says so.
+- `ref_rate`: timestamps a second on the 10 MHz inputs' channels (17 to 20), when a program
+  enables them: 1 to 1000, a value that divides 10 MHz exactly (1, 2, 4, 5, 8, 10, 16, ...);
+  default 1. Another value is refused, with a message, and the dividers stay as they were.
+  At high rates, a program reading the TIC's events must keep up with every enabled channel
+  or set a channel mask (`PTP_MASK_*`); chrony does so from version 4.6.
+
+Changing them needs the driver loaded again (`sudo modprobe -r ptp_de25_tic && sudo modprobe
+ptp_de25_tic`), which also starts the clock afresh.
+
+If the TIC's reference fails while it runs (the cable to the SMA pulled, say), `dmesg` says
+"counter clock failed", and the clock gives no time (its time calls fail with an I/O
+error) until the driver is loaded again: it never gives a wrong time.
 
 ### A fixed name for the clock
 
@@ -151,7 +162,8 @@ shutdown and does no other harm.
   another core is running.
 - **A 10 MHz input is not present**: no 10 MHz on that pin, or one more than 0.24% off.
   An SMA input with nothing connected is not present (or not reliably: the board's
-  comparator drives the pin anyway).
+  comparator drives the pin anyway). "Present" tests only the rate of edges; a signal
+  that is present but does not lock its PLL is not used either.
 - **No events**: the input is not connected, or is held high. Inputs have a pull-up and
   only rising edges count.
 - **Messages about missed edges**: edges are arriving faster than they can be read. See

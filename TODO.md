@@ -28,9 +28,22 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 
 ## With the timing board
 
-- **Testing the 10 MHz inputs**, as in [plan/10mhz.md](plan/10mhz.md), "Testing", and
-  first: eth0 runs at all with its PHC on the FPGA's clock; `dmesg` names the references
-  both clocks are on; channels 17-20 give events at `ref_rate`; what pin 1 reads with
-  nothing on the SMA; the board's 10 MHz signals near 50% duty, as the PLLs need.
+- **Testing the 10 MHz inputs**, as in [plan/10mhz.md](plan/10mhz.md), "Testing", and:
+  - eth0 runs at all with its PHC on the FPGA's clock; the System Manager's `TSN_GLOBAL`
+    (0x10d12040) and `TSN_0` (0x10d12044) with the overlay applied (the select bit is not
+    set by Linux yet: a dwmac-socfpga and TF-A fix, with the base);
+  - `dmesg` names the references both clocks are on; many power cycles, reading eth0's
+    choice each time;
+  - channels 17-20 give events at `ref_rate`, for rates that divide 10 MHz and ones that
+    do not (refused); REFOK over minutes with nothing on the SMA, and what pin 1 reads then;
+  - the board's 10 MHz signals near 50% duty, as the PLLs need;
+  - pulling the SMA source, and a timing board, while each is in use: the lost lock is
+    logged, the FPGA PHC gives no time, nothing hangs;
+  - the driver loaded again with each `clock` value, including an absent and a pulled
+    reference; a warm reboot;
+  - the TIC driver probing before and after eth0, and `PTP_SYS_OFFSET_PRECISE` with the
+    counter on a TCXO (the select bit is shared with EMAC1, whose hub it uses);
+  - with Signal Tap once: each PLL's lock output against its reset, the lock time against
+    the 10 ms limit, the 400 MHz while relocking.
 - **Testing the existing PPS inputs**: only channel 0 has been tried.
 - **Testing the serial ports**, together with the timing board's UART interface.

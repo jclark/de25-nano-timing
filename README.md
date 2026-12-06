@@ -8,6 +8,9 @@ This repository adds timing hardware to the
 - **16 timestamping inputs** on the two 40-pin GPIO headers, and one internal channel. A
   rising edge on any of them is timestamped against one free-running counter, in units of
   625 ps.
+- **The timing board's 10 MHz inputs** (a TCXO and an SMA input on each board): the
+  counter's clock can run from any of them, the Ethernet PHC's from a TCXO, and each is a
+  channel of its own that timestamps every Nth edge.
 - **A PTP hardware clock** (`/dev/ptpN`, "DE25-Nano TIC") with no network interface. Each
   input is an external timestamp (`extts`) channel, so chrony, SatPulse, `ts2phc` and
   `testptp` use it as they use any PHC.
@@ -19,7 +22,8 @@ The use it was made for: connect the PPS outputs of several GNSS receivers, or o
 clocks, and compare them with each other and with the system clock to about a nanosecond.
 
 It is built on de25-nano-debian's base FPGA design and keeps everything the base has
-(Ethernet with its PTP clock, HDMI, the fan, UART, I2C and SPI on the headers). It is
+(Ethernet with its PTP clock, HDMI, the fan, UART, I2C and SPI on the headers); it supplies
+the Ethernet PHC's clock from a TCXO when a timing board is fitted. It is
 installed as a package beside the base core and selected with `de25-fpga select timing`; the
 board's flash is not written.
 
@@ -31,7 +35,8 @@ This is a working prototype, not a release.
 |---|---|
 | FPGA design | Builds on de25-nano-debian v0.3 with Quartus 26.3, timing met. It runs on a board on the base's HPS image, selected with `de25-fpga select timing` and no reflash. |
 | Driver `ptp_de25_tic` | Tested on a board: external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, chrony with `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Out of tree, packaged for one kernel at a time. |
-| Not yet tested | Inputs other than channel 0, the internal channel 16, and the three added serial ports beyond their appearing in Linux. |
+| Not yet tested | Inputs other than channel 0, the internal channel 16, the 10 MHz inputs (on no board yet), and the three added serial ports beyond their appearing in Linux. |
+| Checks | Simulation benches (`fpga/sim/`) and formal proofs with SymbiYosys (`fpga/formal/`) of the clock control and its crossings. |
 | Calibration | None. Inputs differ from each other by fixed delays of up to about 0.9 ns, and the four 625 ps steps of a clock period are not equally wide (see [how-it-works.md](how-it-works.md)). |
 | Interfaces | The register map, the device tree binding and the names may still change. |
 

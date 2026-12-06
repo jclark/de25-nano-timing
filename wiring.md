@@ -89,9 +89,10 @@ What the words mean:
 - **10 MHz in**: pins 1 and 3 of each header take the timing board's 10 MHz signals, its
   SMA input on pin 1 and its TCXO on pin 3; pins 2 and 4, facing them, are their fake
   grounds. They are inputs only, with weak pull-ups, so nothing toggles there without a
-  board. Each can be the reference of the TIC's counter clock or of the Ethernet PHC's
-  clock, and each is a TIC channel that timestamps every Nth edge (once a second by
-  default), not every edge. See "The clocks" in [how-it-works.md](how-it-works.md).
+  board. Each can be the reference of the TIC's counter clock; the TCXOs (pin 3) can also
+  be the reference of the Ethernet PHC's clock. Each is a TIC channel that timestamps
+  every Nth edge (once a second by default), not every edge. See "The clocks" in
+  [how-it-works.md](how-it-works.md).
 - **Free**: not connected in this design.
 - The serial ports have fixed names. I2C buses and PTP clocks do not: Linux numbers them
   in the order their drivers start. The bus number of an I2C controller is in
@@ -112,6 +113,8 @@ stays as it is.
 | 1 to 7 | JP1 pins 16, 18, 20, 22, 24, 26, 28 | |
 | 8 to 15 | JP2 pins 14, 16, 18, 20, 22, 24, 26, 28 | |
 | 16 | none | Internal: the Ethernet PHC's periodic output, as it leaves for JP1 pin 6 |
+| 17, 18 | JP1 pins 1, 3 | The timing board's 10 MHz inputs (SMA, TCXO): every Nth edge, once a second by default |
+| 19, 20 | JP2 pins 1, 3 | The same on JP2 |
 
 Only rising edges are timestamped.
 

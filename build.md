@@ -70,6 +70,31 @@ on every channel and checks each timestamp to the quarter period, the missed cou
 FIFO, the snapshot register, the interrupt and the copy of the counter that goes to the
 hub. Change `ts.sv` only with this passing.
 
+```
+fpga/sim/run-clk.sh
+```
+
+The clock controller (`tsclk.sv`) with the timestamper, through the bus as the driver uses
+it: detection of the 10 MHz inputs, switches that succeed and every kind that fails, a lost
+reference, NOW_LO giving up, the dividers, and the Ethernet clock's choice. Stand-in PLLs
+lock only on a 10 MHz of the right period and duty. Both scripts exit non-zero on a failure.
+
+### Formal checks
+
+```
+cd fpga/formal && sby -f tsclk.sby && sby -f ts10m.sby
+```
+
+SymbiYosys with the `slang` plugin and Bitwuzla (OSS CAD Suite). `tsclk.sby` proves the
+clock controller's properties for good (k-induction): each PLL's mux changes only under a
+held reset, what a switch's success and failure mean, the Ethernet clock's choice, the mux
+data path; its bmc task bounds how long a switch and the Ethernet clock's choice take, and
+its cover task shows each outcome can happen. `ts10m.sby` checks the timestamper's side
+across independent clocks, with a stopped or running counter clock during a switch and a
+system reset at any time: the handshakes, event conservation, NOW_LO, STATUS and the
+dividers. Small parameters; minutes for `tsclk.sby`, longer for `ts10m.sby`. Each harness's
+header says what is assumed and what is proved.
+
 ## The kernel module
 
 ```mermaid
