@@ -24,11 +24,25 @@
 // Interrupt: irq is a level, high while CTRL[0] is set and the FIFO holds an event (registered
 // on clk_s). Reading EVT until it returns not valid lowers it.
 //
+// Dividers: a channel in PRESCALE (one with a 10 MHz reference on it) timestamps only every Nth
+// rising edge, N = DIV[n] + 1: the first edge after it is enabled, then every Nth. DIV is to be
+// written while the channel is disabled. Edges between are not missed edges.
+//
+// Counter clock: with NREF > 0 the counter's PLL takes one of references 0 to NREF (0: made from
+// the board's own oscillator; 1 to NREF: 10 MHz inputs), switched by a clock controller (tsclk)
+// on another clock. Writing CLKSEL asks for a switch; while it runs the counter clock stops
+// (the PLL is held in reset), then runs from the new reference. The counter's value is then
+// meaningless and every held timestamp is dropped: switch before using the clock, then CLEAR.
+//
 // Registers (byte offsets, 32 bits, little endian; every access one 32-bit word):
 //   0x00 ID        ro  0x54494300 ("TIC\0")
-//   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth; other bits 0
-//   0x08 FREQ      ro  timestamp units per second: 4 x the counter clock (1600000000)
-//   0x0C STATUS    ro  [0] counter PLL locked, [15:8] FIFO level
+//   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth, [19:16] NREF; other bits 0
+//   0x08 FREQ      ro  timestamp units per second: 4 x the counter clock (1600000000), whatever
+//                      the reference
+//   0x0C STATUS    ro  [0] counter PLL locked, [1] counter clock switch under way, [2] the last
+//                      switch failed (the reference was not present or the PLL did not lock;
+//                      the counter clock is then on CLKCUR), [6:4] CLKCUR: the reference the
+//                      counter clock is on, [15:8] FIFO level
 //   0x10 CTRL      rw  [0] interrupt enable
 //   0x14 CLEAR     wo  write 1 in [0]: empty the FIFO and zero every missed count (reads 0)
 //   0x18 ENABLE    rw  [NCH-1:0] channel enables
@@ -40,8 +54,19 @@
 //                      empty), [7:0] channel; EVT_LO and EVT_HI then hold its timestamp
 //   0x2C EVT_LO    ro
 //   0x30 EVT_HI    ro
+//   0x34 CLKSEL    rw  [2:0] write: switch the counter clock to this reference (ignored while a
+//                      switch is under way, or if above NREF); read: the last written
+//   0x38 REFOK     ro  bit k-1: reference k is present (a steady 10 MHz, measured every 10 ms)
+//   0x3C MACCLK    ro  (this SoC: the Ethernet MAC's PTP reference clock from the FPGA) [2:0]
+//                      the reference it is on, chosen once at configuration, [8] chosen and
+//                      locked, [9] its PLL locked now
 //   0x40+4k MISSED[k] ro  missed-edge counts of channels 4k..4k+3, 8 bits each, lowest channel
 //                      in [7:0], wrapping
+//   0x60 REFINFO   ro  byte k-1 for reference k: [4:0] the channel it is on, [7:6] its kind
+//                      (1: an external input, 2: an oscillator on a timing board); 0: none
+//   0x64 REFFREQ   ro  the references' nominal frequency in Hz (10000000)
+//   0x68 DIVMASK   ro  bit n: channel n has a divider (PRESCALE)
+//   0x80+4n DIV[n] rw  [DIV_W-1:0] channel n's divider, N - 1; 0 for a channel without one
 //   other offsets read 0.
 // A timestamp is 16 to 17 quarters (10.0 to 10.6 ns) later than the edge's arrival at the
 // samplers, on the counter's own scale (value 4k from the clock edge that loads k, as NOW and the
@@ -53,7 +78,13 @@ module ts #(
     parameter int FIFO_AW = 6,
     parameter int FREQ_HZ = 1_600_000_000,   // timestamp units per second: 4 x clk_f
     parameter logic [31:0] INTERNAL = 32'h0001_0000,
-    parameter logic [31:0] CAP_B = 32'h0000_0000  // channels sampled by u_cap_b, the rest by u_cap_a
+    parameter logic [31:0] CAP_B = 32'h0000_0000, // channels sampled by u_cap_b, the rest by u_cap_a
+    parameter int NREF = 0,                  // references besides 0 (0: no clock control)
+    parameter logic [31:0] REF_INFO = 32'd0, // REFINFO
+    parameter int REF_HZ = 10_000_000,       // REFFREQ
+    parameter logic [31:0] PRESCALE = 32'd0, // channels with a divider
+    parameter int DIV_W = 24,
+    parameter int DIV_DEF = 9_999_999        // a divider's value after reset: 1 Hz from 10 MHz
 ) (
     // System side
     input  logic            clk_s,
@@ -74,11 +105,23 @@ module ts #(
     input  logic            pll_locked,
     input  logic [NCH-1:0]  tin,
     output logic [63:0]     cnt_out,          // the counter x 4, on clk_f, for the SMTG hubs
-    output logic            irq               // on clk_s: enabled and the FIFO not empty
+    output logic            irq,              // on clk_s: enabled and the FIFO not empty
+    // Clock controller (tsclk), on its own clock: outputs on clk_s, inputs synchronised here
+    output logic [2:0]      clk_sel,          // the reference wanted: stable while clk_req passes
+    output logic            clk_req,          // toggles to ask for a switch
+    input  logic            clk_done,         // toggles when it is over
+    input  logic [2:0]      clk_cur,
+    input  logic            clk_fail,
+    input  logic [6:0]      ref_ok,
+    input  logic [2:0]      mac_src,
+    input  logic            mac_chosen,
+    input  logic            mac_locked
 );
     localparam int MW = (NCH + 3) / 4;        // MISSED words
     initial assert (NCH >= 1 && NCH <= 32) else $fatal(1, "NCH must be 1 to 32");
     localparam int CW = (NCH > 1) ? $clog2(NCH) : 1;
+    initial assert (NREF >= 0 && NREF <= 7) else $fatal(1, "NREF must be 0 to 7");
+    localparam logic [NCH-1:0] PRE = NCH'(PRESCALE);
 
     // ---------------------------------------------------------------- fast side
     logic [63:0] cnt_f = '0;
@@ -159,6 +202,8 @@ module ts #(
     logic [63:0]    ts_f [NCH];
     logic [63:0]    now_f = '0;
     logic           snap_ack_f = 1'b0;
+    logic [DIV_W-1:0] pre_f [NCH];        // edges still to pass before the next timestamp
+    initial for (int i = 0; i < NCH; i++) pre_f[i] = '0;
 
     always_ff @(posedge clk_f) begin
         en_m1  <= en_s;   en_f  <= en_m1;
@@ -167,13 +212,18 @@ module ts #(
 
         for (int i = 0; i < NCH; i++) begin
             if (en_f[i] && v2[i][3] && !last_f[i]) begin
-                if (req_f[i] == ack_f[i]) begin
-                    ts_f[i]  <= {cnt_f[61:0], quarter(v2[i])};
-                    req_f[i] <= ~req_f[i];
-                end else begin
-                    miss_f[i] <= ~miss_f[i];
-                end
-            end
+                if (!PRE[i] || pre_f[i] == '0) begin
+                    if (req_f[i] == ack_f[i]) begin
+                        ts_f[i]  <= {cnt_f[61:0], quarter(v2[i])};
+                        req_f[i] <= ~req_f[i];
+                    end else begin
+                        miss_f[i] <= ~miss_f[i];
+                    end
+                    if (PRE[i]) pre_f[i] <= div_s[i];    // held still while the channel is enabled
+                end else
+                    pre_f[i] <= pre_f[i] - 1'b1;
+            end else if (!en_f[i])
+                pre_f[i] <= '0;
         end
 
         snap_seen_f <= snap_f;
@@ -191,12 +241,24 @@ module ts #(
     logic [NCH-1:0] miss_m1 = '0, miss_m2 = '0, miss_s = '0;
     logic           snap_ack_m1 = 1'b0, snap_ack_s = 1'b0;
     logic [1:0]     lock_m;
+    // From the clock controller: a toggle (cd_*), and values set before it toggles (*_m1, *_s).
+    logic           cd_m1 = 1'b0, cd_m2 = 1'b0, cd_s = 1'b0;
+    logic [2:0]     cur_m1 = '0, cur_s = '0, msrc_m1 = '0, msrc_s = '0;
+    logic           fail_m1 = 1'b0, fail_s = 1'b0;
+    logic [6:0]     rok_m1 = '0, rok_s = '0;
+    logic [1:0]     mch_m1 = '0, mch_s = '0;  // {mac_chosen, mac_locked}
 
     always_ff @(posedge clk_s) begin
         req_m1 <= req_f;  req_s <= req_m1;
         miss_m1 <= miss_f; miss_m2 <= miss_m1; miss_s <= miss_m2;
         snap_ack_m1 <= snap_ack_f; snap_ack_s <= snap_ack_m1;
         lock_m <= {lock_m[0], pll_locked};
+        cd_m1 <= clk_done; cd_m2 <= cd_m1; cd_s <= cd_m2;
+        cur_m1 <= clk_cur;   cur_s <= cur_m1;
+        fail_m1 <= clk_fail; fail_s <= fail_m1;
+        rok_m1 <= ref_ok;    rok_s <= rok_m1;
+        msrc_m1 <= mac_src;  msrc_s <= msrc_m1;
+        mch_m1 <= {mac_chosen, mac_locked}; mch_s <= mch_m1;
     end
 
     // FIFO of {channel, timestamp}.
@@ -217,6 +279,13 @@ module ts #(
     end
 
     logic [7:0]  missed [NCH];
+    logic [DIV_W-1:0] div_s [NCH];        // read by the fast side: written only while disabled
+    initial for (int i = 0; i < NCH; i++) div_s[i] = PRE[i] ? DIV_W'(DIV_DEF) : '0;
+    logic [2:0]  clksel = '0;
+    logic        creq = 1'b0;             // never reset: in step with the controller's done
+    wire         clk_busy = (creq != cd_m2);
+    assign clk_sel = clksel;
+    assign clk_req = creq;
     logic [31:0] rdata;
     logic [63:0] evt_ts, now_s;
     logic        snap_busy;
@@ -226,7 +295,10 @@ module ts #(
     localparam logic [5:0] R_ID = 6'h00, R_INFO = 6'h01, R_FREQ = 6'h02, R_STATUS = 6'h03,
         R_CTRL = 6'h04, R_CLEAR = 6'h05, R_ENABLE = 6'h06, R_INTERNAL = 6'h07,
         R_NOW_LO = 6'h08, R_NOW_HI = 6'h09, R_EVT = 6'h0a, R_EVT_LO = 6'h0b, R_EVT_HI = 6'h0c,
-        R_MISSED = 6'h10;                 // R_MISSED + k, k < 8
+        R_CLKSEL = 6'h0d, R_REFOK = 6'h0e, R_MACCLK = 6'h0f,
+        R_MISSED = 6'h10,                 // R_MISSED + k, k < 8
+        R_REFINFO = 6'h18, R_REFFREQ = 6'h19, R_DIVMASK = 6'h1a,
+        R_DIV = 6'h20;                    // R_DIV + n, n < 32
     wire rd_now = avs_read && reg_i == R_NOW_LO;
     wire rd_evt = avs_read && reg_i == R_EVT;
     wire clear  = avs_write && reg_i == R_CLEAR && avs_byteenable[0] && avs_writedata[0];
@@ -256,6 +328,19 @@ module ts #(
         avs_readdatavalid <= avs_read && !avs_waitrequest;
         avs_readdata      <= rdata;
 
+        // A counter clock switch: asked for by a write to CLKSEL. When it is over the fast
+        // side has been stopped and started again: take whatever it now holds as taken.
+        if (avs_write && reg_i == R_CLKSEL && avs_byteenable[0] && NREF > 0 && !clk_busy
+            && avs_writedata[2:0] <= 3'(NREF)) begin
+            clksel <= avs_writedata[2:0];
+            creq   <= ~creq;
+        end
+        if (cd_s != cd_m2) begin
+            ack_s      <= req_s;
+            snap_req_s <= snap_ack_s;
+            snap_busy  <= 1'b0;
+        end
+
         if (!rst_s_n) begin
             wp <= '0; rp <= '0;
             en_s <= '0;
@@ -275,6 +360,9 @@ module ts #(
                 irq_en <= avs_writedata[0];
             if (avs_write && reg_i == R_ENABLE)
                 en_s <= NCH'((32'(en_s) & ~en_mask) | (avs_writedata & en_mask));
+            for (int i = 0; i < NCH; i++)
+                if (PRE[i] && avs_write && reg_i == R_DIV + 6'(i))
+                    div_s[i] <= DIV_W'(avs_writedata);
             for (int i = 0; i < NCH; i++)
                 if (miss_s[i] != miss_m2[i]) missed[i] <= missed[i] + 1'b1;   // wraps
             if (clear) begin
@@ -298,9 +386,15 @@ module ts #(
         rdata = 32'd0;
         case (reg_i)
             R_ID:       rdata = 32'h5449_4300;
-            R_INFO:     rdata = {16'd0, 8'(FIFO_AW), 8'(NCH)};
+            R_INFO:     rdata = {12'd0, 4'(NREF), 8'(FIFO_AW), 8'(NCH)};
             R_FREQ:     rdata = 32'(FREQ_HZ);
-            R_STATUS:   rdata = {16'd0, 8'(level), 7'd0, lock_m[1]};
+            R_STATUS:   rdata = {16'd0, 8'(level), 1'b0, cur_s, 1'b0, fail_s, clk_busy, lock_m[1]};
+            R_CLKSEL:   rdata = {29'd0, clksel};
+            R_REFOK:    rdata = 32'(rok_s) & 32'((64'd1 << NREF) - 1);
+            R_MACCLK:   rdata = (NREF > 0) ? {22'd0, mch_s[0], mch_s[1] && mch_s[0], 5'd0, msrc_s} : 32'd0;
+            R_REFINFO:  rdata = REF_INFO;
+            R_REFFREQ:  rdata = (NREF > 0) ? 32'(REF_HZ) : 32'd0;
+            R_DIVMASK:  rdata = 32'(PRE);
             R_CTRL:     rdata = {31'd0, irq_en};
             R_ENABLE:   rdata = 32'(en_s);
             R_INTERNAL: rdata = INTERNAL & 32'((64'd1 << NCH) - 1);
@@ -309,9 +403,12 @@ module ts #(
             R_EVT:      rdata = empty ? 32'd0 : {1'b1, 23'd0, 8'(fifo_mem[rp[FIFO_AW-1:0]][CW+63:64])};
             R_EVT_LO:   rdata = evt_ts[31:0];
             R_EVT_HI:   rdata = evt_ts[63:32];
-            default:
+            default: begin
                 for (int k = 0; k < MW; k++)
                     if (reg_i == R_MISSED + 6'(k)) rdata = missed_w[k];
+                for (int i = 0; i < NCH; i++)
+                    if (reg_i == R_DIV + 6'(i)) rdata = 32'(div_s[i]);
+            end
         endcase
     end
 endmodule

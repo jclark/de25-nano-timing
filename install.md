@@ -30,11 +30,33 @@ serial ports exist (`ls /dev/ttyS[2-4]`), and `dmesg` shows a line saying that t
 hub was found, then one with the number of channels and the units:
 
 ```
+ptp-de25-tic 20011000.tic: counter clock on reference 2 (timing board oscillator); 10 MHz inputs present 0x2; MAC PTP clock on reference 2 (timing board oscillator)
 ptp-de25-tic 20011000.tic: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
-ptp-de25-tic 20011000.tic: ptp0: 17 channels (internal 0x10000), FIFO 64, 1600000000 Hz
+ptp-de25-tic 20011000.tic: ptp0: 21 channels (internal 0x10000), FIFO 64, 1600000000 Hz
 ```
 
+(Here with a timing board on JP1: its TCXO is reference 2. With no timing board both
+clocks are on reference 0, the board's own oscillator.)
+
 To go back: `sudo de25-fpga select base` and reboot.
+
+### The clocks' references
+
+With a timing board fitted, the TIC's clock and the Ethernet port's clock run from its
+TCXO (JP1's if there is one on each header); see "The clocks" in
+[how-it-works.md](how-it-works.md). The Ethernet port's choice is made by the core when it
+is loaded. The TIC's is made by the driver when it loads, and two module parameters change
+it, in `/etc/modprobe.d/ptp-de25-tic.conf`:
+
+```
+options ptp_de25_tic clock=1 ref_rate=1
+```
+
+- `clock`: the TIC counter's reference. -1 (the default): the first timing board TCXO that
+  is present, else 0. 0: the board's own 50 MHz oscillator. 1 to 4: JP1 pin 1 (SMA), JP1
+  pin 3 (TCXO), JP2 pin 1 (SMA), JP2 pin 3 (TCXO). A reference that is not present is not
+  used: the clock stays on reference 0 and `dmesg` says so.
+- `ref_rate`: timestamps a second on the 10 MHz inputs' channels (17 to 20), default 1.
 
 ### A fixed name for the clock
 
@@ -127,6 +149,9 @@ shutdown and does no other harm.
   that does not happen. `sudo de25-fpga status` says what the flash and the card hold.
 - **No `ptp` device after `modprobe`**: `dmesg | grep tic`. "ID ..., not a TIC" means
   another core is running.
+- **A 10 MHz input is not present**: no 10 MHz on that pin, or one more than 0.24% off.
+  An SMA input with nothing connected is not present (or not reliably: the board's
+  comparator drives the pin anyway).
 - **No events**: the input is not connected, or is held high. Inputs have a pull-up and
   only rising edges count.
 - **Messages about missed edges**: edges are arriving faster than they can be read. See

@@ -15,6 +15,13 @@
  * not overflow however long ago the anchor was set, and nothing has to read
  * the counter periodically.
  *
+ * The counter's clock comes from a PLL whose reference the hardware can switch
+ * (NREF in INFO): reference 0, the board's own oscillator, or a 10 MHz input
+ * (a timing board's TCXO or SMA input). The driver chooses it once, at probe,
+ * before the clock is registered (module parameter "clock"); the rate is the
+ * same whatever the reference. Each 10 MHz input is also a channel with a
+ * divider, which timestamps every Nth edge (module parameter "ref_rate").
+ *
  * Cross timestamps (PTP_SYS_OFFSET_PRECISE) come from the SMTG hub of an HPS
  * Ethernet MAC (Synopsys XGMAC) that is otherwise unused. The fabric feeds the
  * TIC counter into the hubs' fabric counter input, and one trigger (the MAC's
@@ -62,12 +69,31 @@
 #define TIC_EVT			0x28	/* reading pops an event */
 #define TIC_EVT_LO		0x2c
 #define TIC_EVT_HI		0x30
+#define TIC_CLKSEL		0x34
+#define TIC_REFOK		0x38
+#define TIC_MACCLK		0x3c
 #define TIC_MISSED(k)		(0x40 + 4 * (k))
+#define TIC_REFINFO		0x60
+#define TIC_REFFREQ		0x64
+#define TIC_DIVMASK		0x68
+#define TIC_DIV(n)		(0x80 + 4 * (n))
 
 #define TIC_ID_MAGIC		0x54494300	/* "TIC\0" */
 #define TIC_INFO_NCH		GENMASK(7, 0)
 #define TIC_INFO_FIFO_LOG2	GENMASK(15, 8)
+#define TIC_INFO_NREF		GENMASK(19, 16)
 #define TIC_STATUS_LOCKED	BIT(0)
+#define TIC_STATUS_SWITCHING	BIT(1)
+#define TIC_STATUS_SWITCH_FAIL	BIT(2)
+#define TIC_STATUS_CLKCUR	GENMASK(6, 4)
+#define TIC_MACCLK_SRC		GENMASK(2, 0)
+#define TIC_MACCLK_CHOSEN	BIT(8)
+#define TIC_MACCLK_LOCKED	BIT(9)
+#define TIC_REFINFO_CHAN	GENMASK(4, 0)
+#define TIC_REFINFO_KIND	GENMASK(7, 6)
+#define TIC_REF_EXTERNAL	1
+#define TIC_REF_OSCILLATOR	2
+#define TIC_MAX_REFS		4	/* REFINFO has a byte for each */
 #define TIC_CTRL_IRQ_EN		BIT(0)
 #define TIC_CLEAR_ALL		BIT(0)
 #define TIC_EVT_VALID		BIT(31)
@@ -110,6 +136,16 @@
 #define SMTG_PORT		0x15
 #define SMTG_SYS_COUNTER	0x0c	/* HPS system counter, 0x0c-0x0f */
 #define SMTG_FABRIC_COUNTER	0x10	/* fabric (TIC) counter, 0x10-0x13 */
+
+static int clock = -1;
+module_param(clock, int, 0444);
+MODULE_PARM_DESC(clock,
+	"Reference of the counter's clock, chosen at probe: -1 (default) the first timing board oscillator (TCXO) present, else 0; 0 the board's own oscillator; 1-4 a 10 MHz input");
+
+static unsigned int ref_rate = 1;
+module_param(ref_rate, uint, 0444);
+MODULE_PARM_DESC(ref_rate,
+	"Timestamps per second on a 10 MHz input's channel (it timestamps every Nth edge); default 1");
 
 struct tic_hub {
 	void __iomem *base;
@@ -669,10 +705,99 @@ static void tic_irq_disable(void *data)
 	tic_write(tic, TIC_CTRL, 0);
 }
 
+static const char *tic_ref_kind(u32 refinfo, unsigned int k)
+{
+	if (!k)
+		return "board oscillator";
+	switch (FIELD_GET(TIC_REFINFO_KIND, refinfo >> (8 * (k - 1)))) {
+	case TIC_REF_OSCILLATOR:
+		return "timing board oscillator";
+	case TIC_REF_EXTERNAL:
+		return "external input";
+	default:
+		return "input";
+	}
+}
+
+/*
+ * Choose the counter's reference (before the counter is used: a switch stops
+ * the counter clock and leaves the counter meaningless) and set the dividers
+ * of the reference channels.
+ */
+static int tic_clock_setup(struct tic *tic, unsigned int nref)
+{
+	struct device *dev = tic->dev;
+	u32 ok, refinfo, divmask, refhz, st, mac;
+	unsigned int k, cur;
+	int want = clock, ret;
+
+	nref = min_t(unsigned int, nref, TIC_MAX_REFS);
+	ok = tic_read(tic, TIC_REFOK);
+	refinfo = tic_read(tic, TIC_REFINFO);
+	if (want < 0) {
+		want = 0;
+		for (k = 1; k <= nref; k++)
+			if ((ok & BIT(k - 1)) &&
+			    FIELD_GET(TIC_REFINFO_KIND, refinfo >> (8 * (k - 1))) ==
+				    TIC_REF_OSCILLATOR) {
+				want = k;
+				break;
+			}
+	} else if ((unsigned int)want > nref) {
+		dev_warn(dev, "clock=%d: no such reference, using 0\n", want);
+		want = 0;
+	}
+
+	st = tic_read(tic, TIC_STATUS);
+	if (FIELD_GET(TIC_STATUS_CLKCUR, st) != want) {
+		tic_write(tic, TIC_CLKSEL, want);
+		/* The hardware gives up on a lock within about 25 ms. */
+		ret = readl_poll_timeout(tic->base + TIC_STATUS, st,
+					 !(st & TIC_STATUS_SWITCHING),
+					 1000, 200000);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "counter clock switch did not end\n");
+		if (st & TIC_STATUS_SWITCH_FAIL)
+			dev_warn(dev, "reference %d (%s) %s\n", want,
+				 tic_ref_kind(refinfo, want),
+				 (!want || (ok & BIT(want - 1))) ?
+					 "did not lock" : "not present");
+	}
+	cur = FIELD_GET(TIC_STATUS_CLKCUR, st);
+
+	divmask = tic_read(tic, TIC_DIVMASK);
+	refhz = tic_read(tic, TIC_REFFREQ);
+	if (ref_rate && ref_rate <= refhz) {
+		for (k = 1; k <= nref; k++) {
+			unsigned int ch = FIELD_GET(TIC_REFINFO_CHAN,
+						    refinfo >> (8 * (k - 1)));
+
+			if (ch < tic->nch && (divmask & BIT(ch)))
+				tic_write(tic, TIC_DIV(ch),
+					  refhz / ref_rate - 1);
+		}
+	} else {
+		dev_warn(dev, "ref_rate=%u: out of range, dividers left as they are\n",
+			 ref_rate);
+	}
+
+	mac = tic_read(tic, TIC_MACCLK);
+	dev_info(dev,
+		 "counter clock on reference %u (%s); 10 MHz inputs present %#x; MAC PTP clock on reference %lu (%s)%s\n",
+		 cur, tic_ref_kind(refinfo, cur), (u32)(ok & GENMASK(nref - 1, 0)),
+		 FIELD_GET(TIC_MACCLK_SRC, mac),
+		 tic_ref_kind(refinfo, FIELD_GET(TIC_MACCLK_SRC, mac)),
+		 (mac & TIC_MACCLK_CHOSEN) && (mac & TIC_MACCLK_LOCKED) ?
+			 "" : ", not locked");
+	return 0;
+}
+
 static int tic_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	unsigned int irq;
+	unsigned int nref;
 	struct tic *tic;
 	u32 val, freq;
 	int ret;
@@ -704,6 +829,16 @@ static int tic_probe(struct platform_device *pdev)
 	freq = tic_read(tic, TIC_FREQ);
 	if (!freq)
 		return dev_err_probe(dev, -ENODEV, "FREQ is 0\n");
+
+	/* No interrupt and no channels while the counter clock may switch. */
+	tic_write(tic, TIC_CTRL, 0);
+	tic_write(tic, TIC_ENABLE, 0);
+	nref = FIELD_GET(TIC_INFO_NREF, tic_read(tic, TIC_INFO));
+	if (nref) {
+		ret = tic_clock_setup(tic, nref);
+		if (ret)
+			return ret;
+	}
 
 	ret = readl_poll_timeout(tic->base + TIC_STATUS, val,
 				 val & TIC_STATUS_LOCKED, 1000, 100000);

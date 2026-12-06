@@ -34,8 +34,8 @@ Each row of the table is a pair of facing pins. "TIC n" is timestamp channel n.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| reserved (10 MHz) | 1 | 2 | fake ground |
-| reserved (10 MHz) | 3 | 4 | fake ground |
+| **10 MHz in** (timing board SMA), TIC 17 | 1 | 2 | fake ground |
+| **10 MHz in** (timing board TCXO), TIC 18 | 3 | 4 | fake ground |
 | fake ground | 5 | 6 | **PPS out**: the Ethernet PHC's periodic output (also TIC 16, inside the FPGA) |
 | free | 7 | 8 | UART TX, `/dev/ttyS1` |
 | free | 9 | 10 | UART RX, `/dev/ttyS1` |
@@ -59,8 +59,8 @@ Each row of the table is a pair of facing pins. "TIC n" is timestamp channel n.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| reserved (10 MHz) | 1 | 2 | fake ground |
-| reserved (10 MHz) | 3 | 4 | fake ground |
+| **10 MHz in** (timing board SMA), TIC 19 | 1 | 2 | fake ground |
+| **10 MHz in** (timing board TCXO), TIC 20 | 3 | 4 | fake ground |
 | free | 5 | 6 | free |
 | free | 7 | 8 | UART TX, `/dev/ttyS3` |
 | free | 9 | 10 | UART RX, `/dev/ttyS3` |
@@ -86,10 +86,12 @@ What the words mean:
   beside it, which matters for fast edges on a ribbon cable or on separate jumper wires. It
   is not a supply ground: take a receiver's supply current through pin 12 or 30. Connecting
   a fake ground to ground is harmless; never connect one to a supply.
-- **Reserved (10 MHz)**: pins 1 and 3 of each header are the only header pins that can feed
-  a clock to an FPGA PLL. They are kept for 10 MHz references and are not connected in this
-  design. The planned breakout board puts an external 10 MHz on pin 1 and its onboard TCXO on
-  pin 3; pins 2 and 4, facing them, are their fake grounds.
+- **10 MHz in**: pins 1 and 3 of each header take the timing board's 10 MHz signals, its
+  SMA input on pin 1 and its TCXO on pin 3; pins 2 and 4, facing them, are their fake
+  grounds. They are inputs only, with weak pull-ups, so nothing toggles there without a
+  board. Each can be the reference of the TIC's counter clock or of the Ethernet PHC's
+  clock, and each is a TIC channel that timestamps every Nth edge (once a second by
+  default), not every edge. See "The clocks" in [how-it-works.md](how-it-works.md).
 - **Free**: not connected in this design.
 - The serial ports have fixed names. I2C buses and PTP clocks do not: Linux numbers them
   in the order their drivers start. The bus number of an I2C controller is in
@@ -155,9 +157,8 @@ pin.
 
 ## Not wired by this design
 
-- The 10 MHz references on pins 1 and 3 are planned, not built: this design does not use
-  them yet. A 10 MHz signal on an ordinary input would give ten million events a second,
-  which the event queue cannot carry.
+- A 10 MHz signal on an ordinary input (not pin 1 or 3) would give ten million events a
+  second, which the event queue cannot carry.
 - There is no input protection on the board's header pins beyond what the FPGA has. For
   wires that leave the bench, put a series resistor of a few tens of ohms and an ESD diode
   at each input.

@@ -1,10 +1,16 @@
         // Timestamper: its clock and its registers
-        .ts_clk50_clk                         (ts_clk50),
+        .ts_ref_clk                           (ts_ref),
+        .ts_pll_reset_reset                   (ts_pll_rst),
         .ts_clk_clk                           (ts_clk),
         .ts_clk90_clk                         (ts_clk90),
         .ts_sclk0_clk                         (ts_sclk0),
         .ts_sclk90_clk                        (ts_sclk90),
         .ts_pll_locked_export                 (ts_pll_locked),
+        // The MAC's PTP reference clock: its PLL
+        .ts_mac_ref_clk                       (ts_mac_ref),
+        .ts_mac_pll_reset_reset               (ts_mac_pll_rst),
+        .ts_mac_clk_clk                       (ts_mac_clk),
+        .ts_mac_pll_locked_export             (ts_mac_locked),
         .ts_csr_address                       (ts_csr_address),
         .ts_csr_read                          (ts_csr_read),
         .ts_csr_write                         (ts_csr_write),

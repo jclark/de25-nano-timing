@@ -14,15 +14,26 @@ def parse(f, kind):
     row = [l for l in req.splitlines() if (' uTsu ' if kind == 'setup' else ' uTh ') in l][0]
     return darr - launch, clk - latch, float(row.split(';')[2])
 res = collections.defaultdict(dict)
+skipped = set()
 for f in glob.glob(sys.argv[1] + '/*_setup.rpt'):
     corner, rest = f.split('/')[-1][:-4].split('__'); ch, k, _ = rest.split('_'); ch, k = int(ch), int(k)
-    r, c, s = parse(f, 'setup')
-    _, _, h = parse(f.replace('_setup', '_hold'), 'hold')
+    try:
+        r, c, s = parse(f, 'setup')
+        _, _, h = parse(f.replace('_setup', '_hold'), 'hold')
+    except IndexError:      # no launch from the PLL: the pin carries a clock of its own
+        skipped.add(ch)
+        continue
     res[corner][(ch, k)] = (r, c + (s + h) / 2 - r)
+for corner in res:
+    for ch in skipped:
+        for k in range(4):
+            res[corner].pop((ch, k), None)
+if skipped:
+    print('not measured (a PLL reference clock is defined on the pin):', sorted(skipped))
 for corner in sorted(res):
     print('==', corner, '(phases 1-3 relative to phase 0, ps; spread = max - min of the four; route of phase 0, ns)')
     worst = 0
-    for ch in range(16):
+    for ch in sorted({c for c, _ in res[corner]}):
         v = [res[corner][(ch, k)][1] for k in range(4)]
         d = [(x - v[0]) * 1000 for x in v]
         worst = max(worst, max(d) - min(d))

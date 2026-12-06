@@ -2,5 +2,6 @@
 /fpga/work/
 /fpga/out/
 /fpga/sim/obj_ts/
+/fpga/sim/obj_clk/
 # On the kernel build machine: a worktree of the kernel tree (see kernel/)
 /linux/

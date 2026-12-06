@@ -4,9 +4,28 @@
 # Pin numbers from Terasic's golden top (DE25-Nano resource package, revision B):
 # GPIOn_D[0..9] = header pins 1-10, [10..25] = 13-28, [26..35] = 31-40.
 #============================================================
-# The timestamper's PLL reference: CLOCK0_50
+# The clock controller's clock (src/tsclk.sv), and its reference 0 once divided by 5: CLOCK0_50
 set_location_assignment PIN_DJ35 -to ts_clk50
 set_instance_assignment -name IO_STANDARD "1.1-V" -to ts_clk50
+# The timing boards' 10 MHz inputs: pin 1 of each header (SMA, through the board's comparator),
+# pin 3 (TCXO). Inputs only. Weak pull-ups: with no board a pin stays high, so it is not present.
+# They reach the PLLs through the fabric's clock network (tsclk's muxes), and are channels 17-20.
+# JP1 pin 1
+set_location_assignment PIN_H16 -to jp1_1_10m
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_1_10m
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_1_10m
+# JP1 pin 3
+set_location_assignment PIN_C2 -to jp1_3_10m
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_3_10m
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp1_3_10m
+# JP2 pin 1
+set_location_assignment PIN_BV14 -to jp2_1_10m
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_1_10m
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_1_10m
+# JP2 pin 3
+set_location_assignment PIN_DM2 -to jp2_3_10m
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_3_10m
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_3_10m
 # Timestamper inputs: JP1 pins 16, 18, ..., 28 = jp1_ts[0..6] (channels 1-7)
 # JP1 pin 16
 set_location_assignment PIN_H6 -to jp1_ts[0]
@@ -70,7 +89,7 @@ set_location_assignment PIN_CE8 -to jp2_ts[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[7]
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[7]
 # Fake grounds, driven low: JP1 pins 5, 13, 15, ..., 27; JP2 pins 13, 15, ..., 27; and pins
-# 2 and 4 of each header, beside pins 1 and 3 (the breakout board's 10 MHz inputs)
+# 2 and 4 of each header, beside pins 1 and 3 (the timing board's 10 MHz inputs)
 # JP1 pin 5 (fake ground)
 set_location_assignment PIN_Y2 -to jp1_gnd[0]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[0]
@@ -159,12 +178,15 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_34_uart3_rx
 # Four-phase samplers: each header's group in a reserved region of two LABs (one per sampler
 # clock) where that header's inputs enter the fabric (test-fourphase/place17.sh: unconstrained,
 # the fitter puts a header's samplers at X117-X120, Y49 for JP1 and Y9 for JP2). JP1's group also
-# samples channel 16, the MAC's PPS output.
-set_instance_assignment -name PLACE_REGION "X119 Y49 X120 Y49" -to "u_ts|u_cap_a"
+# samples channel 16, the MAC's PPS output, and 17-18 (JP1's 10 MHz pins); JP2's, 19-20.
+# A LAB takes at most 20 of these registers (10 channels on one sampler clock): JP1's group,
+# 11 channels, has four LABs, two rows.
+set_instance_assignment -name PLACE_REGION "X119 Y49 X120 Y50" -to "u_ts|u_cap_a"
 set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|u_cap_a"
 set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|u_cap_a"
 set_instance_assignment -name PLACE_REGION "X119 Y9 X120 Y9" -to "u_ts|g_b.u_cap_b"
 set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|g_b.u_cap_b"
 set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|g_b.u_cap_b"
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/tsclk.sv
 set_global_assignment -name SDC_FILE ts.sdc
