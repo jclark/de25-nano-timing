@@ -3,33 +3,31 @@
 # setup/hold window = (clock arrival - latch edge) + (uTsu incr + uTh incr) / 2 - pin-to-register
 # route. Usage: python3 window6.py DIR/rptw6
 import re, glob, sys, collections
+# Channels window6.tcl reports (16 is internal, not on a pin).
+CHANNELS = list(range(16)) + [17, 18, 19, 20]
 def parse(f, kind):
     t = open(f).read()
     arr, req = t.split('Data Required Path')[0].split('Data Arrival Path')[1], t.split('Data Required Path')[1]
     tot = lambda l: float(l.split(';')[1])
-    launch = tot([l for l in arr.splitlines() if 'out_clk[' in l][0])
+    # The launch: the "clock path" line, which ends at the PLL output when a PLL clock launches
+    # and at the pad when the pin carries a clock of its own (a 10 MHz input).
+    launch = tot([l for l in arr.splitlines() if 'clock path' in [x.strip() for x in l.split(';')]][0])
     darr = float(re.search(r'Data Arrival Time\s*;\s*([-\d.]+)', t).group(1))
     latch = float(re.search(r';\s*([-\d.]+)\s*;\s*[-\d.]+\s*;[^\n]*latch edge time', req).group(1))
     clk = tot([l for l in req.splitlines() if re.search(r'u_cap_[ab]\|r\d\[\d+\]\|clk', l)][0])
     row = [l for l in req.splitlines() if (' uTsu ' if kind == 'setup' else ' uTh ') in l][0]
     return darr - launch, clk - latch, float(row.split(';')[2])
 res = collections.defaultdict(dict)
-skipped = set()
+corners = set()
 for f in glob.glob(sys.argv[1] + '/*_setup.rpt'):
     corner, rest = f.split('/')[-1][:-4].split('__'); ch, k, _ = rest.split('_'); ch, k = int(ch), int(k)
-    try:
-        r, c, s = parse(f, 'setup')
-        _, _, h = parse(f.replace('_setup', '_hold'), 'hold')
-    except IndexError:      # no launch from the PLL: the pin carries a clock of its own
-        skipped.add(ch)
-        continue
+    corners.add(corner)
+    r, c, s = parse(f, 'setup')
+    _, _, h = parse(f.replace('_setup', '_hold'), 'hold')
     res[corner][(ch, k)] = (r, c + (s + h) / 2 - r)
-for corner in res:
-    for ch in skipped:
-        for k in range(4):
-            res[corner].pop((ch, k), None)
-if skipped:
-    print('not measured (a PLL reference clock is defined on the pin):', sorted(skipped))
+missing = [(cn, ch, k) for cn in sorted(corners) for ch in CHANNELS for k in range(4) if (ch, k) not in res[cn]]
+if not corners or missing:
+    sys.exit('window6.py: reports missing: %s' % (missing[:8] if missing else 'all'))
 for corner in sorted(res):
     print('==', corner, '(phases 1-3 relative to phase 0, ps; spread = max - min of the four; route of phase 0, ns)')
     worst = 0

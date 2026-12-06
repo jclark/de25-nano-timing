@@ -9,9 +9,9 @@ cover
 [options]
 multiclock on
 bmc: mode bmc
-bmc: depth 40
+bmc: depth 50
 cover: mode cover
-cover: depth 60
+cover: depth 70
 
 [engines]
 smtbmc bitwuzla

@@ -54,8 +54,9 @@ module tb_ts;
         .avs_writedata(m_writedata), .avs_byteenable(m_byteenable), .avs_readdata(m_readdata),
         .avs_readdatavalid(m_readdatavalid), .avs_waitrequest(m_waitrequest),
         .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq),
-        .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .ref_ok(7'd0),
-        .mac_src(3'd0), .mac_chosen(1'b0), .mac_locked(1'b0));
+        .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
+        .ref_ok(7'd0), .ref_valid(1'b0), .mac_src(3'd0), .mac_chosen(1'b0), .mac_locked(1'b0),
+        .mac_lost(1'b0), .mac_dead(1'b0));
 `else
     ts #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
@@ -63,8 +64,9 @@ module tb_ts;
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
         .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq),
-        .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .ref_ok(7'd0),
-        .mac_src(3'd0), .mac_chosen(1'b0), .mac_locked(1'b0));
+        .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
+        .ref_ok(7'd0), .ref_valid(1'b0), .mac_src(3'd0), .mac_chosen(1'b0), .mac_locked(1'b0),
+        .mac_lost(1'b0), .mac_dead(1'b0));
 `endif
 
     // The bench's own count of fast clock edges.
@@ -291,7 +293,7 @@ module tb_ts;
         $display("interrupt: high %0d clocks, low %0d", irq_hi, irq_lo);
         if (hub_mismatch != 0) fail($sformatf("cnt_out differed from the counter on %0d clocks", hub_mismatch));
         if (errors == 0) $display("PASS (seed %0d)", seed);
-        else $display("FAIL: %0d errors (seed %0d)", errors, seed);
+        else $fatal(1, "FAIL: %0d errors (seed %0d)", errors, seed);
         $finish;
     end
 endmodule

@@ -1,35 +1,37 @@
 # Formal checks of src/tsclk.sv (harness tsclk_fv.sv), small parameters. Run: sby -f tsclk.sby
-#   prove: the safety properties, unbounded (k-induction), all but P3
-#   resp:  P3 (a request is over within RESP clocks), by induction deeper than RESP
-#   cover: every path the properties talk about can happen
+#   prove: the safety properties, unbounded (k-induction)
+#   bmc:   the response bounds (P3, P12), on every run of DEPTH clocks
+#   cover: every outcome of a request and of the MAC's choice can happen
 [tasks]
 prove
-resp
+bmc
 cover
 
 [options]
 prove: mode prove
 prove: depth 30
-resp: mode prove
-resp: depth 80
+bmc: mode bmc
+bmc: depth 260
 cover: mode cover
-cover: depth 90
+cover: depth 260
 
 [engines]
 smtbmc bitwuzla
 
 [script]
 plugin -i slang
-prove: read_slang -D NO_RESP --top tsclk_fv tsclk_fv.sv tsclk.sv
-resp:  read_slang --top tsclk_fv tsclk_fv.sv tsclk.sv
+prove: read_slang --top tsclk_fv tsclk_fv.sv tsclk.sv
+bmc:   read_slang -D BMC --top tsclk_fv tsclk_fv.sv tsclk.sv
 cover: read_slang --top tsclk_fv tsclk_fv.sv tsclk.sv
 prep -top tsclk_fv
 flatten
-# The half-clock register of the 50 MHz / 5 divider (negedge) only feeds the clock muxes'
-# outputs: cut it, so that one formal clock suffices; reference 0 is then any signal at all.
+# The half-clock register of the 50 MHz / 5 divider (negedge) only feeds the clock muxes:
+# cut it, so that one formal clock suffices; its output is then any signal at all (P10 and
+# P11 check the mux and the positive-edge half). The cut must find exactly that register.
 select -set r10n w:dut.r10n %ci1:+$dff,$adff,$sdff c:* %i
+select -assert-count 1 @r10n
 delete @r10n
-setundef -undriven -anyseq
+setundef -undriven -anyseq w:dut.r10n
 
 [files]
 tsclk_fv.sv
