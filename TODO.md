@@ -27,9 +27,8 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 ## With the timing board
 
 - **Testing the 10 MHz inputs**, as in [plan/10mhz.md](plan/10mhz.md), "Testing", and:
-  - eth0 runs at all with its PHC on the FPGA's clock; the System Manager's `TSN_GLOBAL`
-    (0x10d12040) and `TSN_0` (0x10d12044) with the overlay applied (the select bit is not
-    set by Linux yet: a dwmac-socfpga and TF-A fix, with the base);
+  - eth0's PHC on a TCXO (on reference 0 it is shown to count the FPGA's clock:
+    `TSN_GLOBAL` reads 1 and it keeps the FPGA PHC's rate);
   - `dmesg` names the references both clocks are on; many power cycles, reading eth0's
     choice each time;
   - channels 17-20 give events at `ref_rate`, for rates that divide 10 MHz and ones that
