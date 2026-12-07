@@ -77,6 +77,31 @@ each header. A test compile (`fpga/test-refclk/`) put a 10 MHz reference on pin 
 header and made 400 MHz from it, with timing met. So an external 10 MHz oscillator could
 clock the counter directly. Pins 3 were not compiled. The layout keeps all four free.
 
+## Which PLLs a reference from the fabric can feed
+
+The counter's PLL, and the base's PLL for eth0's clock, take their reference from a clock mux
+in the fabric, not from a clock pin. Such a PLL works only in an HVIO block on the edge of the
+die. The A5EB013B has five HVIO fabric-feeding PLL sites:
+
+| Site | Banks | Reference from the fabric |
+|---|---|---|
+| `IOPLL_X1_Y3` | left edge | works (the counter's PLL) |
+| `IOPLL_X121_Y6` | 6E/6F, right edge | (the base's HDMI PLL, from a clock pin) |
+| `IOPLL_X121_Y31` | 6G/6H, right edge | works (the base's eth0 PLL) |
+| `IOPLL_X106_Y53` | 6C/6D, top middle | (the base's system PLL, from a clock pin) |
+| `IOPLL_X106_Y2` | 6A/6B, bottom middle | never locks |
+
+The timing analyser's routed paths (`report_path -show_routing`) show why. A signal from the
+fabric enters the I/O periphery only at the die's left and right edges. A PLL in an edge block
+gets its reference there, beside it. For a PLL in a middle block, Quartus carries the reference
+from the right edge along another block's I/O wiring into the middle block (a hop the timing
+model gives no delay), and the PLL never locks: not on a header pin, not on the board's clock,
+not when asked minutes after configuration, not when released from reset from the start.
+Quartus 26.3 gives no error or warning for that placement. So both PLLs are pinned to edge
+sites (`fpga/assignments.qsf`, and in the base), and `fpga/check.py` fails a build whose PLLs
+are anywhere else. A middle block's PLL should still work from a clock pin of its own block
+(not tried).
+
 ## The timing board
 
 r0.3, one per header, the same pins on both:

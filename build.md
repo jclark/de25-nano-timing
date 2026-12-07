@@ -75,7 +75,7 @@ to anyone.
 | `ext/ports.svh`, `ext/logic.svh`, `ext/connections.svh` | What the design adds to the base's top level, through its three hooks |
 | `platform-designer.txt`, `tcl/` | Platform Designer scripts: the MCTC's PLL and its register bridge, the three UARTs |
 | `assignments.qsf` | Pins, placement regions for the samplers, source and constraint files |
-| `constraints/ts.sdc` | Timing constraints |
+| `constraints/ts.sdc`, `constraints/ts_pll_in.sdc` | Timing constraints; the second, read before the PLL's own, puts the counter PLL's 10 MHz reference clock on the PLL's input |
 | `lean/` | Proofs in Lean of the edge detection and of `tsclk`'s detection window |
 | `overlay/mctc.dtso` | Device tree nodes for the MCTC and the UARTs |
 | `VERSION` | The package's version |

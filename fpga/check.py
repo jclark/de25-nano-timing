@@ -16,6 +16,8 @@ check failed. What is checked:
   ignored    no ignored or overridden assignment or constraint of this design's, beyond the
              known ones listed below with the reason they are expected
   sdc        the Design Assistant's clock rules (CLK-*) find nothing
+  plls       every PLL is at the site known to work on the board (PLL_SITES): a PLL whose
+             reference comes from the fabric did not lock at every site
   regions    the samplers' placement regions in assignments.qsf are the fitter's, and (with
              --window6) every sampler is inside its region
   spread     (with --window6) the four sampling instants of each channel within SPREAD_WARN ps
@@ -42,11 +44,27 @@ KNOWN_IGNORED = [
      "the IOPLL IP's own default for its reference input; ignored as for the base's PLLs"),
     (r'set_false_path -to \[get_ports \{jp1_gnd\[\*\] jp2_gnd\[\*\]\}\]',
      'the fake grounds are constant outputs: there are no paths to cut'),
-    (r'set_clock_groups -physically_exclusive -group \[get_clocks \{ts_ref\d\}\]',
-     'ts.sdc: this pair and the asynchronous groups both cut the same paths (the pin the '
-     'PLL\'s reference clock is traced to varies from compile to compile)'),
     (r'set_clock_groups -asynchronous -group \[get_clocks \{ts_clk50\}\]',
-     'ts.sdc: as above'),
+     'ts.sdc: redundant ("fully overridden"): its other exceptions, the false paths into the '
+     'pins\' synchronisers, already cut every path between these clocks; kept as a statement '
+     'of intent'),
+]
+# Each PLL's site. A PLL fed from the fabric must be in an edge HVIO block (X1, X121), where its
+# reference enters the periphery beside it; in a middle block (X106) Quartus routes the
+# reference along another block's I/O wiring and the PLL never locks (NOTES.md). Ours is
+# pinned in assignments.qsf; the base's should be pinned by the base.
+PLL_SITES = {
+    'u_baseline_top|ts_pll|altera_iopll_inst|tennm_ph2_iopll': 'IOPLL_X1_Y3_N346',
+    'u_baseline_top|ptp_ref_pll|altera_iopll_inst|tennm_ph2_iopll': 'IOPLL_X121_Y31_N846',
+    'u_baseline_top|u_shell_subsys|u_clks_and_rsts|clks_and_rsts|u_sys_pll|iopll_0|tennm_ph2_iopll':
+        'IOPLL_X106_Y53_N346',
+    'u_baseline_top|hdmi_pll|altera_iopll_inst|tennm_ph2_iopll': 'IOPLL_X121_Y6_N846',
+}
+# Design Assistant clock-rule findings that are expected: (rule, constraint file, why).
+KNOWN_CLK_RULES = [
+    ('CLK-30032', 'ts_pll_in.sdc',
+     'the PLL\'s reference clock is defined on the output of tsclk\'s mux, not on a port, on '
+     'purpose: the PLL IP\'s constraints take it as master only if they find it there'),
 ]
 # The timing analyser's warnings that are expected: (message ID, why).
 KNOWN_STA_WARNINGS = {
@@ -137,9 +155,30 @@ def main(argv):
     counts = {m.group(1): int(m.group(2)) for m in
               re.finditer(r'^; ([A-Z]+-\d+) - [^;]*; \w+ +; (\d+) ', drc, re.M)}
     data['design_assistant'] = {k: v for k, v in counts.items() if v}
-    bad = ['%s %d' % (k, v) for k, v in counts.items() if k.startswith('CLK-') and v]
-    check('sdc', counts and not bad, ', '.join(bad) if bad else
-          'no clock rule violated' if counts else 'no Design Assistant results')
+    bad, known_clk = [], []
+    for k, v in counts.items():
+        if not (k.startswith('CLK-') and v):
+            continue
+        rows = [r for t in re.findall(r'^; (%s - [^;]*?) +;$' % k, drc, re.M)
+                for r in (table(drc, t) or [])]
+        for r in rows or [[k]]:
+            if any(k == rk and any(rf in c for c in r) for rk, rf, _ in KNOWN_CLK_RULES):
+                known_clk.append('%s %s' % (k, ' '.join(r)[:80]))
+            else:
+                bad.append('%s %s' % (k, ' '.join(r)[:120]))
+    data['clk_rules_known'] = known_clk
+    check('sdc', counts and not bad, '; '.join(bad) if bad else
+          ('no clock rule violated' + (' beyond %d known' % len(known_clk) if known_clk else ''))
+          if counts else 'no Design Assistant results')
+
+    # PLL sites, from the fitter's PLL Usage Summary.
+    fitr = read(rpt + 'fit.rpt')
+    sites = dict(re.findall(r'^; (\S+tennm_ph2_iopll) +; +;\n; +-- IOPLL Location +; (IOPLL_\S+) +;', fitr, re.M))
+    data['pll_sites'] = sites
+    bad = ['%s at %s, not %s' % (k.split('|')[1], sites.get(k), v) for k, v in PLL_SITES.items()
+           if sites.get(k) != v]
+    check('plls', sites and not bad, '; '.join(bad) if bad else
+          '%d PLLs at their known sites' % len(PLL_SITES) if sites else 'no PLL Usage Summary')
 
     # Placement regions: assignments.qsf's against the fitter's.
     qsf = read(os.path.join(HERE, 'assignments.qsf'))

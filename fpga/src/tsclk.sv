@@ -119,7 +119,12 @@ module tsclk #(
         for (int k = 1; k <= NREF; k++) if (s == 3'(k)) pick = r[k-1];
     endfunction
     logic [2:0] ts_mux = '0;
-    assign ts_ref = pick(ts_mux, ref_in, r10);
+    // One cell, kept, with a name of its own: the PLL's reference clock is defined on its output
+    // (constraints/ts_pll_in.sdc), so that the PLL IP's constraints find exactly one clock
+    // feeding the PLL and take it as the master of the PLL's output clocks.
+    (* keep = 1 *) logic ts_ref_mux;
+    assign ts_ref_mux = pick(ts_mux, ref_in, r10);
+    assign ts_ref = ts_ref_mux;
     function automatic logic present(input logic [2:0] s, input logic [NREF-1:0] ok);
         present = (s == 3'd0);
         for (int k = 1; k <= NREF; k++) if (s == 3'(k)) present = ok[k-1];

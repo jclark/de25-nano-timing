@@ -36,48 +36,20 @@ set_false_path -to   [get_ports {jp1_32_uart1_tx jp2_8_uart2_tx jp2_32_uart3_tx}
 set_false_path -from [get_ports {jp1_34_uart1_rx jp2_10_uart2_rx jp2_34_uart3_rx}]
 
 # The controller's clocks. ts_clk50 is the board's 50 MHz. The four 10 MHz pins get clocks of
-# their own, so that none is "a clock without a clock" and each is analysed alike, whichever
-# one the PLL's IP picks: the IP traces its reference back through tsclk's mux to one source
-# and puts a 10 MHz clock there (a pin, or ts_clk50 through the divider's registers), which is
-# enough for the PLL: every source is a nominal 10 MHz. Hence -add on every one. (The pins are
-# the base's ports; its own PLL for eth0, behind its own mux, has a clock of its own on its
-# reference input, which stops these there: the base's ptp_refclk_in.sdc.)
-# Clocks on different pins are asynchronous; an IP's clock on the same pin as one of these is
-# physically exclusive with it (which pin that is changes from build to build, so it is
-# looked up). Nothing is clocked by a 10 MHz pin: the pins reach logic only as data (the
-# detectors' synchronisers, the samplers) and the PLLs' references. (So the Design
-# Assistant's CDC-50001 and CDC-50012 for the samplers of channels 17-20 are expected: the
-# four-phase samplers are those inputs' first synchroniser stage.)
+# their own, so that none is "a clock without a clock". The PLL's reference has its own clock,
+# ts_ref_in, on the PLL's input (ts_pll_in.sdc), which stops these there. All are asynchronous
+# to each other. Nothing is clocked by a 10 MHz pin: the pins reach logic only as data (the
+# detectors' synchronisers, the samplers) and the PLL's reference. (So the Design Assistant's
+# CDC-50001 and CDC-50012 for the samplers of channels 17-20 are expected: the four-phase
+# samplers are those inputs' first synchroniser stage.)
 create_clock -add -name ts_clk50 -period 20.000  [get_ports ts_clk50]
 create_clock -add -name ts_ref1  -period 100.000 [get_ports jp1_1_10m]
 create_clock -add -name ts_ref2  -period 100.000 [get_ports jp1_3_10m]
 create_clock -add -name ts_ref3  -period 100.000 [get_ports jp2_1_10m]
 create_clock -add -name ts_ref4  -period 100.000 [get_ports jp2_3_10m]
-set ts_on_pin [dict create ts_clk50 ts_clk50 jp1_1_10m ts_ref1 jp1_3_10m ts_ref2 \
-                   jp2_1_10m ts_ref3 jp2_3_10m ts_ref4]
-set ts_groups [dict create ts_clk50 {ts_clk50} ts_ref1 {ts_ref1} ts_ref2 {ts_ref2} \
-                   ts_ref3 {ts_ref3} ts_ref4 {ts_ref4}]
-foreach ts_ipc {{*ts_pll|altera_iopll_inst_refclk}} {
-    set ts_c [get_clocks -nowarn $ts_ipc]
-    if {[get_collection_size $ts_c] == 0} { continue }
-    set ts_cname [get_clock_info -name $ts_c]
-    set ts_mine ""
-    foreach_in_collection ts_t [get_clock_info -targets $ts_c] {
-        set ts_tname [get_node_info -name $ts_t]
-        if {[dict exists $ts_on_pin $ts_tname]} { set ts_mine [dict get $ts_on_pin $ts_tname] }
-    }
-    if {$ts_mine ne ""} {
-        set_clock_groups -physically_exclusive -group [get_clocks $ts_mine] -group $ts_c
-        dict lappend ts_groups $ts_mine $ts_cname
-    } else {
-        dict set ts_groups $ts_cname [list $ts_cname]
-    }
-}
-# (The Design Assistant reports this and the physically exclusive pair above as partly
-# overriding each other, TMC-20025: both cut every path between the clocks concerned.)
-set ts_args {}
-dict for {ts_k ts_v} $ts_groups { lappend ts_args -group [get_clocks $ts_v] }
-set_clock_groups -asynchronous {*}$ts_args
+set_clock_groups -asynchronous -group [get_clocks ts_clk50] -group [get_clocks ts_ref1] \
+    -group [get_clocks ts_ref2] -group [get_clocks ts_ref3] -group [get_clocks ts_ref4] \
+    -group [get_clocks ts_ref_in]
 
 # The controller's inputs: the 10 MHz pins (as data, into the detectors' synchronisers), the
 # PLL's locked signal, and the timestamper's request toggle with the reference it asks for

@@ -159,3 +159,9 @@ set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|g_b.u_cap_b"
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/tsclk.sv
 set_global_assignment -name SDC_FILE ts.sdc
+# The counter's PLL in an HVIO block on the die's edge (the left one), where a reference from
+# the fabric enters the periphery beside the PLL. Not left to the fitter: Quartus will also put
+# a fabric-fed PLL in a middle HVIO block (banks 6A/6B at IOPLL_X106_Y2, 6C/6D at X106_Y53), whose
+# reference it then routes along another block's I/O wiring, and there the PLL never locks
+# (found with the base's eth0 clock PLL, 2026-12-07; NOTES.md).
+set_location_assignment IOPLL_X1_Y3_N346 -to "u_baseline_top|ts_pll|altera_iopll_inst|tennm_ph2_iopll"
