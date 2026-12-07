@@ -16,8 +16,9 @@
 # (de25-nano-hps-image-base): the base's build fails if this design changes the SoC's settings.
 #
 # The base is a checkout of de25-nano-debian:
-#   BASE        the path of one (for work against a base that is not released yet); or
-#   BASE_REPO   cloned at the tag in BASE_TAG into fpga/work/de25-nano-debian
+#   BASE        the path of one, on its main branch; or
+#   BASE_REPO   its main branch, cloned into fpga/work/de25-nano-debian (or brought up to
+#               date there)
 # It must have out/u-boot/u-boot-spl-dtb.hex (its Task B, u-boot/build.sh): the step that
 # splits the compiled design needs it. Docker, and the Quartus image and licence, as the base
 # build needs them.
@@ -26,13 +27,16 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "timing build.sh: $*" >&2; exit 1; }
-[ $# -eq 0 ] || { sed -n '2,25p' "$0"; exit 2; }
+[ $# -eq 0 ] || { sed -n '2,26p' "$0"; exit 2; }
 BASE_REPO=${BASE_REPO:-https://github.com/jclark/de25-nano-debian}
 if [ -z "${BASE:-}" ]; then
     BASE=$here/work/de25-nano-debian
-    [ -d "$BASE/.git" ] || git clone -q --depth 1 -b "$(cat "$here/BASE_TAG")" "$BASE_REPO" "$BASE"
+    if [ -d "$BASE/.git" ]; then
+        git -C "$BASE" fetch -q "$BASE_REPO" main && git -C "$BASE" checkout -q --detach FETCH_HEAD ||
+            fail "could not bring $BASE to the base's main: delete it, and it is cloned again"
+    else git clone -q -b main "$BASE_REPO" "$BASE"; fi
 fi
-[ -x "$BASE/fpga/build.sh" ] && [ -x "$BASE/packages/mkdeb-core" ] || fail "$BASE is not a de25-nano-debian checkout with hooks (v0.3 or later)"
+[ -x "$BASE/fpga/build.sh" ] && [ -x "$BASE/packages/mkdeb-core" ] || fail "$BASE is not a de25-nano-debian checkout with hooks"
 [ -f "$BASE/out/u-boot/u-boot-spl-dtb.hex" ] || fail "no $BASE/out/u-boot/u-boot-spl-dtb.hex: run $BASE/u-boot/build.sh"
 
 WORK=$here/work/build OUT=$here/out "$BASE/fpga/build.sh" "$here"

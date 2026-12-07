@@ -12,7 +12,8 @@
 #
 # The base is found as in fpga/build.sh:
 #   BASE        the path of a checkout of de25-nano-debian; or
-#   BASE_REPO   cloned at the tag in fpga/BASE_TAG into fpga/work/de25-nano-debian
+#   BASE_REPO   its main branch, cloned into fpga/work/de25-nano-debian (or brought up to
+#               date there)
 # KDIR in the environment names another kernel build tree instead, for a kernel built
 # elsewhere.
 #
@@ -25,8 +26,12 @@ fail() { echo "kernel/build.sh: $*" >&2; exit 1; }
 BASE_REPO=${BASE_REPO:-https://github.com/jclark/de25-nano-debian}
 if [ -z "${BASE:-}" ]; then
     BASE=$here/../fpga/work/de25-nano-debian
-    [ -n "${KDIR:-}" ] || [ -d "$BASE/.git" ] ||
-        git clone -q --depth 1 -b "$(cat "$here/../fpga/BASE_TAG")" "$BASE_REPO" "$BASE"
+    if [ -z "${KDIR:-}" ]; then
+        if [ -d "$BASE/.git" ]; then
+            git -C "$BASE" fetch -q "$BASE_REPO" main && git -C "$BASE" checkout -q --detach FETCH_HEAD ||
+                fail "could not bring $BASE to the base's main: delete it, and it is cloned again"
+        else git clone -q -b main "$BASE_REPO" "$BASE"; fi
+    fi
 fi
 kdir=${KDIR:-$BASE/work/linux-obj}
 [ -f "$kdir/include/config/kernel.release" ] && [ -f "$kdir/Module.symvers" ] ||

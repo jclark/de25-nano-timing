@@ -8,7 +8,7 @@ must be built first: this repository has no FPGA build of its own.
 
 ```mermaid
 flowchart LR
-  b(["de25-nano-debian<br/>its FPGA build, at the tag in fpga/BASE_TAG"]) --> q["Apply and compile<br/>the base's fpga/build.sh"]
+  b(["de25-nano-debian<br/>its FPGA build, from its main branch"]) --> q["Apply and compile<br/>the base's fpga/build.sh"]
   t(["fpga/<br/>this design"]) --> q
   q --> o1[/"fpga.rbf, fpga.dtbo"/] --> p["Package<br/>the base's mkdeb-core"] --> o2[/"de25-nano-core-timing_&lt;version&gt;_arm64.deb"/]
 ```
@@ -28,7 +28,8 @@ With a checkout of the base somewhere:
 BASE=/path/to/de25-nano-debian fpga/build.sh
 ```
 
-Without `BASE`, the script clones the base at the tag in `fpga/BASE_TAG` into `fpga/work/`;
+Without `BASE`, the script clones the base's main branch into `fpga/work/` (or brings that
+clone up to date);
 that clone then needs its U-Boot built before the script can finish.
 
 The compile takes about 25 minutes and stops with an error if timing is not met, or if the
@@ -77,7 +78,7 @@ to anyone.
 | `constraints/ts.sdc` | Timing constraints |
 | `lean/` | Proofs in Lean of the edge detection and of `tsclk`'s detection window |
 | `overlay/mctc.dtso` | Device tree nodes for the MCTC and the UARTs |
-| `BASE_TAG`, `VERSION` | The base's tag this is built on; the package's version |
+| `VERSION` | The package's version |
 
 ### Simulation
 
