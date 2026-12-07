@@ -1,8 +1,8 @@
 # Installing and using it
 
 For a DE25-Nano that runs [de25-nano-debian](https://github.com/jclark/de25-nano-debian)
-with the packages of its main branch, which are newer than its latest release (v0.3) and not
-released yet: build and install them as that project says. There is no release of this repository yet: the two
+v0.3.1 or later. A board on an earlier release is brought up to date as that project's
+install.md says, under "Updating". There is no release of this repository yet: the two
 packages come from your own build ([build.md](build.md)).
 
 ## Install

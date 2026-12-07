@@ -34,7 +34,7 @@ This is a working prototype, not a release.
 
 | | |
 |---|---|
-| FPGA design | Builds on de25-nano-debian's main branch (newer than its release v0.3) with Quartus 26.3, timing met. It runs on a board on the base's HPS image, selected with `de25-fpga select timing` and no reflash. |
+| FPGA design | Builds on de25-nano-debian v0.3.1 or later (its main branch) with Quartus 26.3, timing met. It runs on a board on the base's HPS image, selected with `de25-fpga select timing` and no reflash. |
 | Driver `ptp_jclark_mctc` | Tested on a board: external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, chrony with `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Out of tree, packaged for one kernel at a time. |
 | Not yet tested | Inputs other than channel 0, the internal channel 16, the 10 MHz inputs (on no board yet), and the three added serial ports beyond their appearing in Linux. |
 | Checks | Simulation benches (`fpga/sim/`) and formal proofs with SymbiYosys (`fpga/formal/`) of the clock control and its crossings. |
