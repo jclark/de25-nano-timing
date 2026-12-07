@@ -42,8 +42,9 @@ KNOWN_IGNORED = [
      "the IOPLL IP's own default for its reference input; ignored as for the base's PLLs"),
     (r'set_false_path -to \[get_ports \{jp1_gnd\[\*\] jp2_gnd\[\*\]\}\]',
      'the fake grounds are constant outputs: there are no paths to cut'),
-    (r'set_clock_groups -physically_exclusive -group \[get_clocks \{ts_ref3\}\]',
-     'ts.sdc: this pair and the asynchronous groups both cut the same paths'),
+    (r'set_clock_groups -physically_exclusive -group \[get_clocks \{ts_ref\d\}\]',
+     'ts.sdc: this pair and the asynchronous groups both cut the same paths (the pin the '
+     'PLL\'s reference clock is traced to varies from compile to compile)'),
     (r'set_clock_groups -asynchronous -group \[get_clocks \{ts_clk50\}\]',
      'ts.sdc: as above'),
 ]
