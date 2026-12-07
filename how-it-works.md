@@ -44,7 +44,13 @@ snapshot (`NOW`) and the value given to the timestamp hub are in the same units,
 low two bits zero.
 
 A sample taken just as the input changes may go either way. The design is arranged so that
-this moves a timestamp by one quarter at most and never produces two edges or none.
+this moves a timestamp by one quarter at most and never produces two edges or none. This is
+proved, for every input, in `fpga/lean/TsSpec/Edge.lean`: when the input's changes are at
+least four quarters (2.5 ns) apart, each rising edge gives exactly one timestamp, exact to
+the quarter; when the sample nearest an edge goes the wrong way, there is still exactly one,
+moved by one quarter at most, provided the changes are at least six quarters (3.75 ns)
+apart. An edge is seen by the last of a period's four samples, so a pulse shorter than a
+period can be missed altogether.
 
 A timestamp is 16 to 17 units (10.0 to 10.6 ns) later than the edge's arrival at the
 samplers, the same on every channel. The driver subtracts 17.
@@ -52,7 +58,7 @@ samplers, the same on every channel. The driver subtracts 17.
 Each channel holds one timestamp until the SoC side has moved it into the FIFO, which
 takes a few periods of the 100 MHz system clock. An edge that arrives while its channel is
 still held, or while the FIFO is full, is counted as missed and not timestamped. Nothing
-is ever lost without being counted. Inputs are meant for pulse-per-second signals and
+is lost without being counted, except what CLEAR discards. Inputs are meant for pulse-per-second signals and
 other slow ones: a few thousand edges a second in total is fine, megahertz signals are
 not.
 
@@ -92,7 +98,10 @@ in the fabric, on ordinary routing. That adds a little jitter, probably tens of 
 
 `tsclk` runs on the board's 50 MHz, held in reset by the base's system reset until the
 device has fully started. It counts each input's rising edges over 10 ms: an input is present
-when it was within 0.24% of 10 MHz in the last two counts. That tests the rate of edges only
+when it was within 0.24% of 10 MHz in the last two counts: proved in
+`fpga/lean/TsSpec/Window.lean`, an input between 9.97572 and 10.02436 MHz is always present
+and one outside 9.97553 to 10.02455 MHz never is, and the count cannot overflow. That tests
+the rate of edges only
 (a 40 or 60 MHz signal can pass, through aliasing at the 50 MHz sampling); the PLL's lock is
 the real test. With no board fitted the pins are held high by weak pull-ups and are not
 present.
@@ -139,7 +148,7 @@ an event off the FIFO, and reading `NOW_LO` takes a snapshot.
 | 0x08 | FREQ | ro | timestamp units per second (1600000000), whatever the reference |
 | 0x0C | STATUS | ro | [0] counter PLL locked, [1] counter clock switch under way, [2] the last switch failed, [3] the counter PLL has lost its lock since the last switch, [6:4] the reference the counter clock is on, [7] a NOW_LO read has failed since the last CLEAR, [15:8] FIFO level, [16] the references have been measured; [2] and [6:4] are those of the last switch to end |
 | 0x10 | CTRL | rw | [0] interrupt enable; 0 after reset |
-| 0x14 | CLEAR | wo | writing 1 in [0] empties the FIFO, zeroes every missed count and clears STATUS[7]; reads 0 |
+| 0x14 | CLEAR | wo | writing 1 in [0] empties the FIFO, zeroes every missed count and clears STATUS[7]; a timestamp moved into the FIFO in the same clock goes too, and is not counted as missed; reads 0 |
 | 0x18 | ENABLE | rw | bit n enables channel n; 0 after reset |
 | 0x1C | INTERNAL | ro | bit n set: channel n is inside the FPGA, not on a header (`0x10000`) |
 | 0x20 | NOW_LO | ro | reading takes a snapshot of the counter (the read waits for it, 2.56 us at most) and returns bits 31:0; all ones (NOW_HI too) when there was no snapshot: the counter clock stopped, or a switch under way |

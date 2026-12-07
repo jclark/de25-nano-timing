@@ -75,6 +75,7 @@ to anyone.
 | `platform-designer.txt`, `tcl/` | Platform Designer scripts: the MCTC's PLL and its register bridge, the three UARTs |
 | `assignments.qsf` | Pins, placement regions for the samplers, source and constraint files |
 | `constraints/ts.sdc` | Timing constraints |
+| `lean/` | Proofs in Lean of the edge detection and of `tsclk`'s detection window |
 | `overlay/mctc.dtso` | Device tree nodes for the MCTC and the UARTs |
 | `BASE_TAG`, `VERSION` | The base's tag this is built on; the package's version |
 
@@ -113,6 +114,21 @@ across independent clocks, with a stopped or running counter clock during a swit
 system reset at any time: the handshakes, event conservation, NOW_LO, STATUS and the
 dividers. Small parameters; minutes for `tsclk.sby`, longer for `ts10m.sby`. Each harness's
 header says what is assumed and what is proved.
+
+### Proofs in Lean
+
+```
+fpga/lean/check.sh
+```
+
+Lean 4 (through elan; the version is in `fpga/lean/lean-toolchain`), no other packages; a
+few seconds. It fails on any error, warning or unfinished proof. `TsSpec/Edge.lean` proves,
+for every input, what the four samples of a period make of an edge: exactly one timestamp
+for each rising edge, exact to the quarter, and one quarter out at most when the sample
+nearest the edge goes the wrong way. `TsSpec/Window.lean` proves the band of frequencies
+`tsclk` accepts as 10 MHz, and that its count cannot overflow. These are proofs about the
+algorithms as written out in Lean, which follow `src/ts.sv` and `src/tsclk.sv`; nothing ties
+them to the SystemVerilog mechanically.
 
 ## The kernel module
 

@@ -2,20 +2,6 @@
 
 Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 
-## Without the timing board
-
-- **Lean for the timestamper's algorithmic parts.** Split `fpga/src/ts.sv` so that its
-  single-clock logic is in submodules of its own, leaving the clocks, the crossings and
-  the bus in `ts.sv` (for SymbiYosys): samples to edge and quarter, the divider, the FIFO,
-  the lowest-channel-first choice and the missed counts. Specify and prove each in Lean,
-  for every size: a sample that resolves the wrong way near an edge moves the timestamp
-  by a quarter at most and never makes two edges or none; what a timestamp means, with
-  its fixed delay; the divider timestamps edges 1, 1+N, 1+2N, ...; the FIFO for every
-  depth, with CLEAR; the missed counts wrapping. Tie the SystemVerilog to the Lean by
-  generating it (Sparkle) or by a Yosys equivalence proof. Also the arithmetic of
-  `tsclk`'s detection window. (The register map and the driver's arithmetic are in
-  [plan/register-interface.md](plan/register-interface.md).)
-
 ## With the timing board
 
 - **Testing the 10 MHz inputs**, as in [plan/10mhz.md](plan/10mhz.md), "Testing", and:

@@ -1,0 +1,5 @@
+name = "ts_spec"
+defaultTargets = ["TsSpec"]
+
+[[lean_lib]]
+name = "TsSpec"
