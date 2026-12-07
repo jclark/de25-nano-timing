@@ -4,14 +4,6 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 
 ## Without the timing board
 
-- **The pin map.** Bring `wiring.md`, `fpga/assignments.qsf` and the comments in
-  `fpga/ext/ports.svh` up to date with the board: the TMP117 on the header's I2C (pins 36,
-  38), the PPS-out SMA on pin 6 (pins 1 and 3, the 10 MHz inputs, are done).
-- **Checks after each build**: a short machine-readable summary of each build, which warns
-  or fails by itself when something is wrong: whether timing was met and the worst slack
-  per clock; ignored assignments or unmatched names that belong to this design; whether
-  the placement regions applied; the sampling spread per channel
-  (`fpga/test-fourphase/window6.sh`), with channels over a limit reported.
 - **Lean for the timestamper's algorithmic parts.** Split `fpga/src/ts.sv` so that its
   single-clock logic is in submodules of its own, leaving the clocks, the crossings and
   the bus in `ts.sv` (for SymbiYosys): samples to edge and quarter, the divider, the FIFO,
@@ -37,7 +29,7 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
   - pulling the SMA source, and a timing board, while each is in use: the lost lock is
     logged, the FPGA PHC gives no time, nothing hangs;
   - the driver loaded again with each `clock` value, including an absent and a pulled
-    reference; a warm reboot;
+    reference; a reboot (a cold reset of the SoC on this board);
   - the MCTC driver probing before and after eth0, and `PTP_SYS_OFFSET_PRECISE` with the
     counter on a TCXO (the select bit is shared with EMAC1, whose hub it uses);
   - with Signal Tap once: the counter PLL's lock output against its reset, the lock time

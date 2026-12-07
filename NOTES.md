@@ -55,7 +55,8 @@ Other things found on the way:
 - Routing a MAC to the FPGA switches on, by default, an option that offers all three MACs
   a PTP reference clock from the FPGA (`FPGA_EMAC_PTP_clk_en`). Up to de25-nano-debian 0.2
   the base switched it off as a precaution. It only offers the input; one bit for all three
-  MACs (`ptp_clk_sel` in TSN_GLOBAL, cleared only by a cold reset) selects it, set by a
+  MACs (`ptp_clk_sel` in TSN_GLOBAL, cleared only by a cold reset, which an ordinary reboot
+  is on the DE25-Nano) selects it, set by a
   fixed dwmac-socfpga when a MAC's device tree node has `altr,f2h_ptp_ref_clk`. The base
   drives the input itself and asks for it only when its eth0 clock setting names a header
   pin that passes its check at boot; this design does neither.

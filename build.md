@@ -32,16 +32,35 @@ Without `BASE`, the script clones the base at the tag in `fpga/BASE_TAG` into `f
 that clone then needs its U-Boot built before the script can finish.
 
 The compile takes about 25 minutes and stops with an error if timing is not met, or if the
-design would change the SoC's settings. Results, in `fpga/out/`:
+design would change the SoC's settings. Then `fpga/test-fourphase/window6.sh` takes the
+sampling instants of every channel from the timing model (a few minutes), and
+`fpga/check.py` checks the compile; the package is made only if no check fails:
+
+| Check | Fails when |
+|---|---|
+| timing | any clock's setup, hold, recovery, removal or pulse-width slack is negative |
+| clocks | one of this design's clocks is missing, or at the wrong frequency or phase |
+| critical-warnings | any report has a critical warning |
+| sta-warnings | (warns) the timing analyser gives a warning not known to be expected |
+| ignored | an assignment or constraint of this design's is ignored or overridden, beyond the known ones listed in `check.py` with their reasons |
+| sdc | the Design Assistant's clock rules (CLK-*) find anything |
+| regions | the samplers' placement regions are not those in `fpga/assignments.qsf`, or a sampler is outside its region |
+| spread | (warns) a channel's four sampling instants spread over 450 ps at some corner |
+
+It also prints the setup and hold slack per clock and the Design Assistant's counts per rule,
+for comparison between builds. `fpga/check.py` can be run by itself on a build tree.
+Results, in `fpga/out/`:
 
 | File | What it is |
 |---|---|
 | `fpga.rbf` | The core image, about 2 MB |
 | `fpga.dtbo` | Its device tree overlay: the base's, plus `fpga/overlay/mctc.dtso` |
-| `de25-nano-core-timing_<version>_arm64.deb` | The two as a package, for [install.md](install.md) |
+| `window6.txt` | The sampling instants of each channel's four samplers, per corner |
+| `check.json` | The checks' results and the figures behind them |
+| `de25-nano-core-timing_<version>_arm64.deb` | The core image and overlay as a package, for [install.md](install.md) |
 
 The build tree is `fpga/work/build`. After changing a source, delete it and build again:
-the compile does not notice changed sources.
+the base's build refuses a build tree prepared from other sources.
 
 The version of the package is in `fpga/VERSION`. Raise it whenever a changed core is given
 to anyone.

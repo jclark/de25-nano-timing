@@ -4,7 +4,10 @@
 # Usage: fpga/build.sh
 # Output: fpga/out/fpga.rbf                         the core image
 #         fpga/out/fpga.dtbo                        its device tree overlay
+#         fpga/out/window6.txt                      the sampling instants per channel
+#         fpga/out/check.json                       the checks of the compile (check.py)
 #         fpga/out/de25-nano-core-timing_<version>_arm64.deb
+# The package is made only if check.py passes.
 #
 # This directory is a design built on de25-nano-debian's base FPGA design: see "Building on
 # this design" in that repository's fpga/README.md. Its build does the work (Quartus,
@@ -23,7 +26,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "timing build.sh: $*" >&2; exit 1; }
-[ $# -eq 0 ] || { sed -n '2,22p' "$0"; exit 2; }
+[ $# -eq 0 ] || { sed -n '2,25p' "$0"; exit 2; }
 BASE_REPO=${BASE_REPO:-https://github.com/jclark/de25-nano-debian}
 if [ -z "${BASE:-}" ]; then
     BASE=$here/work/de25-nano-debian
@@ -33,6 +36,9 @@ fi
 [ -f "$BASE/out/u-boot/u-boot-spl-dtb.hex" ] || fail "no $BASE/out/u-boot/u-boot-spl-dtb.hex: run $BASE/u-boot/build.sh"
 
 WORK=$here/work/build OUT=$here/out "$BASE/fpga/build.sh" "$here"
+BASE=$BASE "$here/test-fourphase/window6.sh" > "$here/out/window6.txt"
+"$here/check.py" --window6 "$here/out/window6.txt" --json "$here/out/check.json" ||
+    fail "the checks failed: see above, and $here/out/check.json"
 DESCRIPTION="The timing core: the base core plus a multi-channel timestamping clock (MCTC)
 with 21 timestamping channels (16 on the GPIO headers, the timing board's four 10 MHz
 inputs, one internal), the counter's and the Ethernet PHC's clocks from a timing board's

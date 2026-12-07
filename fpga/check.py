@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Checks of a compiled timing design, from Quartus's reports: run by build.sh after the
+compile, before packaging; a FAIL stops the build.
+
+Usage: fpga/check.py [--window6 FILE] [--json FILE] [DESIGN]
+  DESIGN     the built design (default: fpga/work/build/.../baseline-a55)
+  --window6  the output of test-fourphase/window6.sh for this compile: adds the sampling
+             spread per channel and where the samplers were placed
+  --json     also write the results there
+
+Prints one line a check, PASS, WARN or FAIL, then the figures behind them; exits 1 if any
+check failed. What is checked:
+  timing     every clock's setup, hold, recovery, removal and pulse-width slack >= 0
+  clocks     this design's clocks exist, at their frequencies and phases
+  warnings   no critical warning in any report; the timing analyser's warnings are known ones
+  ignored    no ignored or overridden assignment or constraint of this design's, beyond the
+             known ones listed below with the reason they are expected
+  sdc        the Design Assistant's clock rules (CLK-*) find nothing
+  regions    the samplers' placement regions in assignments.qsf are the fitter's, and (with
+             --window6) every sampler is inside its region
+  spread     (with --window6) the four sampling instants of each channel within SPREAD_WARN ps
+"""
+import json, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DESIGN = os.path.join(HERE, 'work/build/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55')
+SPREAD_WARN = 450   # ps; past compiles gave 180 to 443 at the worst corner
+
+# This design's clocks: name -> (period ns, rise ns).
+CLOCKS = {
+    'ts_clk50': (20.0, 0.0),
+    **{'ts_ref%d' % i: (100.0, 0.0) for i in range(1, 5)},
+    **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i: (2.5, 0.625 * (i % 2)) for i in range(4)},
+}
+# What names this design's logic (in the fitter's ignored assignments), and its constraint
+# files (the Design Assistant gives each ignored constraint's file).
+OURS = re.compile(r'u_ts\||u_tsclk|ts_pll|u_uart[123]')
+OUR_SDC = set(os.listdir(os.path.join(HERE, 'constraints')))
+# Ignored or overridden, and expected: (pattern, why).
+KNOWN_IGNORED = [
+    (r'Set PLL reference clock input type.*ts_pll_altera_iopll',
+     "the IOPLL IP's own default for its reference input; ignored as for the base's PLLs"),
+    (r'set_false_path -to \[get_ports \{jp1_gnd\[\*\] jp2_gnd\[\*\]\}\]',
+     'the fake grounds are constant outputs: there are no paths to cut'),
+    (r'set_clock_groups -physically_exclusive -group \[get_clocks \{ts_ref3\}\]',
+     'ts.sdc: this pair and the asynchronous groups both cut the same paths'),
+    (r'set_clock_groups -asynchronous -group \[get_clocks \{ts_clk50\}\]',
+     'ts.sdc: as above'),
+]
+# The timing analyser's warnings that are expected: (message ID, why).
+KNOWN_STA_WARNINGS = {
+    '21620': "the Design Assistant's summary; its rules are checked here one by one",
+}
+
+results, data = [], {}
+
+def check(name, ok, detail, warn=False):
+    status = 'PASS' if ok else ('WARN' if warn else 'FAIL')
+    results.append({'check': name, 'status': status, 'detail': detail})
+
+def read(path):
+    with open(path, errors='replace') as f:
+        return f.read()
+
+def table(text, title):
+    """Rows of a report panel: lists of cells, without the header row."""
+    m = re.search(r'^; ' + re.escape(title) + r' +;\n\+[-+]+\n(.*?)\n\+[-+]+\n(.*?)\n\+[-+]+\n',
+                  text, re.M | re.S)
+    if not m:
+        return None
+    return [[c.strip() for c in l.strip().strip(';').split(';')] for l in m.group(2).splitlines()]
+
+def main(argv):
+    design, window6, json_out = DESIGN, None, None
+    args = list(argv)
+    while args:
+        a = args.pop(0)
+        if a == '--window6': window6 = args.pop(0)
+        elif a == '--json': json_out = args.pop(0)
+        elif a.startswith('-'): sys.exit(__doc__)
+        else: design = a
+    rpt = os.path.join(design, 'output_files/baseline_a55.')
+    if not os.path.exists(rpt + 'sta.rpt'):
+        sys.exit('check.py: no timing report in %s' % design)
+
+    # Timing: the summary has each clock's worst slack per analysis.
+    worst = {}
+    for kind, clk, slack in re.findall(r"Type  : (.+?) '([^']+)'\nSlack : (-?[\d.]+)",
+                                       read(rpt + 'sta.summary')):
+        kind = re.sub(r'^(Slow|Fast) \S+ \S+ Model ', '', kind)   # Max Skew is per corner
+        v = worst.setdefault(clk, {})
+        v[kind] = min(v.get(kind, float(slack)), float(slack))
+    data['slack'] = worst
+    bad = ['%s %s %.3f' % (c, k, s) for c, v in worst.items() for k, s in v.items() if s < 0]
+    setup = min(((v['Setup'], c) for c, v in worst.items() if 'Setup' in v), default=None)
+    check('timing', worst and not bad,
+          'failing: ' + ', '.join(bad) if bad else
+          'met; worst setup %.3f ns (%s)' % setup if setup else 'no timing summary')
+
+    # Clocks.
+    sta = read(rpt + 'sta.rpt')
+    rows = table(sta, 'Clocks') or []
+    have = {r[0]: (float(r[2]), float(r[4])) for r in rows if len(r) > 4}
+    bad = ['%s %s' % (c, 'missing' if c not in have else 'period %.3f rise %.3f' % have[c])
+           for c, want in CLOCKS.items() if have.get(c) != want]
+    check('clocks', not bad, ', '.join(bad) if bad else '%d clocks as expected' % len(CLOCKS))
+
+    # Warnings.
+    crit = []
+    for f in sorted(os.listdir(os.path.dirname(rpt))):
+        if f.endswith('.rpt'):
+            crit += ['%s: %s' % (f, l[:150]) for l in read(os.path.join(os.path.dirname(rpt), f)).splitlines()
+                     if l.startswith('Critical Warning')]
+    new = sorted({l[:150] for l in sta.splitlines() if l.startswith('Warning')
+                  and re.match(r'Warning \((\d+)\)', l)
+                  and re.match(r'Warning \((\d+)\)', l).group(1) not in KNOWN_STA_WARNINGS})
+    check('critical-warnings', not crit, '; '.join(crit[:5]) if crit else 'none')
+    check('sta-warnings', not new, '; '.join(new[:5]) if new else 'only known ones', warn=True)
+
+    # Ignored assignments (fitter) and ignored or overridden constraints (Design Assistant).
+    fitter = [' '.join(r) for r in (table(read(rpt + 'fit.rpt'), 'Ignored Assignments') or [])]
+    drc = read(rpt + 'tq.drc.signoff.rpt')
+    sdc = table(drc, 'TMC-20025 - Ignored or Overridden Constraints') or []
+    ignored = fitter + [' '.join(r) for r in sdc]
+    ours = [i for i in fitter if OURS.search(i)] + \
+           [' '.join(r) for r in sdc if len(r) > 1 and r[1].split(':')[0] in OUR_SDC]
+    known = [i for i in ours if any(re.search(p, i) for p, _ in KNOWN_IGNORED)]
+    unknown = [i for i in ours if i not in known]
+    data['ignored'] = {'ours_known': known, 'ours_unknown': unknown,
+                       'others': [i for i in ignored if i not in ours]}
+    check('ignored', not unknown,
+          'unexpected: ' + '; '.join(u[:160] for u in unknown) if unknown else
+          '%d of this design\'s, all known; %d of the base\'s or Altera\'s' % (len(known), len(ignored) - len(ours)))
+
+    # The Design Assistant's rules: counts; the clock rules must find nothing.
+    counts = {m.group(1): int(m.group(2)) for m in
+              re.finditer(r'^; ([A-Z]+-\d+) - [^;]*; \w+ +; (\d+) ', drc, re.M)}
+    data['design_assistant'] = {k: v for k, v in counts.items() if v}
+    bad = ['%s %d' % (k, v) for k, v in counts.items() if k.startswith('CLK-') and v]
+    check('sdc', counts and not bad, ', '.join(bad) if bad else
+          'no clock rule violated' if counts else 'no Design Assistant results')
+
+    # Placement regions: assignments.qsf's against the fitter's.
+    qsf = read(os.path.join(HERE, 'assignments.qsf'))
+    want = {m.group(5): tuple(int(m.group(i)) for i in range(1, 5))
+        for m in re.finditer(r'-name PLACE_REGION "X(\d+) Y(\d+) X(\d+) Y(\d+)" -to "([^"]+)"', qsf)}
+    fit = {r[0]: tuple(map(int, re.findall(r'\d+', r[1]))) for r in
+           (table(read(rpt + 'fit.rpt'), 'Logic Lock Region Constraints') or []) if len(r) > 1}
+    bad = ['%s: qsf %s fitter %s' % (k, v, fit.get(k)) for k, v in want.items() if fit.get(k) != v]
+    if not want:
+        bad = ['no PLACE_REGION in assignments.qsf']
+
+    if window6:
+        w6 = read(window6)
+        # Where the samplers went: "N FF_Xx_Yy u_cap_a phase p".
+        placed = re.findall(r'^\s*\d+ FF_X(\d+)_Y(\d+) (u_cap_[ab]) phase (\d)', w6, re.M)
+        seen = set()
+        for x, y, grp, ph in placed:
+            region = next((v for k, v in want.items() if k.endswith(grp)), None)
+            seen.add((grp, ph))
+            if not region or not (region[0] <= int(x) <= region[2] and region[1] <= int(y) <= region[3]):
+                bad.append('%s phase %s at X%s Y%s, outside %s' % (grp, ph, x, y, region))
+        missing = [(g, str(p)) for g in ('u_cap_a', 'u_cap_b') for p in range(4) if (g, str(p)) not in seen]
+        if missing:
+            bad.append('no placement found for %s' % missing)
+        data['sampler_locations'] = placed
+    check('regions', not bad, '; '.join(bad) if bad else
+          '%d regions as assigned%s' % (len(want), ', every sampler inside' if window6 else ''))
+
+    if window6:
+        # The spread per channel: the worst over the corners.
+        spread = {}
+        for ch, s in re.findall(r'^\s*ch(\d+)\s.*?spread\s+(\d+)', w6, re.M):
+            spread[int(ch)] = max(spread.get(int(ch), 0), int(s))
+        data['spread_ps'] = spread
+        over = ['ch%d %d ps' % (c, s) for c, s in sorted(spread.items()) if s > SPREAD_WARN]
+        worst_ch = max(spread, key=spread.get) if spread else None
+        check('spread', spread and not over,
+              ('over %d ps: ' % SPREAD_WARN + ', '.join(over)) if over else
+              'worst %d ps (ch%d), %d channels' % (spread[worst_ch], worst_ch, len(spread))
+              if spread else 'no spread table in %s' % window6, warn=bool(spread))
+
+    for r in results:
+        print('%-4s  %-17s  %s' % (r['status'], r['check'], r['detail']))
+    print('setup and hold slack per clock (ns; worst corner; all analyses in the JSON):')
+    for c in sorted((c for c in worst if {'Setup', 'Hold'} & set(worst[c])),
+                    key=lambda c: min(worst[c].values())):
+        print('  %8.3f  %-60s %s' % (min(worst[c].values()), c[-60:],
+                                     ', '.join('%s %.3f' % (k, v) for k, v in sorted(worst[c].items())
+                                               if k in ('Setup', 'Hold', 'Recovery', 'Removal'))))
+    if data['design_assistant']:
+        print('Design Assistant findings (counts; for comparison between builds):',
+              ', '.join('%s %d' % kv for kv in sorted(data['design_assistant'].items())))
+    if json_out:
+        with open(json_out, 'w') as f:
+            json.dump({'design': design, 'results': results, **data}, f, indent=1)
+    failed = [r['check'] for r in results if r['status'] == 'FAIL']
+    if failed:
+        print('check.py: FAILED: %s' % ', '.join(failed), file=sys.stderr)
+    return 1 if failed else 0
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
