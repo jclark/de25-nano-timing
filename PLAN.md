@@ -6,18 +6,19 @@ doing are in [TODO.md](TODO.md).
 
 1. **The 10 MHz inputs**: support in the FPGA design and the driver for the timing
    board's 10 MHz inputs ([plan/10mhz.md](plan/10mhz.md)).
-2. **Sub-nanosecond timing**: Linux's PTP core, the driver, and a TDC in the FPGA design
-   ([plan/subnanosecond.md](plan/subnanosecond.md)).
-3. **Producing correct Verilog with AI** *(done)*: writing the design's SystemVerilog and
+2. **Calibration**: the internal offsets and delays, which matter, and how to compensate
+   for them ([plan/calibration.md](plan/calibration.md)).
+3. **Sub-nanosecond timing**: Linux's PTP core, the driver, and a TDC in the FPGA design
+   ([plan/subnanosecond.md](plan/subnanosecond.md)). After calibration, which a TDC
+   cannot work without.
+4. **Producing correct Verilog with AI** *(done)*: writing the design's SystemVerilog and
    verifying that it is correct, not its synthesis
    ([plan/archive/correct-verilog.md](plan/archive/correct-verilog.md)).
-4. **A well-defined register interface**, and a driver that depends only on it
+5. **A well-defined register interface**, and a driver that depends only on it
    ([plan/register-interface.md](plan/register-interface.md)).
-5. **Linux's DPLL subsystem**: the clocks' references visible and controllable through the
+6. **Linux's DPLL subsystem**: the clocks' references visible and controllable through the
    kernel's standard interface for them, in place of a module parameter
    ([plan/dpll.md](plan/dpll.md)).
-6. **Calibration**: the internal offsets and delays, which matter, and how to compensate
-   for them ([plan/calibration.md](plan/calibration.md)).
 7. **Making the repository public**: how to describe what this is, the documentation, and
    private details ([plan/public.md](plan/public.md)).
 8. **The PPS outputs**: what the timing boards' PPS outputs carry, and what control there

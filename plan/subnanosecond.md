@@ -6,6 +6,11 @@ to whole nanoseconds; a TDC would make that loss worse.
 
 The driver part needs the PTP core part, and a TDC is of use only once both are done.
 
+This comes after calibration ([calibration.md](calibration.md)). Four-phase capture works
+without calibration and only gains from it; a TDC's output means nothing without it,
+since nothing in the design sets its step. So the calibration is built and tried on
+four-phase capture first.
+
 ## Linux's PTP core
 
 Extend the extts interface: the third field of `struct ptp_clock_time` (`reserved`, after
@@ -26,6 +31,29 @@ the TDC.
 
 ## A TDC in the FPGA design
 
-A delay line (such as a carry chain) on a few channels, for a step well under 625 ps. It
-needs its own calibration, by code density: edges unrelated to the clock land in each
-step in proportion to its width, so a few thousand of them give the widths.
+A delay line on a few channels, for a step well under 625 ps. It needs its own
+calibration, by code density: edges unrelated to the clock land in each step in proportion
+to its width, so a few thousand of them give the widths.
+
+Which kind of delay line is to be found by building both and measuring them by code
+density:
+
+- A carry chain, the usual choice on older devices. There is no primitive for it as there
+  is on Xilinx devices: it is inferred from an adder, or built from the low-level logic
+  cell (`tennm_logic_module`), and placed by hand. On Agilex the chain has carry
+  lookahead: the carry skips ahead by cells, then half LABs, then whole LABs (said of
+  Agilex 5 in
+  [one Altera Community thread](https://community.altera.com/discussions/fpga-device/how-to-achieve-independent-control-of-lut-outputs-in-agilex-5-fpgas/311035)).
+  Altera's reply in
+  [another](https://community.altera.com/discussions/fpga-device/carry-chain-tdc/351924),
+  on Agilex 9, says what follows from that: the steps are very uneven, the taps are not
+  sure to come in order of delay, each step needs its own calibration, and the steps are
+  small enough to be hard to calibrate. It gives about 30 ps as possible, but not
+  consistently.
+- A chain of LUTs used as wires, each kept from being optimised away, with placement and
+  routing fixed by hand. Both threads recommend it as more consistent on Agilex. Its
+  step is a LUT and its routing, so coarser than a carry cell's; neither thread gives a
+  figure.
+
+The measure of each is its widest step after calibration, not its average step: the
+widest step sets the worst error.

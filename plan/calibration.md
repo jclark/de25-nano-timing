@@ -30,10 +30,38 @@ For the two per-channel delays:
 - Measured on the board and given to the driver at boot, not compiled in, since they
   change with every compile and from board to board. How they reach the driver is to be
   decided.
-- The quarter widths by code density: edges unrelated to the 400 MHz clock (a PPS will
-  do) land in each quarter in proportion to its width, so a few thousand edges give the
-  widths.
+- The quarter widths by code density: edges unrelated to the 400 MHz clock land in each
+  quarter in proportion to its width, so a few thousand edges give the widths.
 - The channel offsets need one signal on several channels at once.
+
+Where the edges for code density come from:
+
+- A PPS on the input. It needs nothing added to the design, but a few thousand edges take
+  about an hour, and it does not work when the PPS and the counter's reference come from
+  one source (a GPSDO's PPS and 10 MHz): every edge then lands in the same quarter.
+- A ring oscillator in the FPGA: a loop of logic that toggles at a rate set by its own
+  delays, so its edges are unrelated to the clock whatever the reference is. Switched
+  onto a channel's samplers in place of the input, it gives the edges for a calibration
+  in under a millisecond, with nothing connected to the board. While it is switched in,
+  the channel does not see its input; on a PPS channel there is time for that just after
+  each edge.
+
+With a ring oscillator the calibration could run by itself:
+
+- In the FPGA: the oscillator and its switch, a count for each step of each channel, a
+  bit to start a burst and one that says it is done.
+- In the driver: start a burst at load and from time to time after (the widths move with
+  temperature), read the counts, work out the table, and keep it in memory. Nothing is
+  stored on the board, and nothing is asked of user space.
+- Until a burst has succeeded, the table is the nominal one (0, 1, 2, 3 quarters):
+  four-phase capture works without calibration, which only refines it.
+
+This does not give the channel offsets, since the route from the pin to the switch is
+not measured.
+
+The table and the counts should not be fixed at four steps a channel: a finer
+measurement ([subnanosecond.md](subnanosecond.md)) would be calibrated the same way with
+more steps.
 
 These wait on the PPS inputs being tested (TODO.md).
 
