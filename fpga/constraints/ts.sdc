@@ -22,15 +22,35 @@ set_false_path -to   [get_registers {*u_ts|req_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|miss_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|snap_ack_m1}]
 set_false_path -to   [get_registers {*u_ts|lock_m[0]}]
+# (the periodic output's: armed and enable to the counter side; armed, the pulse toggle and
+# the output's level back)
+set_false_path -to   [get_registers {*u_ts|parm_m1}]
+set_false_path -to   [get_registers {*u_ts|pen_m1}]
+set_false_path -to   [get_registers {*u_ts|pack_m1}]
+set_false_path -to   [get_registers {*u_ts|pfr_m1}]
+set_false_path -to   [get_registers {*u_ts|plv_m1}]
+# The counter PLL's locked signal clears the periodic output's registers and the enable's
+# synchroniser asynchronously: it falls and rises with no relation to the counter clock (which
+# may not be running at all), and the output is not in use when it rises.
+set_false_path -from [get_keepers {*ts_pll|altera_iopll_inst|tennm_ph2_iopll~pll_ctrl_reg}] \
+    -to [get_registers {*u_ts|pout_r *u_ts|pmon_q *u_ts|pen_m1 *u_ts|pen_f}]
 # Held values: a channel's timestamp and the counter snapshot are taken two system clocks or
 # more after the toggle that announces them reaches the system side; a divider is read by the
 # counter side once its channel's enable has passed two counter clocks.
 set_false_path -from [get_registers {*u_ts|ts_f*}]    -to $SYS_CLK
 set_false_path -from [get_registers {*u_ts|now_f[*]}] -to $SYS_CLK
 set_false_path -from [get_registers {*u_ts|div_s*}]   -to $CNT_CLK
+# The periodic output's target and target + width are read by the counter side only while the
+# output is armed, and are written only while it is not; armed reaches the counter side's
+# first stage a system clock or more after the last write.
+set_false_path -from [get_registers {*u_ts|pt_s[*]}]  -to $CNT_CLK
+set_false_path -from [get_registers {*u_ts|pf_s[*]}]  -to $CNT_CLK
 
 # The fake grounds are constant 0: no timing.
 set_false_path -to   [get_ports {jp1_gnd[*] jp2_gnd[*]}]
+# The periodic output leaves from a register of its own on the counter clock; nothing outside
+# is timed against that clock.
+set_false_path -to   [get_ports {jp2_6_pps}]
 # The soft UARTs' serial lines are asynchronous (115200 baud and the like): no timing.
 set_false_path -to   [get_ports {jp1_32_uart1_tx jp2_8_uart2_tx jp2_32_uart3_tx}]
 set_false_path -from [get_ports {jp1_34_uart1_rx jp2_10_uart2_rx jp2_34_uart3_rx}]

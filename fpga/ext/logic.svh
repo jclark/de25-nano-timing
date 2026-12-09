@@ -48,17 +48,19 @@ tsclk #(.NREF(4)) u_tsclk (
 );
 
     // Timestamper. Channels 0-7 on JP1 (channel 0: the GNSS PPS on pin 14, which also
-    // goes to the MAC's timestamp input), 8-15 on JP2, in pin order; channel 16 is internal:
-    // the MAC's PPS output, on its way to JP1 pin 6. Channels 17-20: the 10 MHz references 1-4
-    // (JP1 pins 1, 3, JP2 pins 1, 3), each with a divider (timestamps every Nth edge).
+    // goes to the MAC's timestamp input), 8-15 on JP2, in pin order. Channels 16-19: the 10 MHz
+    // references 1-4 (JP1 pins 1, 3, JP2 pins 1, 3), each with a divider (timestamps every Nth
+    // edge). Channels 20 and 21 are internal: the MAC's PPS output, on its way to JP1 pin 6,
+    // and the timestamper's own periodic output, which goes to JP2 pin 6 (the timestamper
+    // feeds channel 21 itself: its input here is not used).
     // Four-phase capture: timestamps in quarter periods of the 400 MHz counter clock (FREQ
     // 1.6 GHz).
     assign jp1_gnd = '0;
     assign jp2_gnd = '0;
-    ts #(.NCH(21), .FREQ_HZ(1_600_000_000), .INTERNAL(32'h0001_0000),
-         .CAP_B(32'h0018_ff00),           // JP2's channels sampled apart: placement regions in assignments.qsf
-         .NREF(4), .REF_INFO(32'h9453_9251), // references 1-4: channels 17-20; SMA, TCXO, SMA, TCXO
-         .PRESCALE(32'h001e_0000)) u_ts (
+    ts #(.NCH(22), .FREQ_HZ(1_600_000_000), .INTERNAL(32'h0030_0000),
+         .CAP_B(32'h002c_ff00),           // JP2's channels sampled apart: placement regions in assignments.qsf
+         .NREF(4), .REF_INFO(32'h9352_9150), // references 1-4: channels 16-19; SMA, TCXO, SMA, TCXO
+         .PRESCALE(32'h000f_0000), .PEROUT_CH(21)) u_ts (
         .clk_s             (sys_clk_100),
         .rst_s_n           (sys_clk_100_reset_n),
         .avs_address       (ts_csr_address),
@@ -74,9 +76,11 @@ tsclk #(.NREF(4)) u_tsclk (
         .clk_a0            (ts_sclk0),
         .clk_a90           (ts_sclk90),
         .pll_locked        (ts_pll_locked),
-        .tin               ({jp2_3_10m, jp2_1_10m, jp1_3_10m, jp1_1_10m,
-                             jp1_6_ptp_pps, jp2_ts, jp1_ts, jp1_14_ptp_trig}),
+        .tin               ({1'b0, jp1_6_ptp_pps,
+                             jp2_3_10m, jp2_1_10m, jp1_3_10m, jp1_1_10m,
+                             jp2_ts, jp1_ts, jp1_14_ptp_trig}),
         .cnt_out           (ts_cnt),
+        .pout              (jp2_6_pps),
         .irq               (ts_irq),
         .clk_sel           (ts_clk_sel),
         .clk_req           (ts_clk_req),

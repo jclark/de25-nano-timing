@@ -116,6 +116,44 @@ r0.3, one per header, the same pins on both:
 Pins 1 and 3 must never be outputs. A TCXO-driven PHC gives much better holdover than the
 board's 50 MHz.
 
+## The periodic output
+
+Other clocks' periodic outputs are of three kinds, and the kind decides whether the output
+can drift from the clock.
+
+- **The clock's time is in hardware, and so is the output** (stmmac, ptp_ocp, igc's
+  frequency mode): start, period and width registers compared against the hardware's own
+  time. Not possible here: the MCTC's time is in the driver.
+- **A generator beside the clock** (am65-cpts): the first edge is compared against the
+  clock; after that each edge is the one before plus a length in clock cycles, and the
+  generator has its own copy of the clock's frequency correction, written separately. The
+  two corrections are rounded apart and written at different moments, and in that driver
+  only some generators are corrected at all, so the output and the clock are two clocks
+  that are meant to agree. A slip stays for ever.
+- **Each edge compared against the clock, and armed by the driver** (igb, igc, mlx5; fec
+  with a compare register buffered one deep). The output cannot drift, since each edge is
+  the clock reaching a stated time. mlx5's free-running mode is the MCTC's case: the time
+  is in software, so the driver turns each edge's time into a counter value.
+
+The MCTC is of the third kind, with two things mlx5 does not do. A change of rate or time
+arms the pending edge again (mlx5 leaves it: an edge armed a second ahead is off by the
+whole change in rate times that second, 10 us for a servo pulling in 10 ppm). And the
+output's own channel timestamps every edge against the same counter as the inputs, so the
+output's agreement with the clock can be read, not assumed.
+
+A countdown (load a number, fire at zero) was not used even for one edge: it starts when
+the write arrives, so the bus's delay becomes the edge's error. A target is a counter
+value and has no such error. The pulse's end is also a target (target + width), copied at
+the rise, so it cannot be lost and the driver need not wait for it.
+
+A free-running generator with a fractional period, updated at each `adjfine`, would give
+rates far above 1 kHz without the driver's attention; nothing needs them yet, and it is
+the am65-cpts kind unless every update is exact and atomic. A target buffered one deep (as
+fec's) would give shorter periods the same way as now, with a period of slack for the driver.
+
+The hardware knows nothing of the period: that, the phase and the width in time are the
+driver's. So the standard request's options (duty cycle, phase) cost no logic.
+
 ## The name
 
 "Time interval counter" undersells it, though it can be used as one: it is a clock with many

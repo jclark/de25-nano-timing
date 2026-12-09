@@ -71,12 +71,12 @@ to anyone.
 | | |
 |---|---|
 | `core.conf` | The core's name, `timing` |
-| `src/ts.sv` | The counter, samplers, FIFO and registers |
+| `src/ts.sv` | The counter, samplers, FIFO, registers and the periodic output |
 | `ext/ports.svh`, `ext/logic.svh`, `ext/connections.svh` | What the design adds to the base's top level, through its three hooks |
 | `platform-designer.txt`, `tcl/` | Platform Designer scripts: the MCTC's PLL and its register bridge, the three UARTs |
 | `assignments.qsf` | Pins, placement regions for the samplers, source and constraint files |
 | `constraints/ts.sdc`, `constraints/ts_pll_in.sdc` | Timing constraints; the second, read before the PLL's own, puts the counter PLL's 10 MHz reference clock on the PLL's input |
-| `lean/` | Proofs in Lean of the edge detection and of `tsclk`'s detection window |
+| `lean/` | Proofs in Lean of the edge detection, of `tsclk`'s detection window and of the periodic output's target |
 | `overlay/mctc.dtso` | Device tree nodes for the MCTC and the UARTs |
 | `VERSION` | The package's version |
 
@@ -89,7 +89,10 @@ fpga/sim/run-ts.sh
 Seconds, with Verilator 5; no Quartus and no board. The bench drives edges at random times
 on every channel and checks each timestamp to the quarter period, the missed counts, the
 FIFO, the snapshot register, the interrupt and the copy of the counter that goes to the
-hub. Change `ts.sv` only with this passing.
+hub. Then it runs the periodic output as the driver does, each pulse armed after the one
+before, and checks the clock on which every pulse begins and ends and its timestamp on its
+own channel; also a pulse armed while the last is high, a cancelled one, a target already
+passed and the enable. Change `ts.sv` only with this passing.
 
 ```
 fpga/sim/run-clk.sh
@@ -103,7 +106,7 @@ lock only on a 10 MHz of the right period and duty. Both scripts exit non-zero o
 ### Formal checks
 
 ```
-cd fpga/formal && sby -f tsclk.sby && sby -f ts10m.sby
+cd fpga/formal && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
 ```
 
 SymbiYosys with the `slang` plugin and Bitwuzla (OSS CAD Suite). `tsclk.sby` proves the
@@ -113,8 +116,14 @@ data path; its bmc task bounds how long a switch and the Ethernet clock's choice
 its cover task shows each outcome can happen. `ts10m.sby` checks the timestamper's side
 across independent clocks, with a stopped or running counter clock during a switch and a
 system reset at any time: the handshakes, event conservation, NOW_LO, STATUS and the
-dividers. Small parameters; minutes for `tsclk.sby`, longer for `ts10m.sby`. Each harness's
-header says what is assumed and what is proved.
+dividers. `pout.sby` checks the periodic output the same way, with the PLL's lock free to
+drop at any step: a pulse begins only on the clock that loads the target into the counter,
+once for each arming; it ends on the clock that loads target + width, and cannot stay high;
+the output is low when disabled or unlocked; and when the registers say the output is neither
+armed nor busy, the counter's side is not armed and every pulse has been counted, which is
+what the driver relies on to cancel an edge. Its cover task shows a whole pulse, two pulses,
+a cancel and the rest can happen. Small parameters; minutes for `tsclk.sby` and `pout.sby`,
+longer for `ts10m.sby`. Each harness's header says what is assumed and what is proved.
 
 ### Proofs in Lean
 
@@ -127,9 +136,11 @@ few seconds. It fails on any error, warning or unfinished proof. `TsSpec/Edge.le
 for every input, what the four samples of a period make of an edge: exactly one timestamp
 for each rising edge, exact to the quarter, and one quarter out at most when the sample
 nearest the edge goes the wrong way. `TsSpec/Window.lean` proves the band of frequencies
-`tsclk` accepts as 10 MHz, and that its count cannot overflow. These are proofs about the
-algorithms as written out in Lean, which follow `src/ts.sv` and `src/tsclk.sv`; nothing ties
-them to the SystemVerilog mechanically.
+`tsclk` accepts as 10 MHz, and that its count cannot overflow. `TsSpec/Target.lean` proves
+the driver's conversion of a periodic output edge's time to its target: on the output's
+grid, within half a grid step of the exact count, never earlier for a later time. These are
+proofs about the algorithms as written out in Lean, which follow `src/ts.sv`, `src/tsclk.sv`
+and the driver; nothing ties them to the SystemVerilog or the C mechanically.
 
 ## The kernel module
 

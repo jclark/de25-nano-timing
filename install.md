@@ -32,7 +32,8 @@ hub was found, then one with the number of channels and the units:
 ```
 ptp-jclark-mctc 20011000.mctc: counter clock on reference 2 (timing board oscillator); 10 MHz inputs present 0x2
 ptp-jclark-mctc 20011000.mctc: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
-ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x10000), FIFO 64, 1600000000 Hz
+ptp-jclark-mctc 20011000.mctc: ptp0: 22 channels (internal 0x300000), FIFO 64, 1600000000 Hz
+ptp-jclark-mctc 20011000.mctc: periodic output, on channel 21
 ```
 
 (Here with a timing board on JP1: its TCXO is reference 2. With no timing board the clock
@@ -55,7 +56,7 @@ options ptp_jclark_mctc clock=1 ref_rate=1
   TCXO that is present, else 0. 0: the board's own 50 MHz oscillator. 1 to 4: JP1 pin 1
   (SMA), JP1 pin 3 (TCXO), JP2 pin 1 (SMA), JP2 pin 3 (TCXO). A reference that is not
   present or does not lock is not used: the clock goes on reference 0 and `dmesg` says so.
-- `ref_rate`: timestamps a second on the 10 MHz inputs' channels (17 to 20), when a program
+- `ref_rate`: timestamps a second on the 10 MHz inputs' channels (16 to 19), when a program
   enables them: 1 to 1000, a value that divides 10 MHz exactly (1, 2, 4, 5, 8, 10, 16, ...);
   default 1. Another value is refused, with a message, and 1 is used.
   At high rates, a program reading the MCTC's events must keep up with every enabled channel
@@ -118,6 +119,23 @@ sudo testptp -d /dev/ptp_mctc -i 0 -e 8
 
 With a PPS they are one second apart, less the few parts per million by which the board's
 oscillator is off. `-X` asks for a hardware cross-timestamp.
+
+### A PPS output
+
+JP2 pin 6 gives a pulse at times of the MCTC's clock. With `testptp`, one a second, at the
+start of each second of the clock, high for 100 ms (period and width in nanoseconds):
+
+```
+sudo testptp -d /dev/ptp_mctc -i 0 -p 1000000000 -w 100000000
+```
+
+and off again with `-p 0`. Without `-w` the pulse is half the period. The period is 1 ms
+or more. The pulses are also events on channel 21, so they can be read back as timestamps
+(`-i 21 -e 8`): whole seconds of the clock, plus a small constant.
+
+The output follows the clock: it is only as good a PPS as the clock is a clock. Something
+must set and steer the MCTC's clock (a servo on one of its inputs, for instance) before its
+seconds mean anything.
 
 ### chrony
 

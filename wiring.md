@@ -35,9 +35,9 @@ channel n.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| **10 MHz in** (timing board SMA), channel 17 | 1 | 2 | fake ground |
-| **10 MHz in** (timing board TCXO), channel 18 | 3 | 4 | fake ground |
-| fake ground | 5 | 6 | **PPS out**: the Ethernet PHC's periodic output (also channel 16, inside the FPGA) |
+| **10 MHz in** (timing board SMA), channel 16 | 1 | 2 | fake ground |
+| **10 MHz in** (timing board TCXO), channel 17 | 3 | 4 | fake ground |
+| fake ground | 5 | 6 | **PPS out**: the Ethernet PHC's periodic output (also channel 20, inside the FPGA) |
 | free | 7 | 8 | UART TX, `/dev/ttyS1` |
 | free | 9 | 10 | UART RX, `/dev/ttyS1` |
 | **5 V** | 11 | 12 | **GND** |
@@ -60,9 +60,9 @@ channel n.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| **10 MHz in** (timing board SMA), channel 19 | 1 | 2 | fake ground |
-| **10 MHz in** (timing board TCXO), channel 20 | 3 | 4 | fake ground |
-| free | 5 | 6 | free |
+| **10 MHz in** (timing board SMA), channel 18 | 1 | 2 | fake ground |
+| **10 MHz in** (timing board TCXO), channel 19 | 3 | 4 | fake ground |
+| fake ground | 5 | 6 | **PPS out**: the MCTC's periodic output (also channel 21, inside the FPGA) |
 | free | 7 | 8 | UART TX, `/dev/ttyS3` |
 | free | 9 | 10 | UART RX, `/dev/ttyS3` |
 | **5 V** | 11 | 12 | **GND** |
@@ -112,9 +112,10 @@ stays as it is.
 | 0 | JP1 pin 14 | Shared with the Ethernet PHC's timestamp input (its `extts` channel 1), so one PPS wired here is timestamped by both clocks |
 | 1 to 7 | JP1 pins 16, 18, 20, 22, 24, 26, 28 | |
 | 8 to 15 | JP2 pins 14, 16, 18, 20, 22, 24, 26, 28 | |
-| 16 | none | Internal: the Ethernet PHC's periodic output, as it leaves for JP1 pin 6 |
-| 17, 18 | JP1 pins 1, 3 | The timing board's 10 MHz inputs (SMA, TCXO): every Nth edge, once a second by default |
-| 19, 20 | JP2 pins 1, 3 | The same on JP2 |
+| 16, 17 | JP1 pins 1, 3 | The timing board's 10 MHz inputs (SMA, TCXO): every Nth edge, once a second by default |
+| 18, 19 | JP2 pins 1, 3 | The same on JP2 |
+| 20 | none | Internal: the Ethernet PHC's periodic output, as it leaves for JP1 pin 6 |
+| 21 | none | Internal: the MCTC's periodic output, as it leaves for JP2 pin 6 |
 
 Only rising edges are timestamped.
 
@@ -151,12 +152,23 @@ A PPS from equipment with its own mains supply joins that equipment's ground to 
 board's. If the board is otherwise floating, expect to see mains-related disturbance on
 the PPS lines when that connection is poor.
 
+## The PPS outputs
+
+Pin 6 of each header is an output, with a fake ground on pin 5 beside it; on a timing board
+it is the PPS-out SMA.
+
+- **JP1 pin 6** is the Ethernet PHC's periodic output, as on the base core.
+- **JP2 pin 6** is the MCTC's periodic output: a pulse at times of the MCTC's clock, set
+  through its PHC (period, start or phase, and pulse width: see
+  [install.md](install.md)). It is low until a program asks for it. Its edges are on a
+  2.5 ns grid.
+
 ### Checking the outputs against the inputs
 
-A jumper from JP1 pin 6 (the Ethernet PHC's periodic output) to any input lets the MCTC
-timestamp that output on a pin. Channel 16 timestamps the same signal inside the FPGA, so
-the difference between the two is the delay of the output pin, the jumper and the input
-pin.
+A jumper from pin 6 of either header to any input lets the MCTC timestamp that output on a
+pin. Channels 20 and 21 timestamp the same two signals inside the FPGA, so the difference
+between an output's channel and the input is the delay of the output pin, the jumper and
+the input pin.
 
 ## Not wired by this design
 

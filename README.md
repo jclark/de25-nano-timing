@@ -5,16 +5,18 @@ This repository adds timing hardware to the
 [de25-nano-debian](https://github.com/jclark/de25-nano-debian). It is an FPGA core image,
 `timing`, and a Linux driver:
 
-- **16 timestamping inputs** on the two 40-pin GPIO headers, and one internal channel. A
-  rising edge on any of them is timestamped against one free-running counter, in units of
-  625 ps.
+- **16 timestamping inputs** on the two 40-pin GPIO headers. A rising edge on any of them
+  is timestamped against one free-running counter, in units of 625 ps.
+- **A periodic output** (a PPS, or any period from 1 ms) on JP2 pin 6, at times of the
+  MCTC's clock, with the pulse width of your choice. It and the Ethernet PHC's periodic
+  output (JP1 pin 6) are also timestamped inside the FPGA, on two internal channels.
 - **The timing board's 10 MHz inputs** (a TCXO and an SMA input on each board): the
   counter's clock can run from any of them, and each is a channel of its own that
   timestamps every Nth edge. (The base can also run the Ethernet PHC from one: a setting of
   its own, `de25-fpga set eth0-clock`.)
 - **A PTP hardware clock** (`/dev/ptpN`, "jclark MCTC") with no network interface. Each
-  input is an external timestamp (`extts`) channel, so chrony, SatPulse, `ts2phc` and
-  `testptp` use it as they use any PHC.
+  input is an external timestamp (`extts`) channel and the output a periodic output
+  (`perout`), so chrony, SatPulse, `ts2phc` and `testptp` use it as they use any PHC.
 - **A hardware cross-timestamp** against the system clock (`PTP_SYS_OFFSET_PRECISE`), which
   works while the inputs are in use.
 - **Three more serial ports** on the headers, for GNSS receivers, beside the base's one.
@@ -36,7 +38,7 @@ This is a working prototype, not a release.
 |---|---|
 | FPGA design | Builds on de25-nano-debian v0.3.1 or later (its main branch) with Quartus 26.3, timing met. It runs on a board on the base's HPS image, selected with `de25-fpga select timing` and no reflash. |
 | Driver `ptp_jclark_mctc` | Tested on a board: external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, chrony with `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Out of tree, packaged for one kernel at a time. |
-| Not yet tested | Inputs other than channel 0, the internal channel 16, the 10 MHz inputs (on no board yet), and the three added serial ports beyond their appearing in Linux. |
+| Not yet tested | Inputs other than channel 0, the internal channels (20 and 21), the periodic output, the 10 MHz inputs (on no board yet), and the three added serial ports beyond their appearing in Linux. |
 | Checks | Simulation benches (`fpga/sim/`) and formal proofs with SymbiYosys (`fpga/formal/`) of the clock control and its crossings. |
 | Calibration | None. Inputs differ from each other by fixed delays of up to about 0.9 ns, and the four 625 ps steps of a clock period are not equally wide (see [how-it-works.md](how-it-works.md)). |
 | Interfaces | The register map, the device tree binding and the names may still change. |

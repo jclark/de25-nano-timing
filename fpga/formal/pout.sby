@@ -1,0 +1,30 @@
+# Formal checks of src/ts.sv's periodic output (harness pout_fv.sv): multiclock, bounded.
+# Run: sby -f pout.sby
+#   bmc:   the properties hold on every run of DEPTH global clock steps
+#   cover: a pulse of the width written, two pulses, a pulse begun while the one before is
+#          high, a cancelled arming, a lost lock during a pulse, a switch while armed
+[tasks]
+bmc
+cover
+
+[options]
+multiclock on
+bmc: mode bmc
+bmc: depth 70
+cover: mode cover
+cover: depth 110
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_verilog -formal fv_step.v
+read_slang --top pout_fv pout_fv.sv ts.sv
+prep -top pout_fv
+flatten
+
+[files]
+pout_fv.sv
+fv_step.v
+../src/ts.sv

@@ -7,11 +7,15 @@
 // FIFO fills and edges are missed; 3. read again (polling). The interrupt is checked on every
 // system clock: one clock after the enable and a non-empty FIFO, and only then. Each channel's events must be its edges in order with some skipped, every
 // received timestamp exact, and the skipped edges equal to the MISSED counts (mod 256: they wrap). NOW snapshots
-// are checked against the bench's count at the time of the read. The clear bit is tested last.
+// are checked against the bench's count at the time of the read. Then the clear bit, and last
+// the periodic output: pulses armed through the registers as the driver arms them, each checked
+// for the clock on which it rises and falls and for its timestamp on its own channel; a pulse
+// armed while the one before is high; cancelling; a target already passed; the enable.
 // Plusargs: +seed=N, +us=N (length of phase 1 in microseconds).
 `timescale 1ps/1ps
 module tb_ts;
-    localparam int NCH = 17;
+    localparam int NCH = 18;              // 17 inputs and the periodic output's channel
+    localparam int PCH = 17;
     localparam int MW = (NCH + 3) / 4;
     localparam int TF2 = 1250;            // half period of the fast clock: 400 MHz
     localparam int TS2 = 5019;            // half period of the system clock: about 99.6 MHz
@@ -29,7 +33,7 @@ module tb_ts;
     logic [31:0] readdata;
     logic        readdatavalid, waitrequest;
     logic [NCH-1:0] tin = 0;
-    logic        irq;
+    logic        irq, pout;
 
 `ifdef WITH_BRIDGE
     // The design's path: the bench drives the slave side of Platform Designer's generated
@@ -48,21 +52,21 @@ module tb_ts;
         .m0_readdatavalid(m_readdatavalid), .m0_burstcount(), .m0_writedata(m_writedata),
         .m0_address(m_address), .m0_write(m_write), .m0_read(m_read),
         .m0_byteenable(m_byteenable), .m0_debugaccess());
-    ts #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
+    ts #(.NCH(NCH), .CAP_B(32'h0000_ff00), .PEROUT_CH(PCH)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(m_address), .avs_read(m_read), .avs_write(m_write),
         .avs_writedata(m_writedata), .avs_byteenable(m_byteenable), .avs_readdata(m_readdata),
         .avs_readdatavalid(m_readdatavalid), .avs_waitrequest(m_waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq),
+        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 `else
-    ts #(.NCH(NCH), .CAP_B(32'h0000_ff00)) dut (
+    ts #(.NCH(NCH), .CAP_B(32'h0000_ff00), .PEROUT_CH(PCH)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq),
+        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 `endif
@@ -186,6 +190,90 @@ module tb_ts;
         if (v < 4 * k0 || v > 4 * k1) fail($sformatf("NOW %0d outside [%0d, %0d]", v, k0, k1));
     endtask
 
+    // The periodic output. It changes on a clock edge, after that edge's samplers have sampled:
+    // the instant of the edge itself is the last one before it.
+    localparam logic [7:0] A_PEROUT = 8'h6c, A_PT_LO = 8'h70, A_PT_HI = 8'h74,
+        A_PW_LO = 8'h78, A_PW_HI = 8'h7c;
+    longint unsigned po_rise_cnt = 0, po_fall_cnt = 0;
+    int po_rises = 0, po_falls = 0, po_merges = 0;
+    always @(posedge pout) begin
+        po_rise_cnt = dut.cnt_f; po_rises++;
+        expv[PCH][qt[PCH] % QN] = kq + 20; qt[PCH]++;
+        generated[PCH]++;
+    end
+    always @(negedge pout) begin po_fall_cnt = dut.cnt_f; po_falls++; end
+    // A pulse's beginning (the output may be high already: then there is no edge).
+    longint unsigned po_begin_cnt = 0;
+    int po_begins = 0;
+    bit pout_q = 0, po_merged = 0;
+    always @(negedge clk_f) pout_q = pout;
+    always @(dut.pfire_f) begin po_begin_cnt = dut.cnt_f; po_begins++; po_merged = pout_q; end
+    int po_unequal = 0;
+    always @(negedge clk_f) if (dut.pout_r !== dut.pmon_q) po_unequal++;
+    int cntp_bad = 0;
+    always @(negedge clk_f) if (dut.cnt_p != dut.cnt_f[61:0] + 62'd3) cntp_bad++;
+
+    task automatic now(output longint unsigned v);
+        logic [31:0] lo, hi;
+        rd(A_NOW_LO, lo); rd(A_NOW_HI, hi);
+        v = {hi, lo};
+    endtask
+    // Write a target and width and arm, as the driver does; fails if the hardware refuses.
+    task automatic po_arm(longint unsigned t, longint unsigned w);
+        logic [31:0] d;
+        rd(A_PEROUT, d);
+        if (d[0] || d[2]) fail($sformatf("PEROUT %h: armed or busy before arming", d));
+        wr(A_PT_LO, t[31:0]); wr(A_PT_HI, t[63:32]);
+        wr(A_PW_LO, w[31:0]); wr(A_PW_HI, w[63:32]);
+        wr(A_PEROUT, 32'h3);
+        rd(A_PEROUT, d);
+        if (d[1:0] != 2'b11 && !d[3]) fail($sformatf("PEROUT %h after arming", d));
+    endtask
+    // The last event of the output's channel in the FIFO: its timestamp (0: none).
+    task automatic po_event(output longint unsigned ts);
+        logic [31:0] e, lo, hi;
+        ts = 0;
+        repeat (8) begin
+            rd(A_EVT, e);
+            if (!e[31]) break;
+            rd(A_EVT_LO, lo); rd(A_EVT_HI, hi);
+            if (e[7:0] != 8'(PCH)) fail($sformatf("event on channel %0d in the output's phase", e[7:0]));
+            else begin check_event(PCH, {hi, lo}); ts = {hi, lo}; end
+        end
+    endtask
+    // One pulse at t (timestamp units) of width w: armed, waited for, checked.
+    task automatic po_pulse(longint unsigned t, longint unsigned w, bit wait_fall);
+        logic [31:0] d;
+        longint unsigned ts, wc;
+        int r0, f0;
+        logic [7:0] c0;
+        r0 = po_begins; f0 = po_falls;
+        rd(A_PEROUT, d); c0 = d[23:16];
+        po_arm(t, w);
+        while (po_begins == r0) @(posedge clk_f);
+        if (po_begin_cnt != t / 4)
+            fail($sformatf("pulse began at count %0d, target %0d / 4", po_begin_cnt, t));
+        if (!po_merged && po_rise_cnt != t / 4)
+            fail($sformatf("output rose at count %0d, target %0d / 4", po_rise_cnt, t));
+        if (!pout) fail("the output is low after a pulse began");
+        repeat (12) @(posedge clk_s);
+        rd(A_PEROUT, d);
+        if (d[0] || !d[1] || d[2] || !d[3] || d[23:16] != 8'(c0 + 8'd1))
+            fail($sformatf("PEROUT %h after a pulse (COUNT was %0d)", d, c0));
+        po_event(ts);
+        if (po_merged) begin
+            po_merges++;
+            if (ts != 0) fail("an event with no rising edge");
+        end else if (ts != 4 * (t / 4) + 17)
+            fail($sformatf("output's timestamp %0d, expected %0d", ts, 4 * (t / 4) + 17));
+        if (wait_fall) begin
+            wc = (w / 4 < 4) ? 4 : w / 4;
+            while (po_falls == f0) @(posedge clk_f);
+            if (po_fall_cnt != t / 4 + wc)
+                fail($sformatf("output fell at count %0d, expected %0d", po_fall_cnt, t / 4 + wc));
+        end
+    endtask
+
     initial begin
         int unsigned seed, us;
         logic [31:0] d;
@@ -285,6 +373,83 @@ module tb_ts;
         for (int i = 0; i < NCH; i++) if (nmiss[i] > 1) fail($sformatf("ch%0d: MISSED %0d after clear", i, nmiss[i]));
         rd(A_ENABLE, d); if (d != ALL) fail($sformatf("ENABLE %h after clear", d));
         rd(A_CTRL, d); if (d != 1) fail($sformatf("CTRL %h after clear", d));
+
+        // ---- The periodic output.
+        begin
+            longint unsigned t, n0, ts;
+            int r0, f0;
+            stop_edges = 1;
+            #8_000_000;
+            wr(A_CTRL, 32'h0);
+            wr(A_ENABLE, 32'd1 << PCH);
+            wr(A_CLEAR, 32'h1);
+            for (int i = 0; i < NCH; i++) begin qh[i] = qt[i]; end
+            rd(A_PEROUT, d);
+            if (d != {1'b1, 7'd0, 8'd0, 3'd0, 5'(PCH), 8'd0}) fail($sformatf("PEROUT %h at rest", d));
+            if (po_rises != 0) fail("the output rose before it was armed");
+            // Armed without EN: refused.
+            wr(A_PEROUT, 32'h1);
+            rd(A_PEROUT, d); if (d[4:0] != 0) fail($sformatf("PEROUT %h after ARM without EN", d));
+            // Pulses of several widths, the target's low bits not zero; the width's floor.
+            now(n0);
+            po_pulse(n0 + 3001, 400, 1);
+            now(n0); po_pulse(n0 + 2003, 0, 1);
+            now(n0); po_pulse(n0 + 2002, 17, 1);
+            now(n0); po_pulse(n0 + 2000, 64'h1_0000_0040, 0);   // long: still high below
+            if (!pout) fail("a long pulse ended early");
+            rd(A_PEROUT, d); if (!d[4]) fail($sformatf("PEROUT %h: level not high", d));
+            // EN cleared: low within a few clocks, and stays.
+            f0 = po_falls;
+            wr(A_PEROUT, 32'h0);
+            repeat (4) @(posedge clk_s);
+            if (pout || po_falls != f0 + 1) fail("the output did not go low when disabled");
+            // As the driver runs it: each pulse armed after the event of the one before,
+            // random periods and widths, some pulses armed while the one before is high.
+            wr(A_PEROUT, 32'h2);
+            now(n0);
+            t = n0 + 4000;
+            repeat (60) begin
+                longint unsigned w, gap;
+                gap = 6000 + ($urandom % 20000);
+                w = ($urandom % 4 == 0) ? gap + 4000 : 40 + ($urandom % 3000);
+                po_pulse(t, w, 0);
+                t = t + gap;
+            end
+            if (po_merges == 0) fail("no pulse began while the one before was high");
+            // The last one's fall, then nothing more.
+            wr(A_PEROUT, 32'h0);
+            #1_000_000;
+            if (pout) fail("the output is high at rest");
+            wr(A_PEROUT, 32'h2);
+            // Cancelled before its time: no pulse, BUSY clears, the target can be written.
+            r0 = po_begins;
+            now(n0);
+            po_arm(n0 + 40_000, 400);
+            wr(A_PT_LO, 32'h1234_5678);       // ignored while armed
+            rd(A_PT_LO, d); if (d != 32'(n0 + 40_000)) fail("target written while armed");
+            wr(A_PEROUT, 32'h2);
+            rd(A_PEROUT, d); if (d[0]) fail($sformatf("PEROUT %h after a cancel", d));
+            repeat (8) @(posedge clk_s);
+            rd(A_PEROUT, d); if (d[2] || d[3]) fail($sformatf("PEROUT %h: busy or fired after a cancel", d));
+            #40_000_000;
+            if (po_begins != r0) fail("a cancelled pulse began");
+            // A target already passed: never fires.
+            now(n0);
+            po_arm(n0 - 4000, 400);
+            #20_000_000;
+            rd(A_PEROUT, d); if (!d[0] || d[3]) fail($sformatf("PEROUT %h with a target in the past", d));
+            if (po_begins != r0) fail("a target in the past fired");
+            wr(A_PEROUT, 32'h0);
+            repeat (8) @(posedge clk_s);
+            po_event(ts);
+            if (qsize(PCH) != 0) fail($sformatf("%0d of the output's edges gave no event", qsize(PCH)));
+            if (po_unequal != 0) fail("the output's two registers differed");
+            if (cntp_bad != 0) fail("the comparison counter was not the counter + 3");
+            $display("periodic output: %0d pulses, %0d rising edges", po_begins, po_rises);
+            wr(A_ENABLE, ALL);
+            wr(A_CTRL, 32'h1);
+            repeat (4) @(posedge clk_s);
+        end
 
         if (irq_bad != 0) fail($sformatf("interrupt wrong on %0d clocks", irq_bad));
         if (irq_hi == 0 || irq_lo == 0) fail("interrupt never changed");

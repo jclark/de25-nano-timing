@@ -21,5 +21,6 @@ doing are in [TODO.md](TODO.md).
    ([plan/dpll.md](plan/dpll.md)).
 7. **Making the repository public**: how to describe what this is, the documentation, and
    private details ([plan/public.md](plan/public.md)).
-8. **The PPS outputs**: what the timing boards' PPS outputs carry, and what control there
-   is over them ([plan/pps-outputs.md](plan/pps-outputs.md)).
+8. **The PPS outputs**: the MCTC's periodic output on JP2 pin 6 is made
+   ([plan/pps-outputs.md](plan/pps-outputs.md)); still open is what JP1 pin 6 carries, which
+   is the base's, and the delay to the pin.

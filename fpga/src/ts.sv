@@ -35,6 +35,24 @@
 // meaningless; no timestamp is taken into the FIFO during the switch, and the ones still held
 // at its end are dropped and counted as missed: switch before using the clock, then CLEAR.
 //
+// Periodic output (PEROUT_CH >= 0): one output, pout, driven from a register on clk_f. The
+// driver writes a target (PEROUT_T, timestamp units) and a width (PEROUT_W) and arms it; armed
+// and enabled, pout rises on the clock edge that loads the target's value into the counter
+// (target / 4: the low two bits are ignored, so the edge is on a grid of 4 units), once per
+// arming, and falls target + width later (width / 4 counter clocks, 4 at least). The
+// comparisons are pipelined, against a second counter that runs 3 ahead, so they cost no delay.
+// The fall uses a copy of target + width taken at the rise, so the next target can be written
+// while pout is high. When it fires the output disarms itself (FIRED, COUNT). Writing ARM 0
+// cancels a pulse that has not begun and leaves one that has; BUSY is then set until the counter
+// side has followed (it needs the counter clock running), and no pulse begins after BUSY has
+// cleared. The target and the width can be
+// written only while the output is neither armed nor busy. Clearing EN puts pout low within a
+// few counter clocks; so does a counter clock switch, which also disarms; and pout is low
+// whenever the counter PLL is not locked (asynchronously: the counter clock may have stopped).
+// A target the counter has passed never fires. pout is also the input of channel PEROUT_CH
+// (a second register, so that the one driving the pin drives nothing else): the channel
+// timestamps the output's rising edges as any channel does its input's.
+//
 // NOW_LO never holds the bus for long: if the counter side has not answered a snapshot within
 // NOW_TO system clocks (a stopped counter clock, or a switch under way), the read returns all
 // ones (NOW_HI too), a value the counter never reaches, and STATUS[7] is set.
@@ -75,6 +93,17 @@
 //                      (1: an external input, 2: an oscillator on a timing board); 0: none
 //   0x64 REFFREQ   ro  the references' nominal frequency in Hz (10000000)
 //   0x68 DIVMASK   ro  bit n: channel n has a divider (PRESCALE)
+//   0x6C PEROUT    rw  the periodic output (reads 0 if there is none). Write: [0] ARM (1: arm,
+//                      taken only with EN, with neither ARM nor BUSY set and no switch under way;
+//                      0: disarm), [1] EN (0: output low, disarmed). Read: [0] ARM, [1] EN,
+//                      [2] BUSY: disarmed, and the counter side has not yet followed, [3] FIRED:
+//                      a pulse has begun since ARM was last set, [4] the output's level,
+//                      [12:8] the output's channel, [23:16] COUNT: pulses begun, wrapping,
+//                      [31] 1: there is an output
+//   0x70 PEROUT_T_LO rw  the target: the counter value (timestamp units) at which the output
+//   0x74 PEROUT_T_HI rw  rises; a write is ignored while ARM or BUSY is set
+//   0x78 PEROUT_W_LO rw  the width: how long the output stays high (timestamp units); as
+//   0x7C PEROUT_W_HI rw  PEROUT_T
 //   0x80+4n DIV[n] rw  [DIV_W-1:0] channel n's divider, N - 1 (DIV_DEF after reset); 0 for a
 //                      channel without one; written byte by byte; ignored while enabled
 //   other offsets read 0.
@@ -83,6 +112,7 @@
 // hubs see it): a constant delay, the same on every channel. (The bench's form: 20 + the number
 // of sampling instants, every quarter period from the first clock edge, before the edge.)
 /* verilator lint_off UNUSEDSIGNAL */  // address[1:0], most write data bits, now_s[31:0]
+/* verilator lint_off SYNCASYNCNET */  // pll_locked: synchronised for STATUS, and the output's clear
 module ts #(
     parameter int NCH = 17,
     parameter int FIFO_AW = 6,
@@ -95,7 +125,8 @@ module ts #(
     parameter logic [31:0] PRESCALE = 32'd0, // channels with a divider
     parameter int DIV_W = 24,
     parameter int DIV_DEF = 9_999_999,       // a divider's value after reset: 1 Hz from 10 MHz
-    parameter int NOW_TO = 256               // system clocks a NOW_LO read waits at most
+    parameter int NOW_TO = 256,              // system clocks a NOW_LO read waits at most
+    parameter int PEROUT_CH = -1             // the periodic output's channel (-1: no output)
 ) (
     // System side
     input  logic            clk_s,
@@ -116,6 +147,7 @@ module ts #(
     input  logic            pll_locked,
     input  logic [NCH-1:0]  tin,
     output logic [63:0]     cnt_out,          // the counter x 4, on clk_f, for the SMTG hubs
+    output logic            pout,             // the periodic output, from a register on clk_f
     output logic            irq,              // on clk_s: enabled and the FIFO not empty
     // Clock controller (tsclk), on its own clock: outputs on clk_s, inputs synchronised here
     output logic [2:0]      clk_sel,          // the reference wanted: stable while clk_req passes
@@ -132,6 +164,8 @@ module ts #(
     localparam int CW = (NCH > 1) ? $clog2(NCH) : 1;
     initial assert (NREF >= 0 && NREF <= 7) else $fatal(1, "NREF must be 0 to 7");
     localparam logic [NCH-1:0] PRE = NCH'(PRESCALE);
+    initial assert (PEROUT_CH < NCH) else $fatal(1, "PEROUT_CH must be below NCH");
+    localparam bit HAS_PO = (PEROUT_CH >= 0);
 
     // System side registers that the fast side reads (declared here, before their first use).
     logic [NCH-1:0] en_s = '0;
@@ -139,6 +173,12 @@ module ts #(
     logic           snap_req_s = 1'b0;    // never reset: the fast side follows its level
     logic [DIV_W-1:0] div_s [NCH];        // read by the fast side: written only while disabled
     initial for (int i = 0; i < NCH; i++) div_s[i] = PRE[i] ? DIV_W'(DIV_DEF) : '0;
+    // The periodic output's: the target and target + width are read by the fast side only
+    // while armed, and change only while it is not.
+    logic [63:0] pt_s = '0, pw_s = '0;    // PEROUT_T, PEROUT_W
+    logic [61:0] pf_s = '0;               // target + width, in counter clocks
+    logic        parm_s = 1'b0;           // armed, to the fast side: up until acknowledged
+    logic        pen_s = 1'b0;            // EN
 
     // ---------------------------------------------------------------- fast side
     logic [63:0] cnt_f = '0;
@@ -163,10 +203,16 @@ module ts #(
     logic [NCH-1:0] a0, a1, a2, a3;
     logic [NA-1:0]  da, qa0, qa1, qa2, qa3;
     logic [NBW-1:0] db, qb0, qb1, qb2, qb3;
+    logic           pmon_r;               // the periodic output, for its channel's samplers
+    logic [NCH-1:0] tin_i;
+    always_comb begin
+        tin_i = tin;
+        for (int i = 0; i < NCH; i++) if (i == PEROUT_CH) tin_i[i] = pmon_r;
+    end
     always_comb begin
         da = '0; db = '0;
         for (int i = 0; i < NCH; i++)
-            if (IN_B[i]) db[gpos(i)] = tin[i]; else da[gpos(i)] = tin[i];
+            if (IN_B[i]) db[gpos(i)] = tin_i[i]; else da[gpos(i)] = tin_i[i];
     end
     ts_capv #(.N(NA)) u_cap_a (.s0(clk_a0), .s90(clk_a90), .d(da),
                                 .q0(qa0), .q1(qa1), .q2(qa2), .q3(qa3));
@@ -251,6 +297,61 @@ module ts #(
         end
     end
 
+    // The periodic output. cnt_p is always cnt_f + 3: a comparison takes two clocks (eight
+    // parts, then all of them) and the output register one, so the output changes on the clock
+    // edge that loads the compared value into cnt_f.
+    logic [61:0] cnt_p = 62'd3;
+    always_ff @(posedge clk_f) cnt_p <= cnt_p + 62'd1;
+    function automatic logic [7:0] eq8(input logic [61:0] a, input logic [61:0] b);
+        logic [63:0] x;
+        x = {2'b00, a ^ b};
+        for (int j = 0; j < 8; j++) eq8[j] = (x[8*j +: 8] == 8'd0);
+    endfunction
+    logic        parm_m1 = 1'b0, parm_f = 1'b0, pen_m1 = 1'b0, pen_f = 1'b0;
+    logic [7:0]  eqr = '0, eqf = '0;
+    logic        rise_hit = 1'b0, fall_hit = 1'b0;
+    logic [61:0] pf_f = '0;               // when the pulse under way ends
+    logic        pdone_f = 1'b0;          // this arming has fired
+    logic        pfire_f = 1'b0;          // toggles when a pulse begins
+    wire         fire = rise_hit && parm_f && pen_f && !pdone_f;
+    always_ff @(posedge clk_f) begin
+        parm_m1 <= parm_s; parm_f <= parm_m1;
+        eqr      <= eq8(cnt_p, pt_s[63:2]);
+        rise_hit <= &eqr;
+        // A pulse that begins drops any fall still in the pipeline: it was the pulse before's.
+        eqf      <= fire ? 8'd0 : eq8(cnt_p, pf_f);
+        fall_hit <= !fire && (&eqf);
+        if (!parm_f)   pdone_f <= 1'b0;
+        else if (fire) pdone_f <= 1'b1;
+        if (fire) begin
+            pf_f    <= pf_s;
+            pfire_f <= ~pfire_f;
+        end
+    end
+    // Two registers, always equal: pout_r drives the pin and nothing else, pmon_r the channel's
+    // samplers. Low at once when the PLL is not locked, whether or not the clock runs; the
+    // enable's synchroniser too, so that a stopped clock leaves no enable behind in it.
+    (* preserve, dont_merge *) logic pout_r = 1'b0;
+    (* preserve, dont_merge *) logic pmon_q = 1'b0;
+    always_ff @(posedge clk_f or negedge pll_locked)
+        if (!pll_locked) begin
+            pen_m1 <= 1'b0; pen_f <= 1'b0;
+        end else begin
+            pen_m1 <= pen_s; pen_f <= pen_m1;
+        end
+    always_ff @(posedge clk_f or negedge pll_locked)
+        if (!pll_locked) begin
+            pout_r <= 1'b0; pmon_q <= 1'b0;
+        end else if (!pen_f) begin
+            pout_r <= 1'b0; pmon_q <= 1'b0;
+        end else if (fire) begin
+            pout_r <= 1'b1; pmon_q <= 1'b1;
+        end else if (fall_hit) begin
+            pout_r <= 1'b0; pmon_q <= 1'b0;
+        end
+    assign pout   = pout_r;
+    assign pmon_r = pmon_q;
+
     // ---------------------------------------------------------------- system side
     logic [NCH-1:0] req_m1 = '0, req_s = '0;
     logic [NCH-1:0] miss_m1 = '0, miss_m2 = '0, miss_s = '0;
@@ -270,6 +371,15 @@ module ts #(
     logic [1:0]     cst_m1 = '0, cst_s = '0;  // {ref_valid, clk_lost}
     logic [2:0]     cur_l = '0;           // the reference and failure of the last switch to end
     logic           fail_l = 1'b0;
+    // From the periodic output: the fast side's armed level back again (the acknowledgement),
+    // four stages, and its pulse toggle, three, so that a pulse that began as the output was
+    // disarmed is counted before BUSY clears; the output's level. parm_s rises only with
+    // everything from it to pack_d low, and falls only with pack_d high, so each change passes
+    // the whole way before the next: with parm_p, parm_s and pack_d low, the fast side is not
+    // armed and no pulse's toggle is on its way.
+    logic           pack_m1 = 1'b0, pack_m2 = 1'b0, pack_s = 1'b0, pack_d = 1'b0;
+    logic           pfr_m1 = 1'b0, pfr_s = 1'b0, pfr_d = 1'b0;
+    logic           plv_m1 = 1'b0, plv_s = 1'b0;
 
     always_ff @(posedge clk_s) begin
         req_m1 <= req_f;  req_s <= req_m1;
@@ -281,6 +391,9 @@ module ts #(
         fail_m1 <= clk_fail; fail_s <= fail_m1;
         rok_m1 <= ref_ok;    rok_s <= rok_m1;
         cst_m1 <= {ref_valid, clk_lost}; cst_s <= cst_m1;
+        pack_m1 <= parm_f; pack_m2 <= pack_m1; pack_s <= pack_m2; pack_d <= pack_s;
+        pfr_m1 <= pfire_f; pfr_s <= pfr_m1; pfr_d <= pfr_s;
+        plv_m1 <= pmon_q;  plv_s <= plv_m1;
     end
 
     // FIFO of {channel, timestamp}.
@@ -315,6 +428,11 @@ module ts #(
     localparam int NTW = $clog2(NOW_TO + 1);
     logic [NTW-1:0] now_w = '0;           // clocks the NOW_LO read under way has waited
     logic        now_bad = 1'b0;          // STATUS[7]
+    logic        parm_p = 1'b0;           // PEROUT ARM
+    logic        pfired = 1'b0;           // PEROUT FIRED
+    logic [7:0]  pcount = '0;             // PEROUT COUNT
+    wire         p_idle = !parm_p && !parm_s && !pack_d;
+    wire [61:0]  pw_clk = (pw_s[63:2] < 62'd4) ? 62'd4 : pw_s[63:2];
 
     wire [5:0] reg_i = avs_address[7:2];
     localparam logic [5:0] R_ID = 6'h00, R_INFO = 6'h01, R_FREQ = 6'h02, R_STATUS = 6'h03,
@@ -323,6 +441,7 @@ module ts #(
         R_CLKSEL = 6'h0d, R_REFOK = 6'h0e,
         R_MISSED = 6'h10,                 // R_MISSED + k, k < 8
         R_REFINFO = 6'h18, R_REFFREQ = 6'h19, R_DIVMASK = 6'h1a,
+        R_PEROUT = 6'h1b, R_PT_LO = 6'h1c, R_PT_HI = 6'h1d, R_PW_LO = 6'h1e, R_PW_HI = 6'h1f,
         R_DIV = 6'h20;                    // R_DIV + n, n < 32
     wire rd_now = avs_read && reg_i == R_NOW_LO;
     wire rd_evt = avs_read && reg_i == R_EVT;
@@ -375,6 +494,35 @@ module ts #(
             fail_l <= fail_s;
         end
 
+        // The periodic output. ARM reaches the fast side a clock after it is set, so the
+        // target and target + width have been still for a clock or more by then.
+        if (!parm_s)                    parm_s <= parm_p;
+        else if (!parm_p && pack_d)     parm_s <= 1'b0;
+        pf_s   <= pt_s[63:2] + pw_clk;
+        if (HAS_PO && avs_write && reg_i == R_PEROUT && avs_byteenable[0]) begin
+            pen_s <= avs_writedata[1];
+            if (avs_writedata[1:0] != 2'b11) begin
+                parm_p <= 1'b0;
+            end else if (p_idle && !clk_busy) begin
+                parm_p <= 1'b1;
+                pfired <= 1'b0;
+            end
+        end
+        if (HAS_PO && p_idle && avs_write) begin
+            if (reg_i == R_PT_LO) pt_s[31:0]  <= (pt_s[31:0]  & ~en_mask) | (avs_writedata & en_mask);
+            if (reg_i == R_PT_HI) pt_s[63:32] <= (pt_s[63:32] & ~en_mask) | (avs_writedata & en_mask);
+            if (reg_i == R_PW_LO) pw_s[31:0]  <= (pw_s[31:0]  & ~en_mask) | (avs_writedata & en_mask);
+            if (reg_i == R_PW_HI) pw_s[63:32] <= (pw_s[63:32] & ~en_mask) | (avs_writedata & en_mask);
+        end
+        if (pfr_s != pfr_d) begin             // a pulse has begun: disarmed until armed again
+            pcount <= pcount + 1'b1;
+            pfired <= 1'b1;
+            parm_p <= 1'b0;
+        end
+        if (clk_busy || !rst_s_n) begin       // a switch (or a reset): off
+            parm_p <= 1'b0; pen_s <= 1'b0;
+        end
+
         if (!rst_s_n) begin
             wp <= '0; rp <= '0;
             en_s <= '0;
@@ -384,6 +532,7 @@ module ts #(
             now_w <= '0;
             avs_readdatavalid <= 1'b0;
             evt_ts <= '0; now_s <= '0;
+            pt_s <= '0; pw_s <= '0; pfired <= 1'b0; pcount <= '0;
             for (int i = 0; i < NCH; i++) missed[i] <= '0;
             for (int i = 0; i < NCH; i++) div_s[i] <= PRE[i] ? DIV_W'(DIV_DEF) : '0;
         end else begin
@@ -432,6 +581,13 @@ module ts #(
             R_REFINFO:  rdata = REF_INFO;
             R_REFFREQ:  rdata = (NREF > 0) ? 32'(REF_HZ) : 32'd0;
             R_DIVMASK:  rdata = 32'(PRE);
+            R_PEROUT:   rdata = !HAS_PO ? 32'd0 :
+                                {1'b1, 7'd0, pcount, 3'd0, 5'(PEROUT_CH), 3'd0, plv_s, pfired,
+                                 !parm_p && !p_idle, pen_s, parm_p};
+            R_PT_LO:    rdata = pt_s[31:0];
+            R_PT_HI:    rdata = pt_s[63:32];
+            R_PW_LO:    rdata = pw_s[31:0];
+            R_PW_HI:    rdata = pw_s[63:32];
             R_CTRL:     rdata = {31'd0, irq_en};
             R_ENABLE:   rdata = 32'(en_s);
             R_INTERNAL: rdata = INTERNAL & 32'((64'd1 << NCH) - 1);
@@ -449,6 +605,7 @@ module ts #(
         endcase
     end
 endmodule
+/* verilator lint_on SYNCASYNCNET */
 /* verilator lint_on UNUSEDSIGNAL */
 
 // N inputs' four samplers each: 0 and 180 degrees on s0's two edges, 90 and 270 on s90's. A module

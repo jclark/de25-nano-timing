@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-  pins(["16 header pins, 4 10 MHz inputs<br/>and the PHC's PPS output"]) --> s["Samplers<br/>4 per channel"]
+  pins(["16 header pins, 4 10 MHz inputs<br/>and the two PPS outputs"]) --> s["Samplers<br/>4 per channel"]
   refs(["10 MHz: a TCXO, an SMA input,<br/>or the board's 50 MHz / 5"]) --> pll
   pll["PLL<br/>400 MHz"] --> s
   pll --> c["64-bit counter"]
@@ -15,6 +15,9 @@ flowchart LR
   r --> d(["Linux driver<br/>ptp_jclark_mctc"])
   c --> h["Timestamp hub<br/>in the SoC"]
   h --> d
+  c --> o["Compare with<br/>a target"]
+  r --> o
+  o --> out(["Periodic output<br/>JP2 pin 6"])
 ```
 
 One 64-bit counter runs freely on a 400 MHz clock, made by a PLL in the FPGA from a 10 MHz
@@ -130,7 +133,7 @@ A reference that goes away after it was chosen is not replaced: the PLL records 
 driver"). A read of the counter (NOW_LO) never holds the bus for long: if the counter clock
 does not answer within 2.56 us it returns all ones, a value the counter never reaches.
 
-The four inputs are also channels 17 to 20, each with a divider: it timestamps the first
+The four inputs are also channels 16 to 19, each with a divider: it timestamps the first
 edge after the channel is enabled, then every Nth (`DIV`, N - 1; module parameter
 `ref_rate`, default 1 a second). A write to `DIV` while the channel is enabled is ignored. Such a channel measures its input against the counter; on
 the input the counter itself runs from, it shows nothing, since it always comes out exact.
@@ -144,13 +147,13 @@ an event off the FIFO, and reading `NOW_LO` takes a snapshot.
 | Offset | Name | | Meaning |
 |---|---|---|---|
 | 0x00 | ID | ro | `0x4D435443` ("MCTC") |
-| 0x04 | INFO | ro | [7:0] number of channels (21), [15:8] log2 of the FIFO depth (6), [19:16] number of 10 MHz references (4); other bits 0 |
+| 0x04 | INFO | ro | [7:0] number of channels (22), [15:8] log2 of the FIFO depth (6), [19:16] number of 10 MHz references (4); other bits 0 |
 | 0x08 | FREQ | ro | timestamp units per second (1600000000), whatever the reference |
 | 0x0C | STATUS | ro | [0] counter PLL locked, [1] counter clock switch under way, [2] the last switch failed, [3] the counter PLL has lost its lock since the last switch, [6:4] the reference the counter clock is on, [7] a NOW_LO read has failed since the last CLEAR, [15:8] FIFO level, [16] the references have been measured; [2] and [6:4] are those of the last switch to end |
 | 0x10 | CTRL | rw | [0] interrupt enable; 0 after reset |
 | 0x14 | CLEAR | wo | writing 1 in [0] empties the FIFO, zeroes every missed count and clears STATUS[7]; a timestamp moved into the FIFO in the same clock goes too, and is not counted as missed; reads 0 |
 | 0x18 | ENABLE | rw | bit n enables channel n; 0 after reset |
-| 0x1C | INTERNAL | ro | bit n set: channel n is inside the FPGA, not on a header (`0x10000`) |
+| 0x1C | INTERNAL | ro | bit n set: channel n is inside the FPGA, not on a header (`0x300000`) |
 | 0x20 | NOW_LO | ro | reading takes a snapshot of the counter (the read waits for it, 2.56 us at most) and returns bits 31:0; all ones (NOW_HI too) when there was no snapshot: the counter clock stopped, or a switch under way |
 | 0x24 | NOW_HI | ro | bits 63:32 of that snapshot |
 | 0x28 | EVT | ro | reading takes the oldest event off the FIFO: [31] valid (0: the FIFO was empty), [7:0] channel |
@@ -160,9 +163,14 @@ an event off the FIFO, and reading `NOW_LO` takes a snapshot.
 | 0x38 | REFOK | ro | bit k-1: reference k is present (a steady 10 MHz) |
 | 0x3C | | | reserved, reads 0 |
 | 0x40 + 4k | MISSED[k] | ro | missed-edge counts of channels 4k to 4k+3, 8 bits each, lowest channel in [7:0]; they wrap |
-| 0x60 | REFINFO | ro | byte k-1 for reference k: [4:0] its channel, [7:6] its kind (1 external input, 2 oscillator); `0x94539251` |
+| 0x60 | REFINFO | ro | byte k-1 for reference k: [4:0] its channel, [7:6] its kind (1 external input, 2 oscillator); `0x93529150` |
 | 0x64 | REFFREQ | ro | the references' nominal frequency in Hz (10000000) |
-| 0x68 | DIVMASK | ro | bit n: channel n has a divider (`0x1e0000`) |
+| 0x68 | DIVMASK | ro | bit n: channel n has a divider (`0xf0000`) |
+| 0x6C | PEROUT | rw | the periodic output. Write: [0] ARM (1: arm, taken only with EN, with neither ARM nor BUSY set and no switch under way; 0: disarm), [1] EN (0: output low, disarmed). Read: [0] ARM, [1] EN, [2] BUSY: disarmed, and the counter side has not yet followed, [3] FIRED: a pulse has begun since ARM was last set, [4] the output's level, [12:8] the output's channel (21), [23:16] COUNT: pulses begun, wrapping, [31] 1: there is an output |
+| 0x70 | PEROUT_T_LO | rw | the target: the counter value at which the output rises, bits 31:0; a write is ignored while ARM or BUSY is set |
+| 0x74 | PEROUT_T_HI | rw | bits 63:32 |
+| 0x78 | PEROUT_W_LO | rw | the width: how long the output stays high, in timestamp units, bits 31:0; as the target |
+| 0x7C | PEROUT_W_HI | rw | bits 63:32 |
 | 0x80 + 4n | DIV[n] | rw | channel n's divider, N - 1 (timestamps every Nth edge), 24 bits; a write while the channel is enabled is ignored; 9999999 after reset; 0 on a channel without one |
 
 Other offsets read 0. The layout has room for 32 channels and 4 references (REFINFO has a
@@ -187,6 +195,57 @@ mctc@20011000 {
 	jclark,smtg-mac = <&gmac1>;
 };
 ```
+
+## The periodic output
+
+The MCTC has one output, on JP2 pin 6: a register on the counter's 400 MHz clock. The
+clock's time is in the driver, not in the FPGA, so the FPGA cannot know when a second
+begins. The driver tells it, one edge at a time:
+
+1. For the next rising edge, the driver works out the counter value at which the clock
+   will read that edge's time, from the clock's anchor and rate as they are now, and
+   writes it as the target (`PEROUT_T`), with the pulse's width in counter units
+   (`PEROUT_W`). Then it arms the output.
+2. When the counter reaches the target, the output goes high. It goes low when the counter
+   reaches target + width. Arming gives one pulse: the output disarms itself as it fires.
+3. The output is also the input of channel 21, which timestamps its rising edge like any
+   other channel's. That event raises the interrupt, and the driver arms the next edge.
+
+**Every edge is computed from the clock's time, never from the edge before.** The edges
+are at the start time (or phase) plus a whole number of periods, as the clock reads; an
+error in one edge does not reach the next, and the output cannot drift from the clock. A
+change of the clock's rate (`adjfine`) or time (`adjtime`, `settime`) makes the driver
+cancel the pending edge and arm it again from the new rate or time, unless it is less than
+100 us away: then it fires as it was armed, and is off by at most the change in rate times
+100 us (10 ps for a change of 100 ppm).
+
+What to know:
+
+- The output changes only on the counter's clock, so an edge is on a grid of 2.5 ns (4
+  timestamp units): the driver takes the nearest point, at most 1.25 ns from the time
+  asked for. The comparison is pipelined against a second counter that runs three clocks
+  ahead, so the output register changes on exactly the clock edge that loads the target
+  into the counter.
+- Periods from 1 ms; a pulse and the gap after it are 100 ns or more. Without a width in
+  the request, the pulse is half the period.
+- An edge is armed only if it is 100 us or more away. A driver that comes too late for an
+  edge skips it, logs that, and arms the next: late, an edge is never made. The driver
+  looks at the output's state on every interrupt and once a second, so losing channel 21's
+  event (a full FIFO) delays an edge's successor by a second at most and stops nothing.
+- A start time in the past is not an error: the first edge is the next one on the same
+  grid of periods.
+- Channel 21's timestamps show where each edge was, on the same scale as every input: the
+  target plus the delay from the output's register to the channel's samplers, which is
+  constant for a compiled core. The delay on from there to the pin, and the pin's own, are
+  not in it ([wiring.md](wiring.md), "Checking the outputs against the inputs").
+- The output is low while it is not enabled, during a counter clock switch, and whenever
+  the counter's PLL is not locked.
+
+The fall of a pulse uses a copy of target + width that the counter's side takes as the
+pulse begins, so the driver can write the next target while the pulse is still high.
+Disarming cancels a pulse that has not begun and leaves one that has; `BUSY` is then set
+until the counter's side has followed, and after it clears no pulse can begin, which is
+what lets the driver cancel an edge and know whether it fired (`FIRED`, `COUNT`).
 
 ## The cross-timestamp
 
@@ -230,14 +289,16 @@ most).
 `kernel/driver/ptp_jclark_mctc.c` registers a PTP clock named "jclark MCTC" with:
 
 - one `extts` channel per MCTC channel, rising edges only, delivered from the interrupt;
+- one periodic output (`perout`), with `PTP_PEROUT_DUTY_CYCLE` and `PTP_PEROUT_PHASE`, if
+  the hardware has one (`PEROUT`): see "The periodic output";
 - `gettimex64` (`PTP_SYS_OFFSET_EXTENDED`) from a counter snapshot between two system
   clock readings;
 - `getcrosststamp` (`PTP_SYS_OFFSET_PRECISE`) from the hub;
 - `settime`, `adjtime`, `adjfine`, all in software as described above. The clock's time
   starts as the system's time when the driver loads.
 
-It has no periodic outputs and no programmable pins: the channel number in an `extts`
-request is the MCTC channel.
+It has no programmable pins: the channel number in an `extts` request is the MCTC channel,
+and periodic output 0 is the one on JP2 pin 6.
 
 It reads the number of channels, the internal channels and the units from `INFO`,
 `INTERNAL` and `FREQ`. The delay of 17 units is a constant in the driver.

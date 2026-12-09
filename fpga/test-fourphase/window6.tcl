@@ -6,13 +6,13 @@ project_open top -revision baseline_a55
 create_timing_netlist
 read_sdc
 set clk [get_clocks {u_baseline_top|ts_pll|altera_iopll_inst_outclk0}]
-# {channel pin sampler-group position-in-group}: channels 0-15 and the 10 MHz inputs, 17-20
+# {channel pin sampler-group position-in-group}: channels 0-15 and the 10 MHz inputs, 16-19
 set chans {
   {0 jp1_14_ptp_trig a 0} {1 jp1_ts[0] a 1} {2 jp1_ts[1] a 2} {3 jp1_ts[2] a 3} {4 jp1_ts[3] a 4}
   {5 jp1_ts[4] a 5} {6 jp1_ts[5] a 6} {7 jp1_ts[6] a 7}
   {8 jp2_ts[0] b 0} {9 jp2_ts[1] b 1} {10 jp2_ts[2] b 2} {11 jp2_ts[3] b 3} {12 jp2_ts[4] b 4}
   {13 jp2_ts[5] b 5} {14 jp2_ts[6] b 6} {15 jp2_ts[7] b 7}
-  {17 jp1_1_10m a 9} {18 jp1_3_10m a 10} {19 jp2_1_10m b 8} {20 jp2_3_10m b 9}
+  {16 jp1_1_10m a 8} {17 jp1_3_10m a 9} {18 jp2_1_10m b 8} {19 jp2_3_10m b 9}
 }
 foreach c $chans { set_input_delay -clock $clk 0 [get_ports [lindex $c 1]] }
 update_timing_netlist

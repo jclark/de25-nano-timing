@@ -69,8 +69,8 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[6]
 set_location_assignment PIN_CE8 -to jp2_ts[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_ts[7]
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_ts[7]
-# Fake grounds, driven low: JP1 pins 5, 13, 15, ..., 27; JP2 pins 13, 15, ..., 27. (Pins 1-4 of
-# each header, the 10 MHz inputs and their returns, are the base's.)
+# Fake grounds, driven low: pins 5, 13, 15, ..., 27 of each header. (Pins 1-4 of each header,
+# the 10 MHz inputs and their returns, are the base's.)
 # JP1 pin 5 (fake ground)
 set_location_assignment PIN_Y2 -to jp1_gnd[0]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[0]
@@ -98,30 +98,37 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[7]
 # JP1 pin 27 (fake ground)
 set_location_assignment PIN_AE19 -to jp1_gnd[8]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp1_gnd[8]
-# JP2 pin 13 (fake ground)
-set_location_assignment PIN_CR6 -to jp2_gnd[0]
+# JP2 pin 5 (fake ground)
+set_location_assignment PIN_CG23 -to jp2_gnd[0]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[0]
-# JP2 pin 15 (fake ground)
-set_location_assignment PIN_CV6 -to jp2_gnd[1]
+# JP2 pin 13 (fake ground)
+set_location_assignment PIN_CR6 -to jp2_gnd[1]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[1]
-# JP2 pin 17 (fake ground)
-set_location_assignment PIN_CR19 -to jp2_gnd[2]
+# JP2 pin 15 (fake ground)
+set_location_assignment PIN_CV6 -to jp2_gnd[2]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[2]
-# JP2 pin 19 (fake ground)
-set_location_assignment PIN_CV19 -to jp2_gnd[3]
+# JP2 pin 17 (fake ground)
+set_location_assignment PIN_CR19 -to jp2_gnd[3]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[3]
-# JP2 pin 21 (fake ground)
-set_location_assignment PIN_CV14 -to jp2_gnd[4]
+# JP2 pin 19 (fake ground)
+set_location_assignment PIN_CV19 -to jp2_gnd[4]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[4]
-# JP2 pin 23 (fake ground)
-set_location_assignment PIN_DF3 -to jp2_gnd[5]
+# JP2 pin 21 (fake ground)
+set_location_assignment PIN_CV14 -to jp2_gnd[5]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[5]
-# JP2 pin 25 (fake ground)
-set_location_assignment PIN_CV4 -to jp2_gnd[6]
+# JP2 pin 23 (fake ground)
+set_location_assignment PIN_DF3 -to jp2_gnd[6]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[6]
-# JP2 pin 27 (fake ground)
-set_location_assignment PIN_CE11 -to jp2_gnd[7]
+# JP2 pin 25 (fake ground)
+set_location_assignment PIN_CV4 -to jp2_gnd[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[7]
+# JP2 pin 27 (fake ground)
+set_location_assignment PIN_CE11 -to jp2_gnd[8]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[8]
+# The timestamper's periodic output
+# JP2 pin 6
+set_location_assignment PIN_CE14 -to jp2_6_pps
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_6_pps
 # Soft UARTs of the receiver blocks (TX out, RX in with a weak pull-up: idle high)
 # JP1 pin 32
 set_location_assignment PIN_AH19 -to jp1_32_uart1_tx
@@ -147,13 +154,14 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_34_uart3_rx
 # Four-phase samplers: each header's group in a reserved region of two LABs (one per sampler
 # clock) where that header's inputs enter the fabric (test-fourphase/place17.sh: unconstrained,
 # the fitter puts a header's samplers at X117-X120, Y49 for JP1 and Y9 for JP2). JP1's group also
-# samples channel 16, the MAC's PPS output, and 17-18 (JP1's 10 MHz pins); JP2's, 19-20.
-# A LAB takes at most 20 of these registers (10 channels on one sampler clock): JP1's group,
+# samples channels 16-17 (JP1's 10 MHz pins) and 20, the MAC's PPS output; JP2's, 18-19 (JP2's
+# 10 MHz pins) and 21, the timestamper's own output.
+# A LAB takes at most 20 of these registers (10 channels on one sampler clock): each group,
 # 11 channels, has four LABs, two rows.
 set_instance_assignment -name PLACE_REGION "X119 Y49 X120 Y50" -to "u_ts|u_cap_a"
 set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|u_cap_a"
 set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|u_cap_a"
-set_instance_assignment -name PLACE_REGION "X119 Y9 X120 Y9" -to "u_ts|g_b.u_cap_b"
+set_instance_assignment -name PLACE_REGION "X119 Y8 X120 Y9" -to "u_ts|g_b.u_cap_b"
 set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|g_b.u_cap_b"
 set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|g_b.u_cap_b"
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts.sv
