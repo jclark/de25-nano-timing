@@ -1,182 +1,180 @@
-# Building it
+# Building from source
 
-Two things are built, each with its package: the FPGA core image and the kernel module. Both
-are built against [de25-nano-debian](https://github.com/jclark/de25-nano-debian), which
-must be built first: this repository has no FPGA build of its own.
+This repository builds two Debian packages: the FPGA core image and the Linux kernel module.
+Both are built against [de25-nano-debian](https://github.com/jclark/de25-nano-debian), which must be built first.
+This repository has no standalone FPGA build of its own.
 
-## The core image
+## Core image
 
 ```mermaid
 flowchart LR
-  b(["de25-nano-debian<br/>its FPGA build, from its main branch"]) --> q["Apply and compile<br/>the base's fpga/build.sh"]
-  t(["fpga/<br/>this design"]) --> q
-  q --> o1[/"fpga.rbf, fpga.dtbo"/] --> p["Package<br/>the base's mkdeb-core"] --> o2[/"de25-nano-core-timing_&lt;version&gt;_arm64.deb"/]
+  b(["de25-nano-debian<br/>base FPGA build (main branch)"]) --> q["Apply hooks and compile<br/>base fpga/build.sh"]
+  t(["fpga/<br/>timing design"]) --> q
+  q --> o1[/"fpga.rbf, fpga.dtbo"/] --> p["Package<br/>base mkdeb-core"] --> o2[/"de25-nano-core-timing_&lt;version&gt;_arm64.deb"/]
 ```
 
-### What it needs first
+### Prerequisites
 
-A checkout of de25-nano-debian in which its Task B (U-Boot) has been built, and everything
-its Task F (the FPGA design) needs: see that repository's `build.md` and `fpga/README.md`
-for Quartus and its licence. This design must be compiled with the same Quartus version as the
-base's HPS image; using the base's build takes care of that.
+You need a checkout of de25-nano-debian with Task B (U-Boot) built, along with everything needed for its Task F (the FPGA build).
+See `build.md` and `fpga/README.md` in de25-nano-debian for Quartus installation and licence requirements.
+The timing core must be compiled with the same Quartus version as the base HPS image; using the base build takes care of this.
 
-### Commands
+### Building
 
-With a checkout of the base somewhere:
+Point `BASE` at your de25-nano-debian checkout and run `fpga/build.sh`:
 
 ```
 BASE=/path/to/de25-nano-debian fpga/build.sh
 ```
 
-Without `BASE`, the script clones the base's main branch into `fpga/work/` (or brings that
-clone up to date);
-that clone then needs its U-Boot built before the script can finish.
+If `BASE` is not set, the script clones or updates de25-nano-debian's `main` branch under `fpga/work/`.
+You will still need to build U-Boot in that clone before the core build can finish.
 
-The compile takes about 25 minutes and stops with an error if timing is not met, or if the
-design would change the SoC's settings. Then `fpga/test-fourphase/window6.sh` takes the
-sampling instants of every channel from the timing model (a few minutes), and
-`fpga/check.py` checks the compile; the package is made only if no check fails:
+The compile takes about 25 minutes.
+It stops with an error if timing is not met or if the design changes any SoC settings.
+Next, `fpga/test-fourphase/window6.sh` extracts the sampling instants of every channel from the timing model (taking a few minutes), and `fpga/check.py` checks the compile.
+The `.deb` package is created only if no check fails:
 
-| Check | Fails when |
+| Check | Failure condition |
 |---|---|
-| timing | any clock's setup, hold, recovery, removal or pulse-width slack is negative |
-| clocks | one of this design's clocks is missing, or at the wrong frequency or phase |
-| critical-warnings | any report has a critical warning |
-| sta-warnings | (warns) the timing analyser gives a warning not known to be expected |
-| ignored | an assignment or constraint of this design's is ignored or overridden, beyond the known ones listed in `check.py` with their reasons |
-| sdc | the Design Assistant's clock rules (CLK-*) find anything |
-| regions | the samplers' placement regions are not those in `fpga/assignments.qsf`, or a sampler is outside its region |
-| spread | (warns) a channel's four sampling instants spread over 450 ps at some corner |
+| `timing` | Any clock has negative setup, hold, recovery, removal or pulse-width slack |
+| `clocks` | An expected clock is missing, or has the wrong frequency or phase |
+| `critical-warnings` | Any Quartus report contains a critical warning |
+| `sta-warnings` | (Warning only) The timing analyser reports a warning not on the expected list |
+| `ignored` | An assignment or constraint from this design is ignored or overridden, beyond the known cases listed in `check.py` |
+| `sdc` | The Design Assistant flags any clock rule (`CLK-*`) |
+| `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
+| `spread` | (Warning only) A channel's four sampling instants spread over more than 450 ps at some timing corner |
 
-It also prints the setup and hold slack per clock and the Design Assistant's counts per rule,
-for comparison between builds. `fpga/check.py` can be run by itself on a build tree.
-Results, in `fpga/out/`:
+`fpga/check.py` also prints per-clock setup and hold slack and Design Assistant rule counts for comparing builds.
+You can run it by itself on an existing build tree.
 
-| File | What it is |
+Results go in `fpga/out/`:
+
+| File | Description |
 |---|---|
-| `fpga.rbf` | The core image, about 2 MB |
-| `fpga.dtbo` | Its device tree overlay: the base's, plus `fpga/overlay/mctc.dtso` |
-| `window6.txt` | The sampling instants of each channel's four samplers, per corner |
-| `check.json` | The checks' results and the figures behind them |
-| `de25-nano-core-timing_<version>_arm64.deb` | The core image and overlay as a package, for [install.md](install.md) |
+| `fpga.rbf` | FPGA core image, about 2 MB |
+| `fpga.dtbo` | Device tree overlay (base overlay plus `fpga/overlay/mctc.dtso`) |
+| `window6.txt` | Sampling instants of each channel's four samplers across timing corners |
+| `check.json` | Check results and metrics from `fpga/check.py` |
+| `de25-nano-core-timing_<version>_arm64.deb` | Debian package with the core image and overlay (see [install.md](install.md)) |
 
-The build tree is `fpga/work/build`. After changing a source, delete it and build again:
-the base's build refuses a build tree prepared from other sources.
+The build tree is `fpga/work/build`.
+After modifying a source file, delete `fpga/work/build` and build again; the base build script refuses to reuse a build tree prepared from different sources.
 
-The version of the package is in `fpga/VERSION`. Raise it whenever a changed core is given
-to anyone.
+The package version is in `fpga/VERSION`.
+Bump it whenever a changed core image leaves the build machine.
 
-### Source
+### Source layout
 
-| | |
+| Path | Role |
 |---|---|
-| `core.conf` | The core's name, `timing` |
-| `src/ts.sv` | The counter, samplers, FIFO, registers and the periodic output |
-| `ext/ports.svh`, `ext/logic.svh`, `ext/connections.svh` | What the design adds to the base's top level, through its three hooks |
-| `platform-designer.txt`, `tcl/` | Platform Designer scripts: the MCTC's PLL and its register bridge, the three UARTs |
-| `assignments.qsf` | Pins, placement regions for the samplers, source and constraint files |
-| `constraints/ts.sdc`, `constraints/ts_pll_in.sdc` | Timing constraints; the second, read before the PLL's own, puts the counter PLL's 10 MHz reference clock on the PLL's input |
-| `lean/` | Proofs in Lean of the edge detection, of `tsclk`'s detection window and of the periodic output's target |
-| `overlay/mctc.dtso` | Device tree nodes for the MCTC and the UARTs |
-| `VERSION` | The package's version |
+| `fpga/core.conf` | Core name (`timing`) |
+| `fpga/src/ts.sv` | Counter, four-phase samplers, FIFO, registers and periodic output |
+| `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
+| `fpga/ext/ports.svh`, `fpga/ext/logic.svh`, `fpga/ext/connections.svh` | Additions to the base top-level module via its three hooks |
+| `fpga/platform-designer.txt`, `fpga/tcl/` | Platform Designer scripts for the MCTC PLL, register bridge and three UARTs |
+| `fpga/assignments.qsf` | Pins, sampler placement regions, source files and constraint files |
+| `fpga/constraints/ts.sdc`, `fpga/constraints/ts_pll_in.sdc` | Timing constraints; `ts_pll_in.sdc` is read before the PLL's own constraints to define the 10 MHz reference clock on the counter PLL input |
+| `fpga/lean/` | Lean 4 proofs for edge detection, `tsclk`'s frequency window and periodic output target calculation |
+| `fpga/overlay/mctc.dtso` | Device tree nodes for the MCTC and added UARTs |
+| `fpga/VERSION` | Core package version |
 
 ### Simulation
+
+Two Verilator 5 testbenches run in a few seconds without Quartus or a board.
+Both exit non-zero on failure.
+
+To test the timestamper and periodic output (`ts.sv`):
 
 ```
 fpga/sim/run-ts.sh
 ```
 
-Seconds, with Verilator 5; no Quartus and no board. The bench drives edges at random times
-on every channel and checks each timestamp to the quarter period, the missed counts, the
-FIFO, the snapshot register, the interrupt and the copy of the counter that goes to the
-hub. Then it runs the periodic output as the driver does, each pulse armed after the one
-before, and checks the clock on which every pulse begins and ends and its timestamp on its
-own channel; also a pulse armed while the last is high, a cancelled one, a target already
-passed and the enable. Change `ts.sv` only with this passing.
+This drives rising edges at random times on every channel and checks each timestamp to the quarter period, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
+It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and its timestamp on channel 21.
+It also tests arming while the previous pulse is high, cancellation, targets in the past and disabling the output.
+Make sure `run-ts.sh` passes after any change to `ts.sv`.
+
+To test the clock controller (`tsclk.sv`) together with the timestamper:
 
 ```
 fpga/sim/run-clk.sh
 ```
 
-The clock controller (`tsclk.sv`) with the timestamper, through the bus as the driver uses
-it: detection of the 10 MHz inputs, switches that succeed and every kind that fails, a lost
-reference, NOW_LO giving up, the dividers, and the Ethernet clock's choice. Stand-in PLLs
-lock only on a 10 MHz of the right period and duty. Both scripts exit non-zero on a failure.
+This tests the clock controller through the register bus as the driver uses it: 10 MHz presence detection, successful switches, failing switches (absent reference, off-frequency reference, chattering PLL lock, and reference 0 refusing to lock), loss of an active reference, `NOW_LO` timeouts, `CLEAR`, and the channel dividers.
+A stand-in PLL model locks only on a 10 MHz signal with the right period and duty cycle.
 
-### Formal checks
+### Formal verification
+
+The formal checks use SymbiYosys (`sby`) with the `slang` plugin and Bitwuzla from OSS CAD Suite:
 
 ```
 cd fpga/formal && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
 ```
 
-SymbiYosys with the `slang` plugin and Bitwuzla (OSS CAD Suite). `tsclk.sby` proves the
-clock controller's properties for good (k-induction): each PLL's mux changes only under a
-held reset, what a switch's success and failure mean, the Ethernet clock's choice, the mux
-data path; its bmc task bounds how long a switch and the Ethernet clock's choice take, and
-its cover task shows each outcome can happen. `ts10m.sby` checks the timestamper's side
-across independent clocks, with a stopped or running counter clock during a switch and a
-system reset at any time: the handshakes, event conservation, NOW_LO, STATUS and the
-dividers. `pout.sby` checks the periodic output the same way, with the PLL's lock free to
-drop at any step: a pulse begins only on the clock that loads the target into the counter,
-once for each arming; it ends on the clock that loads target + width, and cannot stay high;
-the output is low when disabled or unlocked; and when the registers say the output is neither
-armed nor busy, the counter's side is not armed and every pulse has been counted, which is
-what the driver relies on to cancel an edge. Its cover task shows a whole pulse, two pulses,
-a cancel and the rest can happen. Small parameters; minutes for `tsclk.sby` and `pout.sby`,
-longer for `ts10m.sby`. Each harness's header says what is assumed and what is proved.
+- `tsclk.sby` proves clock controller properties by unbounded k-induction: the PLL reference mux changes only while the PLL is held in reset (with the required wait before and after), `ts_done` toggles once per request, a successful switch ends on the requested reference with a settled PLL lock, a failed switch stays on the previous reference or falls back to reference 0, the PLL input always matches the mux selection (with reference 0 from the divide-by-5 counter), and a steady input is reported not present.
+  Its `bmc` task bounds how long a switch can take, and its `cover` task shows every outcome can happen.
+- `ts10m.sby` checks the timestamper across independent clocks, with the counter clock stopped or running during switches and a system reset at any cycle.
+  It checks the handshakes, event conservation, `NOW_LO`, `STATUS` and the dividers.
+- `pout.sby` checks the periodic output across independent clocks, with PLL lock free to drop on any cycle.
+  It checks that a pulse rises only on the clock edge that loads the target into the counter (once per arming), falls at `target + width` and cannot stay high, stays low when disabled or unlocked, and leaves the counter side disarmed with every pulse counted once `ARM` and `BUSY` are clear (which is what the driver relies on when cancelling an edge).
+  Its `cover` task shows a full pulse, two consecutive pulses, cancellation and other cases can happen.
 
-### Proofs in Lean
+All three harnesses use scaled-down parameters.
+`tsclk.sby` and `pout.sby` take a few minutes each; `ts10m.sby` takes longer.
+Each harness header lists what it assumes and what it proves.
+
+### Lean proofs
+
+To check the Lean 4 proofs:
 
 ```
 fpga/lean/check.sh
 ```
 
-Lean 4 (through elan; the version is in `fpga/lean/lean-toolchain`), no other packages; a
-few seconds. It fails on any error, warning or unfinished proof. `TsSpec/Edge.lean` proves,
-for every input, what the four samples of a period make of an edge: exactly one timestamp
-for each rising edge, exact to the quarter, and one quarter out at most when the sample
-nearest the edge goes the wrong way. `TsSpec/Window.lean` proves the band of frequencies
-`tsclk` accepts as 10 MHz, and that its count cannot overflow. `TsSpec/Target.lean` proves
-the driver's conversion of a periodic output edge's time to its target: on the output's
-grid, within half a grid step of the exact count, never earlier for a later time. These are
-proofs about the algorithms as written out in Lean, which follow `src/ts.sv`, `src/tsclk.sv`
-and the driver; nothing ties them to the SystemVerilog or the C mechanically.
+This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain`) with no external packages, and runs in a few seconds.
+It fails on any error, warning or unfinished proof.
 
-## The kernel module
+- `TsSpec/Edge.lean` proves that for every input, the four samples in a period produce one timestamp per rising edge accurate to the quarter period, and are off by at most one quarter (never dropping or duplicating an edge) when the sample closest to the edge goes the wrong way.
+- `TsSpec/Window.lean` proves the band of frequencies `tsclk` accepts as 10 MHz and that its edge counter cannot overflow.
+- `TsSpec/Target.lean` proves the driver's conversion of a periodic output edge time into a hardware target: the result lies on the 2.5 ns grid, is within half a grid step of the exact count, and never moves earlier for a later time.
+
+These proofs check the algorithms as written in Lean, following `src/ts.sv`, `src/tsclk.sv` and the driver.
+Nothing connects the Lean definitions to the SystemVerilog or C code mechanically.
+
+## Kernel module
 
 ```mermaid
 flowchart LR
-  k(["de25-nano-debian<br/>its kernel's build tree"]) --> m["Build the module<br/>kernel/build.sh"]
+  k(["de25-nano-debian<br/>kernel build tree"]) --> m["Build module<br/>kernel/build.sh"]
   d(["kernel/driver/"]) --> m
   m --> o1[/"ptp_jclark_mctc.ko"/] --> o2[/"jclark-mctc-modules-&lt;release&gt;_&lt;version&gt;_arm64.deb"/]
 ```
 
-The driver is one file, `kernel/driver/ptp_jclark_mctc.c`, built out of tree for exactly one
-kernel. The package holds the built module and depends on that kernel's package.
+The driver is a single file, `kernel/driver/ptp_jclark_mctc.c`, built out of tree for one kernel release.
+The package holds the compiled module and depends on that kernel package.
 
-### What it needs first
+### Prerequisites
 
-A checkout of de25-nano-debian in which its Task K (the kernel) has been built: the module
-is built against that build's tree, `work/linux-obj`, with the compiler that built the
-kernel. The script uses this machine's compiler if it is the one the kernel's
-configuration records, and the base's kernel container otherwise, so it needs what the
-base's kernel build needed and nothing more.
+You need a checkout of de25-nano-debian with Task K (the kernel) built, because the module builds against `work/linux-obj` with the compiler that built the kernel.
+The script uses your host compiler if it matches the compiler recorded in the kernel configuration, and falls back to de25-nano-debian's kernel container otherwise.
+You need nothing beyond what de25-nano-debian's kernel build needed.
 
-### Commands
+### Building
 
 ```
 BASE=/path/to/de25-nano-debian kernel/build.sh
 ```
 
-Seconds. Results, in `kernel/out/`:
+The build takes a few seconds and puts its outputs in `kernel/out/`:
 
-| File | What it is |
+| File | Description |
 |---|---|
-| `ptp_jclark_mctc.ko` | The module |
-| `jclark-mctc-modules-<release>_<version>_arm64.deb` | The module as a package: it goes in `/lib/modules/<release>/updates/` |
+| `ptp_jclark_mctc.ko` | Compiled kernel module |
+| `jclark-mctc-modules-<release>_<version>_arm64.deb` | Debian package installing the module to `/lib/modules/<release>/updates/` |
 
-The script stops if the module's version string is not the kernel's release. The version
-of the package is in `kernel/VERSION`.
+The script stops if the module's version string does not match the kernel release.
+The package version is in `kernel/VERSION`.
 
-The driver is written to go into `drivers/ptp/` of a kernel tree unchanged;
-`kernel/binding/` has the device tree binding that would go with it.
+The driver is written to go into `drivers/ptp/` of a Linux kernel tree unchanged, together with the device tree binding in `kernel/binding/`.

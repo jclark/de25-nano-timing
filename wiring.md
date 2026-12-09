@@ -1,54 +1,56 @@
 # Wiring
 
-What is on the two 40-pin headers with this core loaded, and how to connect GNSS
-receivers to it.
+This page describes the pinouts of the two 40-pin GPIO headers when the `timing` core is loaded, and how to connect GNSS receivers and PPS sources to the board.
 
-## Rules
+## Electrical notes
 
-- **All signal pins are 3.3 V.** Do not connect a 5 V signal to any of them. The 5 V pin is a
-  supply only.
-- A receiver's **TX goes to an RX pin** here, and its RX to a TX pin.
-- Inputs have a weak pull-up, so an unconnected input reads high and gives no events.
-- The signal pins do what this page says only while this core is loaded. With no core
-  loaded (before U-Boot loads it, or if it is refused) they are not driven.
-- Supply limits, from Terasic's manual: 5 V up to 1 A and 3.3 V up to 1.5 A per header.
+All signal pins use 3.3 V logic levels.
+Do not connect a 5 V signal to any signal pin; the 5 V pins are for power supply only.
 
-## Finding the pins
+When connecting a GNSS receiver, the UART connection is crossed: connect the receiver's TX to a board RX pin, and the receiver's RX to a board TX pin.
 
-JP1 (GPIO 0) is the header along the edge of the board with the DC jack and the USB-C
-sockets; "GPIO_0" is printed beside it. Its pin 1 is at the DC-jack end, in the row towards
-the middle of the board; on the underside its pad is the square one. JP2 (GPIO 1) is along
-the opposite edge, turned half a turn: its pin 1 is at the end with the switches, again in
-the inner row.
+All timestamping inputs have weak internal pull-ups.
+An unconnected input reads high and produces no events.
 
-On both headers the odd pins are the inner row and the even pins the row at the board's
-edge; pin 2 faces pin 1, pin 4 faces pin 3, and so on. On a 40-way ribbon cable, conductor
-n is pin n.
+The pin assignments on this page apply only while the `timing` core is loaded.
+Before U-Boot loads the core, or if the core fails to load, these pins are not driven.
 
-The power pins are not where a Raspberry Pi has them: 5 V is pin 11, 3.3 V is pin 29, and
-the grounds are pins 12 and 30. A Raspberry Pi add-on board does not fit.
+According to Terasic's manual, each header can supply up to 1 A on 5 V and up to 1.5 A on 3.3 V.
+
+## Header layout
+
+JP1 (`GPIO_0`) runs along the edge of the board with the DC power jack and USB-C sockets, with `GPIO_0` printed beside it.
+Pin 1 is at the DC-jack end in the inner row towards the middle of the board; on the underside its pad is square.
+JP2 (`GPIO_1`) runs along the opposite edge rotated by 180 degrees, so its pin 1 is at the end with the switches, again in the inner row.
+
+On both headers, odd pins are in the inner row and even pins are in the outer row along the board edge.
+Pin 2 faces pin 1, pin 4 faces pin 3, and so on.
+On a 40-way ribbon cable, conductor N is pin N.
+
+The power pins are not in the Raspberry Pi positions: 5 V is on pin 11, 3.3 V is on pin 29, and the real ground pins are pins 12 and 30.
+A Raspberry Pi add-on board will not fit.
 
 ## JP1
 
-Each row of the table is a pair of facing pins. "Channel n" is the MCTC's timestamp
-channel n.
+Each row shows a facing pair of pins.
+"Channel N" is MCTC timestamping channel N.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| **10 MHz in** (external input), channel 16 | 1 | 2 | fake ground |
-| **10 MHz in** (oscillator input), channel 17 | 3 | 4 | fake ground |
-| fake ground | 5 | 6 | **PPS out**: the Ethernet PHC's periodic output (also channel 20, inside the FPGA) |
+| 10 MHz in (external input), channel 16 | 1 | 2 | fake ground |
+| 10 MHz in (oscillator input), channel 17 | 3 | 4 | fake ground |
+| fake ground | 5 | 6 | PPS out: `eth0`'s PHC periodic output (also internal channel 20) |
 | free | 7 | 8 | UART TX, `/dev/ttyS1` |
 | free | 9 | 10 | UART RX, `/dev/ttyS1` |
 | **5 V** | 11 | 12 | **GND** |
-| fake ground | 13 | 14 | **Channel 0**; also the Ethernet PHC's timestamp input |
-| fake ground | 15 | 16 | **Channel 1** |
-| fake ground | 17 | 18 | **Channel 2** |
-| fake ground | 19 | 20 | **Channel 3** |
-| fake ground | 21 | 22 | **Channel 4** |
-| fake ground | 23 | 24 | **Channel 5** |
-| fake ground | 25 | 26 | **Channel 6** |
-| fake ground | 27 | 28 | **Channel 7** |
+| fake ground | 13 | 14 | Channel 0 (also `eth0`'s PHC timestamp input) |
+| fake ground | 15 | 16 | Channel 1 |
+| fake ground | 17 | 18 | Channel 2 |
+| fake ground | 19 | 20 | Channel 3 |
+| fake ground | 21 | 22 | Channel 4 |
+| fake ground | 23 | 24 | Channel 5 |
+| fake ground | 25 | 26 | Channel 6 |
+| fake ground | 27 | 28 | Channel 7 |
 | **3.3 V** | 29 | 30 | **GND** |
 | free | 31 | 32 | UART TX, `/dev/ttyS2` |
 | SPI SCLK (SPI master 0) | 33 | 34 | UART RX, `/dev/ttyS2` |
@@ -60,20 +62,20 @@ channel n.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| **10 MHz in** (external input), channel 18 | 1 | 2 | fake ground |
-| **10 MHz in** (oscillator input), channel 19 | 3 | 4 | fake ground |
-| fake ground | 5 | 6 | **PPS out**: the MCTC's periodic output (also channel 21, inside the FPGA) |
+| 10 MHz in (external input), channel 18 | 1 | 2 | fake ground |
+| 10 MHz in (oscillator input), channel 19 | 3 | 4 | fake ground |
+| fake ground | 5 | 6 | PPS out: MCTC periodic output (also internal channel 21) |
 | free | 7 | 8 | UART TX, `/dev/ttyS3` |
 | free | 9 | 10 | UART RX, `/dev/ttyS3` |
 | **5 V** | 11 | 12 | **GND** |
-| fake ground | 13 | 14 | **Channel 8** |
-| fake ground | 15 | 16 | **Channel 9** |
-| fake ground | 17 | 18 | **Channel 10** |
-| fake ground | 19 | 20 | **Channel 11** |
-| fake ground | 21 | 22 | **Channel 12** |
-| fake ground | 23 | 24 | **Channel 13** |
-| fake ground | 25 | 26 | **Channel 14** |
-| fake ground | 27 | 28 | **Channel 15** |
+| fake ground | 13 | 14 | Channel 8 |
+| fake ground | 15 | 16 | Channel 9 |
+| fake ground | 17 | 18 | Channel 10 |
+| fake ground | 19 | 20 | Channel 11 |
+| fake ground | 21 | 22 | Channel 12 |
+| fake ground | 23 | 24 | Channel 13 |
+| fake ground | 25 | 26 | Channel 14 |
+| fake ground | 27 | 28 | Channel 15 |
 | **3.3 V** | 29 | 30 | **GND** |
 | free | 31 | 32 | UART TX, `/dev/ttyS4` |
 | SPI SCLK (SPI master 1) | 33 | 34 | UART RX, `/dev/ttyS4` |
@@ -81,52 +83,51 @@ channel n.
 | SPI MISO | 37 | 38 | I2C SDA |
 | SPI CE0 | 39 | 40 | SPI CE1 |
 
-What the words mean:
+### Pin definitions
 
-- **Fake ground**: an FPGA output driven low. It gives each timestamp input a return wire
-  beside it, which matters for fast edges on a ribbon cable or on separate jumper wires. It
-  is not a supply ground: take a receiver's supply current through pin 12 or 30. Connecting
-  a fake ground to ground is harmless; never connect one to a supply.
-- **10 MHz in**: pins 1 and 3 of each header are the base's 10 MHz inputs, for a 10 MHz
-  signal at 3.3 V logic levels with a duty cycle near 50%; pins 2 and 4, facing them, are
-  returns the base drives low. Pin 3 is meant for an oscillator that runs whenever it is
-  fitted (the driver uses one by default if it finds it), pin 1 for an external reference
-  that may come and go. They are inputs only, with weak pull-ups, so nothing toggles there
-  with nothing connected, and nothing needs to be: the counter then runs from the board's
-  own oscillator. Each can be the reference of the MCTC's counter
-  clock, and each is an MCTC channel that timestamps every Nth edge (once a second by
-  default), not every edge. See "The clocks" in [how-it-works.md](how-it-works.md). The
-  base can also run the Ethernet PHC from one of them, if asked (install.md, "The Ethernet
-  port's clock").
-- **Free**: not connected in this design.
-- The serial ports have fixed names. I2C buses and PTP clocks do not: Linux numbers them
-  in the order their drivers start. The bus number of an I2C controller is in
-  `/sys/bus/platform/devices/<address>.i2c/`, as a directory `i2c-<number>`; for the MCTC's
-  clock see [install.md](install.md).
+A **fake ground** is an FPGA output driven continuously low.
+It gives each timestamp input or output a return wire right beside it, which matters for fast edges on a ribbon cable or separate jumper wires.
+It is not a supply ground: take a receiver's supply current through pin 12 or pin 30.
+Connecting a fake ground to GND is harmless, but never connect one to a supply pin.
 
-The pins that the base core also has are in the same places with the same functions: on
-JP1 pins 6, 8, 10, 14 and 33 to 40, on JP2 pins 33 to 40. Wiring made for the base core
-stays as it is.
+The **10 MHz inputs** on pins 1 and 3 of each header are shared with the base design.
+They expect a 10 MHz signal at 3.3 V logic levels with a duty cycle near 50%; pins 2 and 4 facing them are fake grounds driven low by the base design.
+Pin 3 is for an oscillator that runs whenever it is fitted, and the MCTC driver selects it by default if a 10 MHz signal is present there.
+Pin 1 is for an external reference that may come and go.
+These pins are input-only with weak pull-ups, so nothing toggles if nothing is connected, and the counter then runs from the onboard oscillator.
+Any of the four pins can serve as the MCTC counter reference.
+Each pin is also an MCTC channel that timestamps every Nth rising edge, once per second by default.
+See [Clocking and 10 MHz references](how-it-works.md#clocking-and-10-mhz-references) for details.
+The base design can also clock `eth0`'s PHC from one of these pins; see [Clocking `eth0`'s PHC](install.md#clocking-eth0s-phc).
 
-## The channels
+Pins marked **free** are not connected in this design.
 
-| Channel | Pin | |
-|---|---|---|
-| 0 | JP1 pin 14 | Shared with the Ethernet PHC's timestamp input (its `extts` channel 1), so one PPS wired here is timestamped by both clocks |
-| 1 to 7 | JP1 pins 16, 18, 20, 22, 24, 26, 28 | |
-| 8 to 15 | JP2 pins 14, 16, 18, 20, 22, 24, 26, 28 | |
-| 16, 17 | JP1 pins 1, 3 | The 10 MHz inputs (external, oscillator): every Nth edge, once a second by default |
-| 18, 19 | JP2 pins 1, 3 | The same on JP2 |
-| 20 | none | Internal: the Ethernet PHC's periodic output, as it leaves for JP1 pin 6 |
-| 21 | none | Internal: the MCTC's periodic output, as it leaves for JP2 pin 6 |
+The serial ports have fixed names (`/dev/ttyS1` to `/dev/ttyS4`).
+I2C buses and PTP clocks do not, because Linux numbers them in the order their drivers start.
+To find the bus number of an I2C controller, look for an `i2c-<number>` directory in `/sys/bus/platform/devices/<address>.i2c/`.
+For giving the MCTC a fixed device name, see [Giving the MCTC a fixed device name](install.md#giving-the-mctc-a-fixed-device-name).
+
+All pins used by the base core stay in the same places with the same functions: pins 6, 8, 10, 14 and 33 to 40 on JP1, and pins 33 to 40 on JP2.
+Any wiring made for the base core continues to work unchanged.
+
+## Channels
 
 Only rising edges are timestamped.
 
+| Channel | Pin | Notes |
+|---|---|---|
+| 0 | JP1 pin 14 | Shared with `eth0`'s PHC timestamp input (`extts` channel 1), so one PPS wired here is timestamped by both clocks |
+| 1 to 7 | JP1 pins 16, 18, 20, 22, 24, 26, 28 | External PPS inputs |
+| 8 to 15 | JP2 pins 14, 16, 18, 20, 22, 24, 26, 28 | External PPS inputs |
+| 16, 17 | JP1 pins 1, 3 | 10 MHz inputs (external, oscillator); timestamps every Nth edge, 1 Hz by default |
+| 18, 19 | JP2 pins 1, 3 | 10 MHz inputs (external, oscillator); timestamps every Nth edge, 1 Hz by default |
+| 20 | internal | `eth0`'s PHC periodic output, tapped inside the FPGA on its way to JP1 pin 6 |
+| 21 | internal | MCTC periodic output, tapped inside the FPGA on its way to JP2 pin 6 |
+
 ## Connecting a GNSS receiver
 
-A receiver needs five wires: supply, ground, PPS, and the two serial lines. The layout has
-four places where those five are next to each other, two for receivers supplied with 5 V
-and two for 3.3 V:
+A GNSS receiver needs five connections: supply, ground, PPS, and the two serial lines.
+The header layout places these five pins next to each other in four blocks, two for 5 V receivers and two for 3.3 V receivers:
 
 | Block | Supply | Ground | PPS | Board TX (to receiver RX) | Board RX (from receiver TX) | Serial port | Channel |
 |---|---|---|---|---|---|---|---|
@@ -135,47 +136,41 @@ and two for 3.3 V:
 | JP2, 5 V | pin 11 | pin 12 | pin 14 | pin 8 | pin 10 | `/dev/ttyS3` | 8 |
 | JP2, 3.3 V | pin 29 | pin 30 | pin 28 | pin 32 | pin 34 | `/dev/ttyS4` | 15 |
 
-In each block the PPS pin is next to the real ground pin.
+In each block, the PPS pin is next to the real ground pin.
 
-A receiver supplied from the 5 V pin must still have 3.3 V signals. Most receiver modules
-on breakout boards with a 5 V input do; check before connecting.
+A receiver powered from a 5 V pin must still use 3.3 V signals on its UART and PPS lines.
+Most receiver modules on 5 V breakout boards do, but check before connecting one.
 
-The first receiver belongs on the JP1 5 V block: its PPS then also reaches the Ethernet
-PHC, which is what SatPulse and the base's set-up use, and its serial port is the SoC's own
-UART, as on the base core.
+The JP1 5 V block is the right place for your first receiver.
+Its PPS input also reaches `eth0`'s PHC, which is what SatPulse and the base setup use, and its serial port (`/dev/ttyS1`) is the SoC's own UART rather than a soft UART in the FPGA.
 
-### More PPS signals
+### Additional PPS inputs
 
-The other twelve inputs (channels 1 to 6 and 9 to 14) take a PPS each, with the fake ground
-on the facing pin as its return: signal on the even pin, return on the odd pin beside it.
-For a coaxial PPS, the centre goes to the even pin and the shield to the odd one, and the
-source's ground must also reach a real ground pin somewhere.
+The other twelve external inputs (channels 1 to 6 on JP1, and channels 9 to 14 on JP2) take additional PPS signals.
+Put the signal on the even pin and its return on the facing fake-ground odd pin.
+For a coaxial PPS, connect the centre conductor to the even pin and the shield to the odd pin, and make sure the source's ground also connects to a real ground pin somewhere on the board.
 
-A PPS from equipment with its own mains supply joins that equipment's ground to the
-board's. If the board is otherwise floating, expect to see mains-related disturbance on
-the PPS lines when that connection is poor.
+A PPS from equipment with its own mains supply ties that equipment's ground to the board's ground.
+If the board is otherwise floating and that ground connection is poor, mains-related disturbance can appear on the PPS lines.
 
-## The PPS outputs
+## PPS outputs
 
-Pin 6 of each header is an output, with a fake ground on pin 5 beside it.
+Pin 6 of each header is a periodic output, with a fake ground on pin 5 beside it.
 
-- **JP1 pin 6** is the Ethernet PHC's periodic output, as on the base core.
-- **JP2 pin 6** is the MCTC's periodic output: a pulse at times of the MCTC's clock, set
-  through its PHC (period, start or phase, and pulse width: see
-  [install.md](install.md)). It is low until a program asks for it. Its edges are on a
-  2.5 ns grid.
+- JP1 pin 6 is `eth0`'s PHC periodic output, as on the base core.
+- JP2 pin 6 is the MCTC periodic output, configured through the MCTC PTP clock (period, start time or phase, and pulse width; see [Generating a PPS output](install.md#generating-a-pps-output)).
+  It stays low until a program enables it, and its edges fall on a 2.5 ns grid.
 
-### Checking the outputs against the inputs
+### Measuring outputs against inputs
 
-A jumper from pin 6 of either header to any input lets the MCTC timestamp that output on a
-pin. Channels 20 and 21 timestamp the same two signals inside the FPGA, so the difference
-between an output's channel and the input is the delay of the output pin, the jumper and
-the input pin.
+You can connect pin 6 of either header to any timestamping input pin with a jumper wire so the MCTC timestamps that output externally.
+Channels 20 and 21 timestamp the same two signals inside the FPGA, so the difference between the internal channel and the input channel is the combined delay of the output pin, the jumper wire and the input pin.
 
-## Not wired by this design
+## Limitations
 
-- A 10 MHz signal on an ordinary input (not pin 1 or 3) would give ten million events a
-  second, which the event queue cannot carry.
-- There is no input protection on the board's header pins beyond what the FPGA has. For
-  wires that leave the bench, put a series resistor of a few tens of ohms and an ESD diode
-  at each input.
+Do not connect a 10 MHz signal to an ordinary input (channels 0 to 15).
+Ten million edges per second will overflow the event FIFO.
+Use pins 1 and 3 instead.
+
+The header pins have no input protection beyond what the FPGA itself provides.
+For signals arriving on cables from off the bench, put a series resistor of a few tens of ohms and an ESD diode at each input.

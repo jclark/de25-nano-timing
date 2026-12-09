@@ -1,73 +1,66 @@
-# A multi-channel timestamping clock (MCTC) for the Terasic DE25-Nano
+# Multi-channel timestamping clock (MCTC) for the Terasic DE25-Nano
 
-This repository adds timing hardware to the
-[Terasic DE25-Nano](https://www.terasic.com.tw/) (Altera Agilex 5 SoC FPGA) running
-[de25-nano-debian](https://github.com/jclark/de25-nano-debian). It is an FPGA core image,
-`timing`, and a Linux driver. It needs nothing but the DE25-Nano itself: everything below is
-on the board's own header pins, and with nothing connected to them the clock still runs.
+This repository adds hardware timestamping to the [Terasic DE25-Nano](https://www.terasic.com.tw/), an Altera Agilex 5 SoC FPGA running [de25-nano-debian](https://github.com/jclark/de25-nano-debian).
+It provides an FPGA core image called `timing` and a Linux kernel driver.
+You do not need any external hardware to run it: all signals go to the board's two 40-pin GPIO headers, and the clock runs from the onboard oscillator when nothing is connected.
 
-- **16 timestamping inputs** on the two 40-pin GPIO headers. A rising edge on any of them
-  is timestamped against one free-running counter, in units of 625 ps.
-- **A periodic output** (a PPS, or any period from 1 ms) on JP2 pin 6, at times of the
-  MCTC's clock, with the pulse width of your choice. It and the Ethernet PHC's periodic
-  output (JP1 pin 6) are also timestamped inside the FPGA, on two internal channels.
-- **Four 10 MHz inputs**, on pins 1 and 3 of each header: the counter's clock can run from
-  any of them, in place of the board's own oscillator, and each is a channel of its own
-  that timestamps every Nth edge. (The base can also run the Ethernet PHC from one: a
-  setting of its own, `de25-fpga set eth0-clock`.)
-- **A PTP hardware clock** (`/dev/ptpN`, "jclark MCTC") with no network interface. Each
-  input is an external timestamp (`extts`) channel and the output a periodic output
-  (`perout`), so chrony, SatPulse, `ts2phc` and `testptp` use it as they use any PHC.
-- **A hardware cross-timestamp** against the system clock (`PTP_SYS_OFFSET_PRECISE`), which
-  works while the inputs are in use.
-- **Three more serial ports** on the headers, for GNSS receivers, beside the base's one.
+The `timing` core provides:
 
-The use it was made for: connect the PPS outputs of several GNSS receivers, or of other
-clocks, and compare them with each other and with the system clock to about a nanosecond.
-Used this way it is a multi-channel time interval counter.
+- 16 timestamping inputs on the two 40-pin GPIO headers.
+  A rising edge on any input is timestamped against a single free-running counter in units of 625 ps.
+- A periodic output on JP2 pin 6, for a PPS signal or any period of 1 ms or more, with configurable pulse width.
+  Both this output and `eth0`'s PHC periodic output on JP1 pin 6 are also timestamped inside the FPGA on two internal channels.
+- Four 10 MHz inputs on pins 1 and 3 of each header.
+  Any of these can clock the counter instead of the onboard oscillator, and each is also a timestamping channel that timestamps every Nth edge.
+  The base design can also clock `eth0`'s PHC from one of these pins using `de25-fpga set eth0-clock`.
+- A Linux PTP hardware clock (`/dev/ptpN`, named `jclark MCTC`) with no associated network interface.
+  Each input appears as an external timestamp (`extts`) channel and the output as a periodic output (`perout`), so chrony, SatPulse, `ts2phc` and `testptp` can use it like any other PHC.
+- Hardware cross-timestamping against the Linux system clock (`PTP_SYS_OFFSET_PRECISE`), which works even while the timestamping inputs are enabled.
+- Three additional serial ports on the GPIO headers for GNSS receivers, in addition to the single serial port provided by the base design.
 
-It is built on de25-nano-debian's base FPGA design and keeps everything the base has
-(Ethernet with its PTP clock, HDMI, the fan, UART, I2C and SPI on the headers). It is
-installed as a package beside the base core and selected with `de25-fpga select timing`; the
-board's flash is not written.
+The main use case is connecting PPS outputs from several GNSS receivers or other clocks and comparing them with each other and with the system clock to about a nanosecond.
+Used this way, the board works as a multi-channel time interval counter.
 
-## Status: prototype
+The design is built on de25-nano-debian's base FPGA design and keeps everything the base design provides: Ethernet with `eth0`'s PHC, HDMI, the fan controller, and the header UART, I2C and SPI interfaces.
+It installs as a separate package alongside the base core and is selected with `de25-fpga select timing`.
+Selecting it does not write to the board's flash.
+
+## Status
 
 This is a working prototype, not a release.
 
-| | |
+| Area | Current state |
 |---|---|
-| FPGA design | Builds on de25-nano-debian v0.3.1 or later (its main branch) with Quartus 26.3, timing met. It runs on a board on the base's HPS image, selected with `de25-fpga select timing` and no reflash. |
-| Driver `ptp_jclark_mctc` | Tested on a board: external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, chrony with `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Out of tree, packaged for one kernel at a time. |
-| Not yet tested | Inputs other than channel 0, the internal channels (20 and 21), the periodic output, the 10 MHz inputs (on no board yet), and the three added serial ports beyond their appearing in Linux. |
-| Checks | Simulation benches (`fpga/sim/`) and formal proofs with SymbiYosys (`fpga/formal/`) of the clock control and its crossings. |
-| Calibration | None. Inputs differ from each other by fixed delays of up to about 0.9 ns, and the four 625 ps steps of a clock period are not equally wide (see [how-it-works.md](how-it-works.md)). |
-| Interfaces | The register map, the device tree binding and the names may still change. |
+| FPGA design | Builds on de25-nano-debian v0.3.1 or later (its `main` branch) with Quartus 26.3, with timing met. It runs on the base HPS image using `de25-fpga select timing` without reflashing. |
+| Driver (`ptp_jclark_mctc`) | Tested on a board with external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, and chrony using `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Built out of tree and packaged for one kernel release at a time. |
+| Untested features | Inputs other than channel 0, the internal channels (20 and 21), the periodic output, the 10 MHz inputs (not yet tested on any board), and the three added serial ports beyond verifying that they appear in Linux. |
+| Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings and periodic output, and Lean 4 proofs (`fpga/lean/`). |
+| Calibration | None yet. Fixed delays differ between channels by up to about 0.9 ns, and the four 625 ps steps within a clock period are not equal in width (see [Accuracy and calibration](how-it-works.md#accuracy-and-calibration)). |
+| Interfaces | The register map, device tree binding and names may still change. |
 
-## Pages
+## Documentation
 
-- **[wiring.md](wiring.md)**: the header pins, and how to connect GNSS receivers.
-- **[install.md](install.md)**: install it on a board running de25-nano-debian, and use it.
-- **[build.md](build.md)**: build the core image and the driver from source.
-- **[how-it-works.md](how-it-works.md)**: the design, the registers, the cross-timestamp,
-  and what limits the accuracy.
-- **[NOTES.md](NOTES.md)**: why the design is as it is.
-- **[PLAN.md](PLAN.md)**: the larger pieces of work, in order, with their plans in `plan/`.
-- **[TODO.md](TODO.md)**: simple jobs.
+- [wiring.md](wiring.md): GPIO header pinouts and how to connect GNSS receivers
+- [install.md](install.md): installing the packages on a board running de25-nano-debian and using the clock
+- [build.md](build.md): building the FPGA core image and kernel module from source
+- [how-it-works.md](how-it-works.md): hardware architecture, register map, cross-timestamping and accuracy limits
+- [NOTES.md](NOTES.md): design notes and rationale
 
-## What is here
+## Repository layout
 
-| | |
+| Path | Description |
 |---|---|
-| `fpga/` | The FPGA design: a directory built by de25-nano-debian's FPGA build, through its hooks for derived designs |
-| `fpga/src/ts.sv` | The counter, the samplers and the registers |
-| `fpga/sim/` | A test bench for it (Verilator) |
-| `fpga/test-fourphase/`, `fpga/test-refclk/` | Experiments behind the design: sampler placement, and a header pin as a PLL reference |
-| `kernel/driver/` | The Linux driver, `ptp_jclark_mctc` |
-| `kernel/binding/` | Its device tree binding |
+| `fpga/` | FPGA design directory, built through de25-nano-debian's hooks for derived designs |
+| `fpga/src/ts.sv` | Counter, four-phase samplers, FIFO, periodic output and registers |
+| `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
+| `fpga/sim/` | Verilator simulation testbenches |
+| `fpga/formal/` | SymbiYosys formal verification harnesses |
+| `fpga/lean/` | Lean 4 proofs for edge detection, frequency window and target calculation |
+| `fpga/test-fourphase/`, `fpga/test-refclk/` | Experiments behind the design: sampler placement and using a header pin as a PLL reference |
+| `kernel/driver/` | Linux PTP clock driver (`ptp_jclark_mctc`) |
+| `kernel/binding/` | Device tree binding for the driver |
 
 ## Licence
 
-The files in this repository are under the MIT licence ([LICENSE](LICENSE)), except where a
-file says otherwise. In particular the kernel driver, `kernel/driver/ptp_jclark_mctc.c`, is
-under the GNU General Public License version 2.
+The files in this repository are under the MIT licence ([LICENSE](LICENSE)), except where a file specifies otherwise.
+In particular, the kernel driver (`kernel/driver/ptp_jclark_mctc.c`) is under the GNU General Public License version 2.
