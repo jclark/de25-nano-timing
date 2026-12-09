@@ -126,7 +126,9 @@
 #define MCTC_PEROUT_EN		BIT(1)
 #define MCTC_PEROUT_BUSY		BIT(2)	/* disarmed; the counter side has yet to follow */
 #define MCTC_PEROUT_FIRED	BIT(3)	/* a pulse has begun since ARM was set */
+#define MCTC_PEROUT_LEVEL	BIT(4)
 #define MCTC_PEROUT_CHAN		GENMASK(12, 8)
+#define MCTC_PEROUT_ZERO		(GENMASK(30, 24) | GENMASK(15, 13) | GENMASK(7, 5))
 #define MCTC_PEROUT_PRESENT	BIT(31)
 #define MCTC_EVT_VALID		BIT(31)
 #define MCTC_EVT_CHAN		GENMASK(7, 0)
@@ -144,15 +146,23 @@
 /*
  * The periodic output changes on the counter's clock, once in 4 counts: the
  * hardware ignores the low two bits of a target and of a width, and a pulse
- * is 4 clocks at least. The driver refuses a period below 1 ms (it arms each
- * edge from the interrupt of the one before) and a pulse or a gap below
- * 100 ns, and arms no edge less than 100 us ahead: one nearer is skipped.
+ * (or a gap) is 4 clocks (MCTC_PEROUT_HW_MIN counts) at least. The driver
+ * refuses a period below 1 ms (it arms each edge from the interrupt of the
+ * one before) and a pulse or a gap below 100 ns or below MCTC_PEROUT_MIN_CYC
+ * counts (twice the hardware's, so that rounding to the grid and the clock's
+ * rate adjustment cannot take either below the hardware's), and arms no new
+ * edge less than 100 us ahead: one nearer is skipped. An edge that was due,
+ * and is still 20 us or more ahead, is armed (again). A period above
+ * 1,000,000 s is refused too, so that the edge arithmetic has room.
  */
 #define MCTC_PEROUT_GRID		4
+#define MCTC_PEROUT_HW_MIN	(4 * MCTC_PEROUT_GRID)
+#define MCTC_PEROUT_MIN_CYC	(2 * MCTC_PEROUT_HW_MIN)
 #define MCTC_PEROUT_MIN_PERIOD	NSEC_PER_MSEC
-#define MCTC_PEROUT_MAX_PERIOD_S	1000000
+#define MCTC_PEROUT_MAX_PERIOD	(1000000ULL * NSEC_PER_SEC)
 #define MCTC_PEROUT_MIN_WIDTH	100
 #define MCTC_PEROUT_MARGIN	(100 * NSEC_PER_USEC)
+#define MCTC_PEROUT_REARM	(20 * NSEC_PER_USEC)
 
 /*
  * Nanoseconds = counts * mult >> MCTC_SHIFT. At 1.6 GHz, mult is 0.625 << 32,
@@ -211,8 +221,8 @@ struct mctc {
 
 	/*
 	 * lock protects the anchor and rate, the counter snapshot (NOW_LO then
-	 * NOW_HI), the channel enables and the missed-edge bookkeeping. The
-	 * interrupt handler takes it.
+	 * NOW_HI), the channel enables, the missed-edge bookkeeping, since[],
+	 * ready and the periodic output. The interrupt handler takes it.
 	 */
 	spinlock_t lock;
 	u64 anchor_cyc;
@@ -221,7 +231,10 @@ struct mctc {
 	u64 base_mult;
 	u32 enabled;
 	u8 missed[MCTC_MAX_CHANNELS];
+	u64 since[MCTC_MAX_CHANNELS];	/* count at which the channel was enabled */
 	bool bad;		/* the counter's clock has failed */
+	bool ready;		/* the interrupt is in place */
+	u32 freq;		/* FREQ */
 
 	/*
 	 * The periodic output, under lock. Rising edges are at start, or the
@@ -234,9 +247,12 @@ struct mctc {
 	u64 pout_width;		/* ns */
 	u64 pout_start;		/* ns: no edge before this */
 	u64 pout_phase;		/* ns, below the period */
-	u64 pout_next;		/* ns: the edge last armed; 0: none, or the time was stepped */
+	u64 pout_next;		/* ns: the edge last armed; 0: none */
 	u64 pout_cyc;		/* its target */
-	u64 pout_margin;	/* MCTC_PEROUT_MARGIN in counts */
+	u64 pout_wcyc;		/* its width, counts */
+	u64 pout_fall;		/* count at which the last pulse that began ends */
+	u64 pout_skipped;	/* edges skipped, not yet logged */
+	int pout_err;		/* why the output was turned off, not yet logged */
 
 	struct delayed_work check;	/* the counter's clock, once a second */
 	struct mctc_hub *hub;
@@ -283,6 +299,22 @@ static void mctc_write_enable(struct mctc *mctc)
 	if (mctc->pout_on)
 		en |= BIT(mctc->pout_ch);
 	mctc_write(mctc, MCTC_ENABLE, en);
+}
+
+/*
+ * Called with mctc->lock held. Turn the output off, and its channel unless its
+ * timestamps were asked for.
+ */
+static void mctc_pout_off(struct mctc *mctc)
+{
+	if (mctc->pout_ch < 0)
+		return;
+	mctc->pout_on = false;
+	mctc->pout_next = 0;
+	if (mctc->bad)
+		return;
+	mctc_write(mctc, MCTC_PEROUT, 0);
+	mctc_write_enable(mctc);
 }
 
 /*
@@ -345,10 +377,11 @@ static u64 mctc_cyc2ns(struct mctc *mctc, u64 cyc)
 
 /*
  * Called with mctc->lock held. The count at which the clock reads ns, to the
- * nearest multiple of MCTC_PEROUT_GRID (fpga/lean/TsSpec/Target.lean: within
- * half the grid of the exact count, and never earlier for a later time). The
+ * nearest multiple of MCTC_PEROUT_GRID: within half the grid of the exact
+ * count, and never earlier for a later time (the count is monotonic in ns,
+ * and so is rounding it; the design's repository has a proof). The
  * anchor's count is a counter snapshot, itself a multiple of the grid. False if
- * ns is before the anchor.
+ * ns is before the anchor, or too far ahead for the counter.
  */
 static bool mctc_ns2cyc(struct mctc *mctc, u64 ns, u64 *cyc)
 {
@@ -356,105 +389,254 @@ static bool mctc_ns2cyc(struct mctc *mctc, u64 ns, u64 *cyc)
 
 	if (ns < mctc->anchor_ns)
 		return false;
+	/* The quotient must fit (some architectures' division traps). */
+	if ((ns - mctc->anchor_ns) >> MCTC_SHIFT >= mctc->mult)
+		return false;
 	c = mul_u64_u64_div_u64(ns - mctc->anchor_ns, 1ULL << MCTC_SHIFT,
 				mctc->mult);
+	if (c >= U64_MAX - mctc->anchor_cyc - MCTC_PEROUT_GRID)
+		return false;
 	*cyc = (mctc->anchor_cyc + c + MCTC_PEROUT_GRID / 2) &
 	       ~(u64)(MCTC_PEROUT_GRID - 1);
 	return true;
 }
 
 /*
- * Called with mctc->lock held, the output on, with a counter snapshot just
- * taken. Arm the next rising edge: the first one due MCTC_PEROUT_MARGIN or more
- * from now. An edge already armed is armed again from the clock's rate and
- * time as they now are, unless it is too near to cancel: then it stays, and
- * this is called again when it has begun. fired: called because an edge has
- * begun (so the next is a period later, or edges were skipped).
+ * Called with mctc->lock held. Disarm the output, and wait until the counter
+ * side has followed (about 100 ns): then no pulse can begin, the target can be
+ * written, and FIRED (in *st) says whether the edge last armed came out.
  */
-static void mctc_pout_program(struct mctc *mctc, u64 now, bool fired)
+static int mctc_pout_disarm(struct mctc *mctc, u32 *st)
 {
-	u64 now_ns, min_ns, next, cyc, width;
+	u32 val;
+
+	if (mctc_read(mctc, MCTC_PEROUT) & MCTC_PEROUT_ARM)
+		mctc_write(mctc, MCTC_PEROUT, MCTC_PEROUT_EN);
+	if (readl_poll_timeout_atomic(mctc->base + MCTC_PEROUT, val,
+				      !(val & MCTC_PEROUT_BUSY), 1, 200)) {
+		mctc_write(mctc, MCTC_PEROUT, 0);
+		dev_warn_ratelimited(mctc->dev,
+				     "periodic output: still busy (PEROUT %#x)\n", val);
+		return -EIO;
+	}
+	*st = val;
+	return 0;
+}
+
+/* Called with mctc->lock held. The first edge at or after ns. */
+static u64 mctc_pout_edge(struct mctc *mctc, u64 ns)
+{
+	u64 first = max(mctc->pout_start, mctc->pout_phase);
+
+	if (ns <= first)
+		return first;
+	return mctc->pout_phase +
+	       DIV64_U64_ROUND_UP(ns - mctc->pout_phase, mctc->pout_period) *
+	       mctc->pout_period;
+}
+
+/* Called with mctc->lock held. ns in counts, at the clock's present rate. */
+static u64 mctc_ns2cnt(struct mctc *mctc, u64 ns)
+{
+	u64 c = mul_u64_u64_div_u64(ns, 1ULL << MCTC_SHIFT, mctc->mult);
+
+	return (c + MCTC_PEROUT_GRID / 2) & ~(u64)(MCTC_PEROUT_GRID - 1);
+}
+
+/*
+ * Called with mctc->lock held and the output on. Arm the next rising edge: the
+ * first one due MCTC_PEROUT_MARGIN or more from now (or the edge that was due,
+ * if it is still MCTC_PEROUT_REARM ahead), and after the last pulse
+ * that began has ended (a target reached while the output is high makes no
+ * edge). An edge already armed is armed again from the clock's rate and time as
+ * they now are, unless it is less than MCTC_PEROUT_MARGIN ahead and !restart:
+ * then it stays, and this is called again when it has begun. now: a counter
+ * snapshot just taken. restart: the time was stepped, or the schedule replaced,
+ * so an armed edge belongs to the old one, however near, and the edges skipped
+ * are not counted. Returns 0; -EAGAIN if the edge was armed but the counter
+ * had passed its target by then (it will not fire); or another error, with
+ * nothing armed.
+ */
+static int mctc_pout_arm(struct mctc *mctc, u64 now, bool restart)
+{
+	u64 now_ns, min_ns, next, cyc, low, due = 0;
+	bool retry = false;
+	unsigned int i;
 	u32 st;
+	int ret;
 
 	st = mctc_read(mctc, MCTC_PEROUT);
-	if (st & MCTC_PEROUT_ARM) {
-		if (mctc->pout_cyc < now + mctc->pout_margin)
-			return;
-		mctc_write(mctc, MCTC_PEROUT, MCTC_PEROUT_EN);
+	/* A target the counter has passed never fires: always disarm it. */
+	if ((st & MCTC_PEROUT_ARM) && !restart && mctc->pout_cyc > now &&
+	    mctc->pout_next < mctc_cyc2ns(mctc, now) + MCTC_PEROUT_MARGIN)
+		return 0;
+	ret = mctc_pout_disarm(mctc, &st);
+	if (ret)
+		return ret;
+	if (mctc->pout_next) {
+		if (st & MCTC_PEROUT_FIRED) {
+			mctc->pout_fall = mctc->pout_cyc + mctc->pout_wcyc;
+			due = mctc->pout_next + mctc->pout_period;
+		} else {
+			due = mctc->pout_next;
+			retry = true;
+		}
 	}
-	/*
-	 * Not armed: once the counter side has followed, no pulse can begin,
-	 * and the target can be written. (About 100 ns.)
-	 */
-	if (readl_poll_timeout_atomic(mctc->base + MCTC_PEROUT, st,
-				      !(st & MCTC_PEROUT_BUSY), 1, 200)) {
-		dev_warn_ratelimited(mctc->dev,
-				     "periodic output: still busy (PEROUT %#x)\n", st);
-		return;
-	}
+	if (restart)
+		due = 0;
 
+	/* The poll and the reads above take time: measure the margin from now. */
+	now = mctc_now(mctc, NULL);
+	if (now == MCTC_NOW_NONE)
+		return -EIO;
 	now_ns = mctc_cyc2ns(mctc, now);
 	min_ns = now_ns + MCTC_PEROUT_MARGIN;
-	if (min_ns <= mctc->pout_start || min_ns <= mctc->pout_phase)
-		next = max(mctc->pout_start, mctc->pout_phase);
-	else
-		next = mctc->pout_phase +
-		       DIV64_U64_ROUND_UP(min_ns - mctc->pout_phase,
-					  mctc->pout_period) * mctc->pout_period;
-	if (fired && mctc->pout_next && next > mctc->pout_next + mctc->pout_period)
-		dev_warn_ratelimited(mctc->dev,
-				     "periodic output: %llu edges skipped\n",
-				     div64_u64(next - mctc->pout_next,
-					       mctc->pout_period) - 1);
+	/*
+	 * An edge disarmed above, from the caller's snapshot, as far enough
+	 * ahead to arm again, still is, unless it is now too near even to
+	 * write. (A new edge gets the whole margin.)
+	 */
+	if (retry && due < min_ns && due >= now_ns + MCTC_PEROUT_REARM)
+		min_ns = due;
+	/* After the last pulse and a gap; the pulse is shorter than a period. */
+	low = mctc->pout_fall + MCTC_PEROUT_HW_MIN;
+	/* (A grid step less in ns: the count, rounded, decides below.) */
+	if (low > now + MCTC_PEROUT_GRID)
+		min_ns = max(min_ns, mctc_cyc2ns(mctc, low - MCTC_PEROUT_GRID));
+	next = mctc_pout_edge(mctc, min_ns);
 	if (!mctc_ns2cyc(mctc, next, &cyc))
-		return;
-	width = mul_u64_u64_div_u64(mctc->pout_width, 1ULL << MCTC_SHIFT,
-				    mctc->mult);
-	width = (width + MCTC_PEROUT_GRID / 2) & ~(u64)(MCTC_PEROUT_GRID - 1);
+		return -ERANGE;
+	/* Rounding to the grid can take a target back a little. */
+	for (i = 0; (cyc < low || cyc <= now) && i < 2; i++) {
+		next += mctc->pout_period;
+		if (!mctc_ns2cyc(mctc, next, &cyc))
+			return -ERANGE;
+	}
+	if (cyc < low || cyc <= now)
+		return -ERANGE;
 
+	mctc->pout_wcyc = max_t(u64, mctc_ns2cnt(mctc, mctc->pout_width),
+				MCTC_PEROUT_HW_MIN);
 	mctc_write(mctc, MCTC_PEROUT_T_LO, lower_32_bits(cyc));
 	mctc_write(mctc, MCTC_PEROUT_T_HI, upper_32_bits(cyc));
-	mctc_write(mctc, MCTC_PEROUT_W_LO, lower_32_bits(width));
-	mctc_write(mctc, MCTC_PEROUT_W_HI, upper_32_bits(width));
+	mctc_write(mctc, MCTC_PEROUT_W_LO, lower_32_bits(mctc->pout_wcyc));
+	mctc_write(mctc, MCTC_PEROUT_W_HI, upper_32_bits(mctc->pout_wcyc));
 	writel(MCTC_PEROUT_EN | MCTC_PEROUT_ARM, mctc->base + MCTC_PEROUT);
 	st = mctc_read(mctc, MCTC_PEROUT);
-	if (!(st & (MCTC_PEROUT_ARM | MCTC_PEROUT_FIRED)))
+	if (!(st & (MCTC_PEROUT_ARM | MCTC_PEROUT_FIRED))) {
 		dev_warn_ratelimited(mctc->dev,
 				     "periodic output: not armed (PEROUT %#x)\n", st);
+		return -EIO;
+	}
+	if (due && next > due)
+		mctc->pout_skipped += div64_u64(next - due, mctc->pout_period);
 	mctc->pout_next = next;
 	mctc->pout_cyc = cyc;
+
+	/* Armed in time? (The thread may have been held up since the snapshot.) */
+	now = mctc_now(mctc, NULL);
+	if (now == MCTC_NOW_NONE)
+		return -EIO;
+	if ((mctc_read(mctc, MCTC_PEROUT) & MCTC_PEROUT_ARM) && cyc <= now)
+		return -EAGAIN;
+	return 0;
+}
+
+/*
+ * Called with mctc->lock held and the output on: as mctc_pout_arm(), again if
+ * the edge was armed too late (it is then counted as skipped), up to three
+ * times.
+ */
+static int mctc_pout_program(struct mctc *mctc, u64 now, bool restart)
+{
+	bool first = restart;
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < 3; i++) {
+		ret = mctc_pout_arm(mctc, now, restart);
+		if (ret != -EAGAIN)
+			return ret;
+		if (i == 2)
+			break;
+		restart = false;
+		now = mctc_now(mctc, NULL);
+		if (now == MCTC_NOW_NONE)
+			return -EIO;
+	}
+	/*
+	 * Held up every time. A request (or a step) fails: the caller can
+	 * try again. Otherwise the once-a-second check replaces the edge.
+	 */
+	return first ? -EBUSY : 0;
+}
+
+/* Called with mctc->lock held. The output could not be armed: turn it off. */
+static void mctc_pout_stop(struct mctc *mctc, int err)
+{
+	mctc_pout_off(mctc);
+	mctc->pout_err = err;	/* logged by mctc_check_work() */
+}
+
+/*
+ * Called with mctc->lock held, before the time is stepped: no edge of the old
+ * time may come out after the counter snapshot the step is made at.
+ */
+static void mctc_pout_step_begin(struct mctc *mctc)
+{
+	u32 st;
+
+	if (mctc->pout_on && !mctc->bad && mctc_pout_disarm(mctc, &st))
+		mctc_pout_stop(mctc, -EIO);
 }
 
 /*
  * Called with mctc->lock held: after the clock's rate or time has changed
- * (stepped: its time), with the counter snapshot the change was made at.
+ * (stepped: its time), with the counter snapshot the change was made at. The
+ * clock's change stands whatever happens to the output; -EIO if the clock has
+ * failed.
  */
-static void mctc_pout_changed(struct mctc *mctc, u64 now, bool stepped)
+static int mctc_pout_changed(struct mctc *mctc, u64 now, bool stepped)
 {
+	int ret;
+
 	if (!mctc->pout_on)
-		return;
-	if (stepped)
-		mctc->pout_next = 0;
-	mctc_pout_program(mctc, now, false);
+		return 0;
+	ret = mctc_pout_program(mctc, now, stepped);
+	if (ret) {
+		mctc_pout_stop(mctc, ret);
+		mctc_failed(mctc);	/* the failure may be the clock's */
+	}
+	/* Only a failed clock fails the change itself. */
+	return mctc->bad ? -EIO : 0;
 }
 
 /*
- * Called with mctc->lock held: on an interrupt, and once a second. If the edge
- * that was armed has begun, arm the next. Going by the hardware's state, not
- * by the output's event, means that a lost event cannot stop the output.
+ * Called with mctc->lock held: on an interrupt (late: false), and once a second
+ * (late: true). If the edge that was armed has begun, arm the next. Going by
+ * the hardware's state, not by the output's event, means that a lost event
+ * cannot stop the output. Once a second, also catch an edge armed too late to
+ * fire (its target already passed), which would otherwise stay armed for good.
  */
-static void mctc_pout_service(struct mctc *mctc)
+static void mctc_pout_service(struct mctc *mctc, bool late)
 {
 	u64 now;
+	int ret;
 
 	if (!mctc->pout_on || mctc->bad)
 		return;
-	if (mctc_read(mctc, MCTC_PEROUT) & MCTC_PEROUT_ARM)
-		return;
-	now = mctc_now(mctc, NULL);
-	if (now == MCTC_NOW_NONE)
-		return;
-	mctc_pout_program(mctc, now, true);
+	/* Not armed: the edge has begun. (now is used only on an armed edge.) */
+	now = 0;
+	if (mctc_read(mctc, MCTC_PEROUT) & MCTC_PEROUT_ARM) {
+		if (!late)
+			return;
+		now = mctc_now(mctc, NULL);
+		if (now == MCTC_NOW_NONE || mctc->pout_cyc > now)
+			return;
+	}
+	ret = mctc_pout_program(mctc, now, false);
+	if (ret)
+		mctc_pout_stop(mctc, ret);
 }
 
 static int mctc_adjfine(struct ptp_clock_info *info, long scaled_ppm)
@@ -462,6 +644,7 @@ static int mctc_adjfine(struct ptp_clock_info *info, long scaled_ppm)
 	struct mctc *mctc = container_of(info, struct mctc, info);
 	unsigned long flags;
 	u64 now;
+	int ret;
 
 	/* Move the anchor to now, so that the new rate applies from now. */
 	spin_lock_irqsave(&mctc->lock, flags);
@@ -473,10 +656,10 @@ static int mctc_adjfine(struct ptp_clock_info *info, long scaled_ppm)
 	mctc->anchor_ns = mctc_cyc2ns(mctc, now);
 	mctc->anchor_cyc = now;
 	mctc->mult = adjust_by_scaled_ppm(mctc->base_mult, scaled_ppm);
-	mctc_pout_changed(mctc, now, false);
+	ret = mctc_pout_changed(mctc, now, false);
 	spin_unlock_irqrestore(&mctc->lock, flags);
 
-	return 0;
+	return ret;
 }
 
 static int mctc_adjtime(struct ptp_clock_info *info, s64 delta)
@@ -484,21 +667,44 @@ static int mctc_adjtime(struct ptp_clock_info *info, s64 delta)
 	struct mctc *mctc = container_of(info, struct mctc, info);
 	unsigned long flags;
 	u64 now;
+	int ret;
 
 	spin_lock_irqsave(&mctc->lock, flags);
-	if (mctc_failed(mctc)) {
+	if (!delta) {
+		ret = mctc_failed(mctc) ? -EIO : 0;
+		spin_unlock_irqrestore(&mctc->lock, flags);
+		return ret;
+	}
+	now = mctc_now(mctc, NULL);
+	if (now == MCTC_NOW_NONE) {
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return -EIO;
 	}
-	mctc->anchor_ns += delta;
-	if (mctc->pout_on) {
-		now = mctc_now(mctc, NULL);
-		if (now != MCTC_NOW_NONE)
-			mctc_pout_changed(mctc, now, true);
+	/* Refused before the output is touched; the time only goes on. */
+	if (delta < 0 && mctc_cyc2ns(mctc, now) < -(u64)delta) {
+		spin_unlock_irqrestore(&mctc->lock, flags);
+		return -ERANGE;
 	}
+	if (mctc->pout_on) {
+		mctc_pout_step_begin(mctc);
+		now = mctc_now(mctc, NULL);
+		if (now == MCTC_NOW_NONE) {
+			spin_unlock_irqrestore(&mctc->lock, flags);
+			return -EIO;
+		}
+	}
+	if (delta >= 0 || mctc->anchor_ns >= -(u64)delta) {
+		/* Exact: the anchor's count stays. */
+		mctc->anchor_ns += delta;
+	} else {
+		/* Move the anchor to now, so that it cannot go below 0. */
+		mctc->anchor_ns = mctc_cyc2ns(mctc, now) + delta;
+		mctc->anchor_cyc = now;
+	}
+	ret = mctc_pout_changed(mctc, now, true);
 	spin_unlock_irqrestore(&mctc->lock, flags);
 
-	return 0;
+	return ret;
 }
 
 static int mctc_gettimex64(struct ptp_clock_info *info, struct timespec64 *ts,
@@ -528,8 +734,10 @@ static int mctc_settime64(struct ptp_clock_info *info,
 	struct mctc *mctc = container_of(info, struct mctc, info);
 	unsigned long flags;
 	u64 now;
+	int ret;
 
 	spin_lock_irqsave(&mctc->lock, flags);
+	mctc_pout_step_begin(mctc);
 	now = mctc_now(mctc, NULL);
 	if (now == MCTC_NOW_NONE) {
 		spin_unlock_irqrestore(&mctc->lock, flags);
@@ -537,72 +745,121 @@ static int mctc_settime64(struct ptp_clock_info *info,
 	}
 	mctc->anchor_cyc = now;
 	mctc->anchor_ns = timespec64_to_ns(ts);
-	mctc_pout_changed(mctc, now, true);
+	ret = mctc_pout_changed(mctc, now, true);
 	spin_unlock_irqrestore(&mctc->lock, flags);
 
-	return 0;
+	return ret;
 }
 
-/* The core has checked the index and the flags, and that on and phase fit the period. */
+/* A time from a request in ns; false if negative, not normalised, or past KTIME_MAX. */
+static bool mctc_req_ns(const struct ptp_clock_time *t, u64 *ns)
+{
+	if (t->sec < 0 || t->sec > KTIME_SEC_MAX || t->nsec >= NSEC_PER_SEC)
+		return false;
+	*ns = (u64)t->sec * NSEC_PER_SEC + t->nsec;
+	return *ns <= KTIME_MAX;
+}
+
+/*
+ * The core has checked the index and the flags, and that on and phase are
+ * below the period (by their seconds first, so not that they are positive or
+ * normalised).
+ */
 static int mctc_pout_enable(struct mctc *mctc, struct ptp_perout_request *rq,
 			    int on)
 {
-	u64 period = 0, width = 0, start = 0, phase = 0, now;
+	u64 period = 0, width = 0, start = 0, phase = 0, now, wcyc, pcyc, cyc;
+	u64 first;
 	unsigned long flags;
+	int ret;
 
 	if (on) {
-		if (rq->period.sec < 0 ||
-		    rq->period.sec > MCTC_PEROUT_MAX_PERIOD_S)
+		if (!mctc_req_ns(&rq->period, &period) ||
+		    period > MCTC_PEROUT_MAX_PERIOD ||
+		    period < MCTC_PEROUT_MIN_PERIOD)
 			return -ERANGE;
-		period = rq->period.sec * NSEC_PER_SEC + rq->period.nsec;
-		if (period < MCTC_PEROUT_MIN_PERIOD)
-			return -ERANGE;
-		if (rq->flags & PTP_PEROUT_DUTY_CYCLE)
-			width = rq->on.sec * NSEC_PER_SEC + rq->on.nsec;
-		else
+		if (rq->flags & PTP_PEROUT_DUTY_CYCLE) {
+			if (!mctc_req_ns(&rq->on, &width))
+				return -ERANGE;
+		} else {
 			width = period / 2;
+		}
 		if (width < MCTC_PEROUT_MIN_WIDTH ||
 		    width > period - MCTC_PEROUT_MIN_WIDTH)
 			return -ERANGE;
+		/*
+		 * The pulse and the gap in counts at the nominal rate, at least
+		 * MCTC_PEROUT_MIN_CYC as the hardware will have them: the width
+		 * rounded to the grid, and the gap after the shortest spacing
+		 * of two targets, each rounded to the grid.
+		 */
+		wcyc = mul_u64_u32_div(width, mctc->freq, NSEC_PER_SEC);
+		pcyc = mul_u64_u32_div(period, mctc->freq, NSEC_PER_SEC);
+		wcyc = (wcyc + MCTC_PEROUT_GRID / 2) & ~(u64)(MCTC_PEROUT_GRID - 1);
+		pcyc &= ~(u64)(MCTC_PEROUT_GRID - 1);
+		if (wcyc < MCTC_PEROUT_MIN_CYC || pcyc < wcyc ||
+		    pcyc - wcyc < MCTC_PEROUT_MIN_CYC)
+			return -ERANGE;
 		if (rq->flags & PTP_PEROUT_PHASE) {
-			phase = rq->phase.sec * NSEC_PER_SEC + rq->phase.nsec;
-		} else {
-			if (rq->start.sec < 0)
+			if (!mctc_req_ns(&rq->phase, &phase) || phase >= period)
 				return -ERANGE;
-			start = rq->start.sec * NSEC_PER_SEC + rq->start.nsec;
+		} else {
+			if (!mctc_req_ns(&rq->start, &start))
+				return -ERANGE;
 			div64_u64_rem(start, period, &phase);
 		}
 	}
 
 	spin_lock_irqsave(&mctc->lock, flags);
 	if (!on) {
-		mctc->pout_on = false;
-		if (!mctc->bad) {
-			mctc_write(mctc, MCTC_PEROUT, 0);
-			mctc_write_enable(mctc);
-		}
+		mctc_pout_off(mctc);
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return 0;
+	}
+	/* Each edge is armed from the interrupt of the one before. */
+	if (!mctc->ready) {
+		spin_unlock_irqrestore(&mctc->lock, flags);
+		return -EAGAIN;
 	}
 	now = mctc_now(mctc, NULL);
 	if (now == MCTC_NOW_NONE) {
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return -EIO;
 	}
+	/*
+	 * Too far ahead for the counter: refused before the schedule that is
+	 * running is touched. (A start already passed is not refused.)
+	 */
+	if (start && !mctc_ns2cyc(mctc, max(start, mctc->anchor_ns), &cyc)) {
+		spin_unlock_irqrestore(&mctc->lock, flags);
+		return -ERANGE;
+	}
 	mctc->pout_period = period;
 	mctc->pout_width = width;
 	mctc->pout_start = start;
 	mctc->pout_phase = phase;
+	/*
+	 * Off and on again: a pulse of the old schedule ends now, so that the
+	 * new one's first edge is not held back until it has.
+	 */
+	mctc_write(mctc, MCTC_PEROUT, 0);
+	mctc->pout_on = true;
 	mctc->pout_next = 0;
-	if (!mctc->pout_on) {
-		mctc->pout_on = true;
-		mctc_write_enable(mctc);
-		mctc_write(mctc, MCTC_PEROUT, MCTC_PEROUT_EN);
-	}
-	mctc_pout_program(mctc, now, false);
+	mctc->pout_fall = 0;
+	mctc_write_enable(mctc);
+	mctc_write(mctc, MCTC_PEROUT, MCTC_PEROUT_EN);
+	ret = mctc_pout_program(mctc, now, true);
+	if (ret)	/* Off, rather than running a schedule that was not asked for. */
+		mctc_pout_stop(mctc, ret);
+	first = mctc->pout_next;
 	spin_unlock_irqrestore(&mctc->lock, flags);
 
-	return 0;
+	/* After the unlock: a slow console must not hold up the next edge. */
+	if (!ret && start && first > start)
+		dev_info(mctc->dev,
+			 "periodic output: start %llu ns passed or too near; first edge at %llu ns\n",
+			 start, first);
+	return ret;
 }
 
 static int mctc_enable(struct ptp_clock_info *info,
@@ -612,6 +869,7 @@ static int mctc_enable(struct ptp_clock_info *info,
 	unsigned int ch;
 	unsigned long flags;
 	u32 missed;
+	u64 now;
 
 	if (rq->type == PTP_CLK_REQ_PEROUT && mctc->pout_ch >= 0)
 		return mctc_pout_enable(mctc, &rq->perout, on);
@@ -622,16 +880,33 @@ static int mctc_enable(struct ptp_clock_info *info,
 	ch = rq->extts.index;
 
 	spin_lock_irqsave(&mctc->lock, flags);
+	/* No events without the interrupt (before probe ends, after shutdown). */
+	if (on && !mctc->ready) {
+		spin_unlock_irqrestore(&mctc->lock, flags);
+		return -EAGAIN;
+	}
 	if (on && mctc_failed(mctc)) {
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return -EIO;
 	}
-	if (on) {
-		/* Count only the edges missed from now on. */
+	if (on && !(mctc->enabled & BIT(ch))) {
+		/*
+		 * Count only the edges missed from now on, and report only the
+		 * edges from now on: the channel may be enabled already (the
+		 * periodic output's), or have events from an earlier enable
+		 * still in the FIFO. The count is read first, so that an edge
+		 * missed between the two is counted, not absorbed.
+		 */
 		missed = mctc_read(mctc, MCTC_MISSED(ch / 4));
+		now = mctc_now(mctc, NULL);
+		if (now == MCTC_NOW_NONE) {
+			spin_unlock_irqrestore(&mctc->lock, flags);
+			return -EIO;
+		}
+		mctc->since[ch] = now;
 		mctc->missed[ch] = missed >> (8 * (ch % 4));
 		mctc->enabled |= BIT(ch);
-	} else {
+	} else if (!on) {
 		mctc->enabled &= ~BIT(ch);
 	}
 	mctc_write_enable(mctc);
@@ -682,6 +957,12 @@ static irqreturn_t mctc_irq(int irq, void *data)
 	mctc_failed(mctc);
 
 	/*
+	 * Arm the output's next edge before the drain as well as after it: a
+	 * long drain must not delay it past the margin.
+	 */
+	mctc_pout_service(mctc, false);
+
+	/*
 	 * The line is high while the FIFO holds an event, and goes low once
 	 * EVT has been read with the FIFO empty. Bound the loop in case the
 	 * bus returns nonsense.
@@ -695,19 +976,30 @@ static irqreturn_t mctc_irq(int irq, void *data)
 		hi = mctc_read(mctc, MCTC_EVT_HI);
 
 		ch = FIELD_GET(MCTC_EVT_CHAN, evt);
+		/* The output's edge has begun: arm the next before going on. */
+		if (ch == mctc->pout_ch)
+			mctc_pout_service(mctc, false);
 		/* An event from a channel just disabled, or on a failed clock. */
 		if (ch >= mctc->nch || !(mctc->enabled & BIT(ch)) || mctc->bad)
 			continue;
 
 		cyc = ((u64)hi << 32 | lo) - MCTC_EVT_DELAY;
+		if (cyc < mctc->since[ch])
+			continue;
 		event.index = ch;
 		event.timestamp = mctc_cyc2ns(mctc, cyc);
 		ptp_clock_event(mctc->ptp, &event);
 	}
 
+	/*
+	 * The output's own event reaches the FIFO through the channel's
+	 * samplers and a synchroniser to the system clock; ARM is cleared from
+	 * the same edge through a synchroniser alone. So once the event has
+	 * been read, ARM reads clear.
+	 */
 	if (ret == IRQ_HANDLED) {
+		mctc_pout_service(mctc, false);
 		mctc_check_missed(mctc);
-		mctc_pout_service(mctc);
 	}
 
 	spin_unlock(&mctc->lock);
@@ -1054,11 +1346,21 @@ static void mctc_ptp_unregister(void *data)
 	mctc_disable_channels(mctc);
 }
 
+/*
+ * With no interrupt, the output's edges cannot be armed one after another:
+ * stop it, and refuse it from now on.
+ */
 static void mctc_irq_disable(void *data)
 {
 	struct mctc *mctc = data;
+	unsigned long flags;
 
+	spin_lock_irqsave(&mctc->lock, flags);
+	mctc->ready = false;
+	if (mctc->pout_on)
+		mctc_pout_off(mctc);
 	mctc_write(mctc, MCTC_CTRL, 0);
+	spin_unlock_irqrestore(&mctc->lock, flags);
 }
 
 static const char *mctc_ref_kind(u32 refinfo, unsigned int k)
@@ -1205,11 +1507,25 @@ static void mctc_check_work(struct work_struct *work)
 {
 	struct mctc *mctc = container_of(to_delayed_work(work), struct mctc, check);
 	unsigned long flags;
+	u64 skipped;
+	int err;
 
 	spin_lock_irqsave(&mctc->lock, flags);
 	mctc_failed(mctc);
-	mctc_pout_service(mctc);
+	mctc_pout_service(mctc, true);
+	skipped = mctc->pout_skipped;
+	mctc->pout_skipped = 0;
+	err = mctc->pout_err;
+	mctc->pout_err = 0;
 	spin_unlock_irqrestore(&mctc->lock, flags);
+
+	if (err)
+		dev_err(mctc->dev, "periodic output: could not arm (%d): turned off\n",
+			err);
+
+	/* Logged here, not where they are found: a slow console would skip more. */
+	if (skipped)
+		dev_warn(mctc->dev, "periodic output: %llu edges skipped\n", skipped);
 
 	schedule_delayed_work(&mctc->check, HZ);
 }
@@ -1227,7 +1543,9 @@ static int mctc_probe(struct platform_device *pdev)
 	unsigned long flags;
 	unsigned int irq;
 	struct mctc *mctc;
+	struct resource *res;
 	u32 val, freq;
+	bool pout;
 	int ret;
 
 	mctc = devm_kzalloc(dev, sizeof(*mctc), GFP_KERNEL);
@@ -1237,7 +1555,7 @@ static int mctc_probe(struct platform_device *pdev)
 	spin_lock_init(&mctc->lock);
 	mctc->info = mctc_info;
 
-	mctc->base = devm_platform_ioremap_resource(pdev, 0);
+	mctc->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(mctc->base))
 		return PTR_ERR(mctc->base);
 
@@ -1257,15 +1575,15 @@ static int mctc_probe(struct platform_device *pdev)
 	freq = mctc_read(mctc, MCTC_FREQ);
 	if (!freq)
 		return dev_err_probe(dev, -ENODEV, "FREQ is 0\n");
+	mctc->freq = freq;
 
 	/* The periodic output, if there is one, and its channel. */
 	mctc->pout_ch = -1;
-	val = mctc_read(mctc, MCTC_PEROUT);
-	if ((val & MCTC_PEROUT_PRESENT) &&
-	    FIELD_GET(MCTC_PEROUT_CHAN, val) < mctc->nch) {
+	val = resource_size(res) > MCTC_PEROUT_W_HI ?
+	      mctc_read(mctc, MCTC_PEROUT) : 0;
+	pout = (val & MCTC_PEROUT_PRESENT) && !(val & MCTC_PEROUT_ZERO);
+	if (pout && FIELD_GET(MCTC_PEROUT_CHAN, val) < mctc->nch) {
 		mctc->pout_ch = FIELD_GET(MCTC_PEROUT_CHAN, val);
-		mctc->pout_margin = div_u64((u64)freq * MCTC_PEROUT_MARGIN,
-					    NSEC_PER_SEC);
 		mctc->info.n_per_out = 1;
 		mctc->info.supported_perout_flags = PTP_PEROUT_DUTY_CYCLE |
 						    PTP_PEROUT_PHASE;
@@ -1274,8 +1592,10 @@ static int mctc_probe(struct platform_device *pdev)
 	/* No interrupt, no channels and no output while the counter clock may switch. */
 	mctc_write(mctc, MCTC_CTRL, 0);
 	mctc_write(mctc, MCTC_ENABLE, 0);
-	if (mctc->pout_ch >= 0)
+	if (pout)
 		mctc_write(mctc, MCTC_PEROUT, 0);
+	if ((val & MCTC_PEROUT_PRESENT) && mctc->pout_ch < 0)
+		dev_warn(dev, "PEROUT %#x: periodic output not used\n", val);
 	val = mctc_read(mctc, MCTC_INFO);
 	mctc->nref = FIELD_GET(MCTC_INFO_NREF, val);
 	if (mctc->nref) {
@@ -1283,6 +1603,11 @@ static int mctc_probe(struct platform_device *pdev)
 		if (ret)
 			return ret;
 	}
+	/* The output's channel timestamps every edge (it arms the next). */
+	if (mctc->pout_ch >= 0 &&
+	    (mctc_read(mctc, MCTC_DIVMASK) & BIT(mctc->pout_ch)) &&
+	    resource_size(res) > MCTC_DIV(mctc->pout_ch))
+		mctc_write(mctc, MCTC_DIV(mctc->pout_ch), 0);
 
 	/* A lock lost since the last switch would make mctc_failed() refuse. */
 	ret = readl_poll_timeout(mctc->base + MCTC_STATUS, val,
@@ -1339,6 +1664,9 @@ static int mctc_probe(struct platform_device *pdev)
 	ret = devm_add_action_or_reset(dev, mctc_irq_disable, mctc);
 	if (ret)
 		return ret;
+	spin_lock_irqsave(&mctc->lock, flags);
+	mctc->ready = true;
+	spin_unlock_irqrestore(&mctc->lock, flags);
 
 	/* Stopped before anything above is undone (devm runs in reverse). */
 	INIT_DELAYED_WORK(&mctc->check, mctc_check_work);
@@ -1353,8 +1681,21 @@ static int mctc_probe(struct platform_device *pdev)
 		 mctc->fifo_depth, freq);
 	if (mctc->pout_ch >= 0)
 		dev_info(dev, "periodic output, on channel %d\n", mctc->pout_ch);
+	platform_set_drvdata(pdev, mctc);
 
 	return 0;
+}
+
+/* Nothing may come out of the output, or interrupt, after this (kexec). */
+static void mctc_shutdown(struct platform_device *pdev)
+{
+	struct mctc *mctc = platform_get_drvdata(pdev);
+
+	if (!mctc)
+		return;
+	cancel_delayed_work_sync(&mctc->check);
+	mctc_irq_disable(mctc);
+	mctc_disable_channels(mctc);
 }
 
 static const struct of_device_id mctc_of_match[] = {
@@ -1365,6 +1706,7 @@ MODULE_DEVICE_TABLE(of, mctc_of_match);
 
 static struct platform_driver mctc_driver = {
 	.probe = mctc_probe,
+	.shutdown = mctc_shutdown,
 	.driver = {
 		.name = "ptp-jclark-mctc",
 		.of_match_table = mctc_of_match,
