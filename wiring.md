@@ -35,8 +35,8 @@ channel n.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| **10 MHz in** (timing board SMA), channel 16 | 1 | 2 | fake ground |
-| **10 MHz in** (timing board TCXO), channel 17 | 3 | 4 | fake ground |
+| **10 MHz in** (external input), channel 16 | 1 | 2 | fake ground |
+| **10 MHz in** (oscillator input), channel 17 | 3 | 4 | fake ground |
 | fake ground | 5 | 6 | **PPS out**: the Ethernet PHC's periodic output (also channel 20, inside the FPGA) |
 | free | 7 | 8 | UART TX, `/dev/ttyS1` |
 | free | 9 | 10 | UART RX, `/dev/ttyS1` |
@@ -60,8 +60,8 @@ channel n.
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
-| **10 MHz in** (timing board SMA), channel 18 | 1 | 2 | fake ground |
-| **10 MHz in** (timing board TCXO), channel 19 | 3 | 4 | fake ground |
+| **10 MHz in** (external input), channel 18 | 1 | 2 | fake ground |
+| **10 MHz in** (oscillator input), channel 19 | 3 | 4 | fake ground |
 | fake ground | 5 | 6 | **PPS out**: the MCTC's periodic output (also channel 21, inside the FPGA) |
 | free | 7 | 8 | UART TX, `/dev/ttyS3` |
 | free | 9 | 10 | UART RX, `/dev/ttyS3` |
@@ -87,10 +87,13 @@ What the words mean:
   beside it, which matters for fast edges on a ribbon cable or on separate jumper wires. It
   is not a supply ground: take a receiver's supply current through pin 12 or 30. Connecting
   a fake ground to ground is harmless; never connect one to a supply.
-- **10 MHz in**: pins 1 and 3 of each header are the base's 10 MHz inputs, which take the
-  timing board's signals, its SMA input on pin 1 and its TCXO on pin 3; pins 2 and 4, facing
-  them, are returns the base drives low. They are inputs only, with weak pull-ups, so
-  nothing toggles there without a board. Each can be the reference of the MCTC's counter
+- **10 MHz in**: pins 1 and 3 of each header are the base's 10 MHz inputs, for a 10 MHz
+  signal at 3.3 V logic levels with a duty cycle near 50%; pins 2 and 4, facing them, are
+  returns the base drives low. Pin 3 is meant for an oscillator that runs whenever it is
+  fitted (the driver uses one by default if it finds it), pin 1 for an external reference
+  that may come and go. They are inputs only, with weak pull-ups, so nothing toggles there
+  with nothing connected, and nothing needs to be: the counter then runs from the board's
+  own oscillator. Each can be the reference of the MCTC's counter
   clock, and each is an MCTC channel that timestamps every Nth edge (once a second by
   default), not every edge. See "The clocks" in [how-it-works.md](how-it-works.md). The
   base can also run the Ethernet PHC from one of them, if asked (install.md, "The Ethernet
@@ -112,7 +115,7 @@ stays as it is.
 | 0 | JP1 pin 14 | Shared with the Ethernet PHC's timestamp input (its `extts` channel 1), so one PPS wired here is timestamped by both clocks |
 | 1 to 7 | JP1 pins 16, 18, 20, 22, 24, 26, 28 | |
 | 8 to 15 | JP2 pins 14, 16, 18, 20, 22, 24, 26, 28 | |
-| 16, 17 | JP1 pins 1, 3 | The timing board's 10 MHz inputs (SMA, TCXO): every Nth edge, once a second by default |
+| 16, 17 | JP1 pins 1, 3 | The 10 MHz inputs (external, oscillator): every Nth edge, once a second by default |
 | 18, 19 | JP2 pins 1, 3 | The same on JP2 |
 | 20 | none | Internal: the Ethernet PHC's periodic output, as it leaves for JP1 pin 6 |
 | 21 | none | Internal: the MCTC's periodic output, as it leaves for JP2 pin 6 |
@@ -154,8 +157,7 @@ the PPS lines when that connection is poor.
 
 ## The PPS outputs
 
-Pin 6 of each header is an output, with a fake ground on pin 5 beside it; on a timing board
-it is the PPS-out SMA.
+Pin 6 of each header is an output, with a fake ground on pin 5 beside it.
 
 - **JP1 pin 6** is the Ethernet PHC's periodic output, as on the base core.
 - **JP2 pin 6** is the MCTC's periodic output: a pulse at times of the MCTC's clock, set

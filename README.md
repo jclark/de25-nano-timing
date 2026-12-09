@@ -3,17 +3,18 @@
 This repository adds timing hardware to the
 [Terasic DE25-Nano](https://www.terasic.com.tw/) (Altera Agilex 5 SoC FPGA) running
 [de25-nano-debian](https://github.com/jclark/de25-nano-debian). It is an FPGA core image,
-`timing`, and a Linux driver:
+`timing`, and a Linux driver. It needs nothing but the DE25-Nano itself: everything below is
+on the board's own header pins, and with nothing connected to them the clock still runs.
 
 - **16 timestamping inputs** on the two 40-pin GPIO headers. A rising edge on any of them
   is timestamped against one free-running counter, in units of 625 ps.
 - **A periodic output** (a PPS, or any period from 1 ms) on JP2 pin 6, at times of the
   MCTC's clock, with the pulse width of your choice. It and the Ethernet PHC's periodic
   output (JP1 pin 6) are also timestamped inside the FPGA, on two internal channels.
-- **The timing board's 10 MHz inputs** (a TCXO and an SMA input on each board): the
-  counter's clock can run from any of them, and each is a channel of its own that
-  timestamps every Nth edge. (The base can also run the Ethernet PHC from one: a setting of
-  its own, `de25-fpga set eth0-clock`.)
+- **Four 10 MHz inputs**, on pins 1 and 3 of each header: the counter's clock can run from
+  any of them, in place of the board's own oscillator, and each is a channel of its own
+  that timestamps every Nth edge. (The base can also run the Ethernet PHC from one: a
+  setting of its own, `de25-fpga set eth0-clock`.)
 - **A PTP hardware clock** (`/dev/ptpN`, "jclark MCTC") with no network interface. Each
   input is an external timestamp (`extts`) channel and the output a periodic output
   (`perout`), so chrony, SatPulse, `ts2phc` and `testptp` use it as they use any PHC.

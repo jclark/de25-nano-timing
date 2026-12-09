@@ -64,7 +64,7 @@ and devices (what a connector or an output is called on the board) are in neithe
 registers nor the driver: DPLL's label fields would come from the device tree.
 
 What the reference implementation has today, in these terms: five references (the board's 50
-MHz divided by 5, and on each timing board a TCXO and an SMA input), described by REFINFO,
+MHz divided by 5, and on each header an oscillator input and an external input), described by REFINFO,
 REFFREQ and REFOK; and one PLL, the counter's, chosen by software (CLKSEL, STATUS). eth0's
 PLL, which takes the same header pins, is the base's, not the MCTC's (since 2026-12-07), so
 it is not part of this interface.
@@ -82,7 +82,7 @@ it is not part of this interface.
 - **The description in the interface**: its layout (a list of PLLs and references in
   place of fixed registers), and whether to include a measured frequency offset per
   reference (the dividers' channels measure each input against the counter).
-- **Pin types**: the kinds the interface offers, and their DPLL types (whether a TCXO on
-  a plug-in board is an internal oscillator or an external input).
+- **Pin types**: the kinds the interface offers, and their DPLL types (whether an oscillator on
+  a header pin is an internal oscillator or an external input).
 - **The sysfs alternative**, as `ptp_ocp` had before DPLL: whether to offer it at all.
 - Which kernel versions to support: DPLL needs v6.7 or later.

@@ -102,20 +102,6 @@ sites (`fpga/assignments.qsf`, and in the base), and `fpga/check.py` fails a bui
 are anywhere else. A middle block's PLL should still work from a clock pin of its own block
 (not tried).
 
-## The timing board
-
-r0.3, one per header, the same pins on both:
-
-- a 10 MHz TCXO on pin 3, always running: ±0.1 ppm, with its control voltage fixed, so its
-  offset of up to about 1 ppm is corrected in the servo;
-- an SMA 10 MHz input on pin 1, through a comparator that drives the pin whether or not
-  anything is connected;
-- a TMP117 temperature sensor beside the TCXO, at 0x48 on the header's I2C (pins 36, 38);
-- a PPS-out SMA on pin 6.
-
-Pins 1 and 3 must never be outputs. A TCXO-driven PHC gives much better holdover than the
-board's 50 MHz.
-
 ## The periodic output
 
 Other clocks' periodic outputs are of three kinds, and the kind decides whether the output
@@ -159,7 +145,7 @@ driver's. So the standard request's options (duty cycle, phase) cost no logic.
 "Time interval counter" undersells it, though it can be used as one: it is a clock with many
 timestamping inputs and a hardware cross-timestamp, fed from selectable frequency
 references. That clock is the multi-channel timestamping clock, MCTC. The repository is
-`de25-nano-timing`, matching the timing board, and the core is `timing` (`de25-fpga select
+`de25-nano-timing`, and the core is `timing` (`de25-fpga select
 timing`, package `de25-nano-core-timing`). Inside the design the timestamping unit is the
 timestamper, `ts` (not `timing`, which in Quartus means timing analysis).
 

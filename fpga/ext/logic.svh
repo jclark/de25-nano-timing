@@ -27,8 +27,8 @@ assign hub_cnt     = ts_cnt;
 
 // Clock control, on the board's 50 MHz: the 10 MHz reference of the counter's PLL.
 // References: 0 the 50 MHz divided by 5; 1 JP1 pin 1; 2 JP1 pin 3; 3 JP2 pin 1; 4 JP2 pin 3
-// (the base's 10 MHz input ports; on a timing board, pin 1 is its SMA input and pin 3 its
-// TCXO). Held in reset by the base's system reset, which is low until the device has entered
+// (the base's 10 MHz input ports; pin 1 is called an external input and pin 3 an oscillator
+// input: REF_INFO below). Held in reset by the base's system reset, which is low until the device has entered
 // user mode. (eth0's PTP clock from a header pin is the base's, not this design's.)
 tsclk #(.NREF(4)) u_tsclk (
     .clk50       (ts_clk50),
@@ -59,7 +59,7 @@ tsclk #(.NREF(4)) u_tsclk (
     assign jp2_gnd = '0;
     ts #(.NCH(22), .FREQ_HZ(1_600_000_000), .INTERNAL(32'h0030_0000),
          .CAP_B(32'h002c_ff00),           // JP2's channels sampled apart: placement regions in assignments.qsf
-         .NREF(4), .REF_INFO(32'h9352_9150), // references 1-4: channels 16-19; SMA, TCXO, SMA, TCXO
+         .NREF(4), .REF_INFO(32'h9352_9150), // references 1-4: channels 16-19; external, oscillator, external, oscillator
          .PRESCALE(32'h000f_0000), .PEROUT_CH(21)) u_ts (
         .clk_s             (sys_clk_100),
         .rst_s_n           (sys_clk_100_reset_n),

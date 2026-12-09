@@ -1,6 +1,6 @@
 # The PPS outputs
 
-Each timing board has a PPS-out SMA on header pin 6, so with two boards there are two.
+Pin 6 of each header is a PPS output.
 
 - **JP1 pin 6** carries eth0's PHC's periodic output: EMAC0's PPS, controlled through
   eth0's PHC's standard periodic-output (perout) interface. The pin is the base design's, not

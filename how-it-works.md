@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
   pins(["16 header pins, 4 10 MHz inputs<br/>and the two PPS outputs"]) --> s["Samplers<br/>4 per channel"]
-  refs(["10 MHz: a TCXO, an SMA input,<br/>or the board's 50 MHz / 5"]) --> pll
+  refs(["10 MHz: a header pin,<br/>or the board's 50 MHz / 5"]) --> pll
   pll["PLL<br/>400 MHz"] --> s
   pll --> c["64-bit counter"]
   s --> t["Timestamp<br/>per channel"]
@@ -21,8 +21,8 @@ flowchart LR
 ```
 
 One 64-bit counter runs freely on a 400 MHz clock, made by a PLL in the FPGA from a 10 MHz
-reference: a timing board's TCXO or SMA input, or the board's 50 MHz oscillator divided by
-5 (see "The clocks" below). It starts at zero when the core image is loaded and is never
+reference: the board's 50 MHz oscillator divided by 5, or a 10 MHz signal on one of four
+header pins (see "The clocks" below). It starts at zero when the core image is loaded and is never
 written. A rising edge on an input copies the counter into that channel's timestamp
 register; the timestamps go through a FIFO to registers that the SoC reads, with an
 interrupt while the FIFO holds anything.
@@ -82,17 +82,13 @@ driver, not compiled in. Until then, treat differences between two channels as g
 about a nanosecond, and differences between timestamps on one channel as good to a few
 hundred picoseconds, plus the noise of the signals themselves.
 
-The counter's rate is its reference's: the board's 50 MHz oscillator is a few parts per
-million from nominal and moves with temperature; a timing board's TCXO is within about
-1 ppm and far steadier. Either way the clock is compared with a reference (a GNSS PPS on
-one channel), and the cross-timestamp below matters.
-
 ## The clocks
 
-Pins 1 and 3 of each header are the timing board's 10 MHz inputs: pin 1 its SMA input
-(through a comparator that drives the pin whether or not anything is connected), pin 3 its
-TCXO. They are the references 1 to 4 of `fpga/src/tsclk.sv`: JP1 pin 1, JP1 pin 3, JP2
-pin 1, JP2 pin 3. Reference 0 is the board's 50 MHz divided by 5.
+Pins 1 and 3 of each header are 10 MHz inputs. The design gives them two kinds (REFINFO):
+pin 1 is an external input, for a reference that may come and go; pin 3 is an oscillator
+input, for an oscillator that runs whenever it is fitted. They are the references 1 to 4 of
+`fpga/src/tsclk.sv`: JP1 pin 1, JP1 pin 3, JP2 pin 1, JP2 pin 3. Reference 0 is the board's
+50 MHz divided by 5, which is always there: nothing need be connected to any of the pins.
 
 None of these pins reaches a PLL directly (pin 3 has no route to any PLL; JP1 pin 1's only
 PLL is the base's system PLL), so the counter's PLL takes its reference through a clock mux
@@ -114,8 +110,8 @@ about 20 us without a break; a lock that comes and goes counts as none. Waiting 
 together have 10 ms; then the attempt has failed.
 
 The counter's PLL takes one of them. It starts on reference 0. The driver chooses its
-reference once, when it loads, before it registers the clock: by default the first timing
-board TCXO that is present, else reference 0 (module parameter `clock`). A switch holds the
+reference once, when it loads, before it registers the clock: by default the first
+oscillator input that is present, else reference 0 (module parameter `clock`). A switch holds the
 PLL in reset while the mux changes, so the counter clock stops for a moment and then runs at
 the same rate from the new reference. A reference that is not present is refused at once;
 one that does not lock is followed by a try on reference 0; if even that does not lock, the
@@ -270,7 +266,7 @@ all of it MDIO.
 
 With the counter on reference 0, the MCTC's counter and the SoC's system counter run from
 the same 50 MHz oscillator, so their difference stays constant: successive cross-timestamps
-agree to a count or two. On a TCXO or an external input their rates differ, and the
+agree to a count or two. On a 10 MHz input their rates differ, and the
 cross-timestamp measures that, as it should.
 
 Because this does not go through the Ethernet PHC's own timestamp input, it works while
@@ -304,8 +300,8 @@ It reads the number of channels, the internal channels and the units from `INFO`
 `INTERNAL` and `FREQ`. The delay of 17 units is a constant in the driver.
 
 Before registering the clock it waits for the references to have been measured, chooses
-the counter's reference (module parameter `clock`: -1, the default, the first timing board
-TCXO present, else 0; or 0 to 4; a reference that cannot be used gives 0; if even 0
+the counter's reference (module parameter `clock`: -1, the default, the first oscillator
+input present, else 0; or 0 to 4; a reference that cannot be used gives 0; if even 0
 does not lock, the driver does not load), sets the dividers of the reference channels
 (`ref_rate`, timestamps a second: 1 to 1000, dividing 10 MHz exactly; default 1, and 1 in
 place of any other value), and logs which reference the counter is on.

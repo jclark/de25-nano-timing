@@ -7,7 +7,7 @@ needs substantial thought.
 
 - **How to describe what this is.** It can be used as a time interval counter, but it is
   more than that: a clock with many timestamping inputs and a hardware cross-timestamp,
-  and with the timing board's TCXOs, several clocks.
+  and with its 10 MHz inputs, a clock that can run from a better oscillator.
 - **What documentation a public reader needs**, and so which pages to write or rewrite.
 
 ## To do

@@ -27,9 +27,9 @@
  *
  * The counter's clock comes from a PLL whose reference the hardware can switch
  * (NREF in INFO): reference 0, the board's own oscillator, or a 10 MHz input
- * (a timing board's TCXO or SMA input). The driver chooses it once, at probe,
- * before the clock is registered (module parameter "clock"); the rate is the
- * same whatever the reference. Each 10 MHz input is also a channel with a
+ * (of one of two kinds: for an oscillator, or for an external reference). The
+ * driver chooses it once, at probe, before the clock is registered (module
+ * parameter "clock"); the rate is the same whatever the reference. Each 10 MHz input is also a channel with a
  * divider, which timestamps every Nth edge (module parameter "ref_rate").
  *
  * If the counter's clock fails after that (its PLL loses its lock, or a
@@ -185,7 +185,7 @@
 static int clock = -1;
 module_param(clock, int, 0444);
 MODULE_PARM_DESC(clock,
-	"Reference of the counter's clock, chosen at probe: -1 (default) the first timing board oscillator (TCXO) present, else 0; 0 the board's own oscillator; 1-4 a 10 MHz input (if it cannot be used: 0)");
+	"Reference of the counter's clock, chosen at probe: -1 (default) the first oscillator input present, else 0; 0 the board's own oscillator; 1-4 a 10 MHz input (if it cannot be used: 0)");
 
 static unsigned int ref_rate = 1;
 module_param(ref_rate, uint, 0444);
@@ -1069,7 +1069,7 @@ static const char *mctc_ref_kind(u32 refinfo, unsigned int k)
 		return "input";
 	switch (FIELD_GET(MCTC_REFINFO_KIND, refinfo >> (8 * (k - 1)))) {
 	case MCTC_REF_OSCILLATOR:
-		return "timing board oscillator";
+		return "oscillator input";
 	case MCTC_REF_EXTERNAL:
 		return "external input";
 	default:

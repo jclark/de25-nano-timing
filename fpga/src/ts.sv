@@ -90,7 +90,7 @@
 //   0x40+4k MISSED[k] ro  missed-edge counts of channels 4k..4k+3, 8 bits each, lowest channel
 //                      in [7:0], wrapping
 //   0x60 REFINFO   ro  byte k-1 for reference k: [4:0] the channel it is on, [7:6] its kind
-//                      (1: an external input, 2: an oscillator on a timing board); 0: none
+//                      (1: an external input, 2: an oscillator input); 0: none
 //   0x64 REFFREQ   ro  the references' nominal frequency in Hz (10000000)
 //   0x68 DIVMASK   ro  bit n: channel n has a divider (PRESCALE)
 //   0x6C PEROUT    rw  the periodic output (reads 0 if there is none). Write: [0] ARM (1: arm,
