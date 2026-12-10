@@ -22,11 +22,9 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
     against the 10 ms limit, the 400 MHz while relocking.
 - **Testing the existing PPS inputs**: only channel 0 has been tried.
 - **Testing the periodic output** (JP2 pin 6), on a board:
-  - a 1 Hz output with `testptp`, with no channel enabled; then its edges on an input
-    through a jumper, at whole seconds of the clock plus the delay of the pin, the jumper
-    and the input; other periods down to 1 ms, pulse widths, a phase;
-  - at 1 Hz and at 1 kHz: no "not armed" and no skipped edges in `dmesg`, and at 1 kHz the
-    inputs' events unaffected;
+  - periods between 1 s and 1 ms, and pulse widths (1 Hz and 1 kHz, a 100 ms pulse and a
+    phase have been tried, through a jumper to an input);
+  - the output at 1 kHz with the inputs busy: no event missed that would not be otherwise;
   - while a servo steers the clock (rate changes every second) and across a step of the
     clock: every edge within the grid of the time asked for, none missing, none doubled;
   - a start time in the past; the request repeated with other values while running; off;
