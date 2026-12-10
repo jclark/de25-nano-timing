@@ -7,16 +7,17 @@
  * The MCTC is a free-running 64-bit counter, whose rate the FREQ register gives,
  * and a number of input channels. A rising edge on an enabled channel puts the
  * counter value and the channel number into a FIFO, and a level interrupt is
- * high while the FIFO holds an event. Each channel is an external timestamp
+ * high while the FIFO holds an event (or the periodic output's own interrupt
+ * is pending). Each channel is an external timestamp
  * (extts) channel of the clock. There is no network interface.
  *
  * The MCTC may have one periodic output (PEROUT): a register on the counter's
  * clock that goes high when the counter reaches a target the driver has
  * written, once for each time it is armed, and low a written width later. The
  * driver computes every rising edge's target from the clock's time (never from
- * the edge before), arms it, and arms the next when that one has begun. The
- * output is also a channel, which timestamps its rising edges: its event is
- * the interrupt at which the next edge is armed. A change of the clock's rate
+ * the edge before), arms it, and arms the next when that one has begun: a
+ * pulse's beginning sets PEND in PEROUT, which raises the interrupt while IE
+ * is set, and no channel or FIFO entry is used. A change of the clock's rate
  * or time programs the pending edge again.
  *
  * The time of the clock is kept in software as an anchor (a counter value and
@@ -127,8 +128,14 @@
 #define MCTC_PEROUT_BUSY		BIT(2)	/* disarmed; the counter side has yet to follow */
 #define MCTC_PEROUT_FIRED	BIT(3)	/* a pulse has begun since ARM was set */
 #define MCTC_PEROUT_LEVEL	BIT(4)
+#define MCTC_PEROUT_IE		BIT(5)	/* a pulse's beginning raises the interrupt */
+/* A pulse has begun. A write of 1 clears it, and does nothing else. */
+#define MCTC_PEROUT_PEND	BIT(6)
+/* 0. Not 0: an older design, whose output was a channel and had no interrupt. */
 #define MCTC_PEROUT_CHAN		GENMASK(12, 8)
-#define MCTC_PEROUT_ZERO		(GENMASK(30, 24) | GENMASK(15, 13) | GENMASK(7, 5))
+#define MCTC_PEROUT_ZERO		(GENMASK(30, 24) | GENMASK(15, 13) | BIT(7))
+/* What the driver writes while the output is on, besides ARM. */
+#define MCTC_PEROUT_ON		(MCTC_PEROUT_EN | MCTC_PEROUT_IE)
 #define MCTC_PEROUT_PRESENT	BIT(31)
 #define MCTC_EVT_VALID		BIT(31)
 #define MCTC_EVT_CHAN		GENMASK(7, 0)
@@ -241,7 +248,7 @@ struct mctc {
 	 * first time after it that is phase past a multiple of the period,
 	 * and every period from then on.
 	 */
-	int pout_ch;		/* its channel; -1: no output */
+	bool has_pout;		/* there is one */
 	bool pout_on;
 	u64 pout_period;	/* ns */
 	u64 pout_width;		/* ns */
@@ -284,37 +291,23 @@ static void mctc_mark_bad(struct mctc *mctc, const char *why)
 	mctc->enabled = 0;
 	mctc->pout_on = false;
 	mctc_write(mctc, MCTC_ENABLE, 0);
-	if (mctc->pout_ch >= 0)
+	if (mctc->has_pout)
 		mctc_write(mctc, MCTC_PEROUT, 0);
 }
 
 /*
- * Called with mctc->lock held. The periodic output's channel is enabled while
- * the output is on, whether or not anyone has asked for its timestamps.
- */
-static void mctc_write_enable(struct mctc *mctc)
-{
-	u32 en = mctc->enabled;
-
-	if (mctc->pout_on)
-		en |= BIT(mctc->pout_ch);
-	mctc_write(mctc, MCTC_ENABLE, en);
-}
-
-/*
- * Called with mctc->lock held. Turn the output off, and its channel unless its
- * timestamps were asked for.
+ * Called with mctc->lock held. Turn the output off, and its interrupt (with EN
+ * clear, PEND is clear too).
  */
 static void mctc_pout_off(struct mctc *mctc)
 {
-	if (mctc->pout_ch < 0)
+	if (!mctc->has_pout)
 		return;
 	mctc->pout_on = false;
 	mctc->pout_next = 0;
 	if (mctc->bad)
 		return;
 	mctc_write(mctc, MCTC_PEROUT, 0);
-	mctc_write_enable(mctc);
 }
 
 /*
@@ -411,7 +404,7 @@ static int mctc_pout_disarm(struct mctc *mctc, u32 *st)
 	u32 val;
 
 	if (mctc_read(mctc, MCTC_PEROUT) & MCTC_PEROUT_ARM)
-		mctc_write(mctc, MCTC_PEROUT, MCTC_PEROUT_EN);
+		mctc_write(mctc, MCTC_PEROUT, MCTC_PEROUT_ON);
 	if (readl_poll_timeout_atomic(mctc->base + MCTC_PEROUT, val,
 				      !(val & MCTC_PEROUT_BUSY), 1, 200)) {
 		mctc_write(mctc, MCTC_PEROUT, 0);
@@ -521,7 +514,7 @@ static int mctc_pout_arm(struct mctc *mctc, u64 now, bool restart)
 	mctc_write(mctc, MCTC_PEROUT_T_HI, upper_32_bits(cyc));
 	mctc_write(mctc, MCTC_PEROUT_W_LO, lower_32_bits(mctc->pout_wcyc));
 	mctc_write(mctc, MCTC_PEROUT_W_HI, upper_32_bits(mctc->pout_wcyc));
-	writel(MCTC_PEROUT_EN | MCTC_PEROUT_ARM, mctc->base + MCTC_PEROUT);
+	writel(MCTC_PEROUT_ON | MCTC_PEROUT_ARM, mctc->base + MCTC_PEROUT);
 	st = mctc_read(mctc, MCTC_PEROUT);
 	if (!(st & (MCTC_PEROUT_ARM | MCTC_PEROUT_FIRED))) {
 		dev_warn_ratelimited(mctc->dev,
@@ -612,10 +605,10 @@ static int mctc_pout_changed(struct mctc *mctc, u64 now, bool stepped)
 }
 
 /*
- * Called with mctc->lock held: on an interrupt (late: false), and once a second
- * (late: true). If the edge that was armed has begun, arm the next. Going by
- * the hardware's state, not by the output's event, means that a lost event
- * cannot stop the output. Once a second, also catch an edge armed too late to
+ * Called with mctc->lock held: on the output's interrupt (late: false), and
+ * once a second (late: true). If the edge that was armed has begun, arm the
+ * next. Going by the hardware's state (ARM), not by the interrupt, means that
+ * the once-a-second call alone keeps the output going. Once a second, also catch an edge armed too late to
  * fire (its target already passed), which would otherwise stay armed for good.
  */
 static void mctc_pout_service(struct mctc *mctc, bool late)
@@ -846,8 +839,7 @@ static int mctc_pout_enable(struct mctc *mctc, struct ptp_perout_request *rq,
 	mctc->pout_on = true;
 	mctc->pout_next = 0;
 	mctc->pout_fall = 0;
-	mctc_write_enable(mctc);
-	mctc_write(mctc, MCTC_PEROUT, MCTC_PEROUT_EN);
+	mctc_write(mctc, MCTC_PEROUT, MCTC_PEROUT_ON);
 	ret = mctc_pout_program(mctc, now, true);
 	if (ret)	/* Off, rather than running a schedule that was not asked for. */
 		mctc_pout_stop(mctc, ret);
@@ -871,7 +863,7 @@ static int mctc_enable(struct ptp_clock_info *info,
 	u32 missed;
 	u64 now;
 
-	if (rq->type == PTP_CLK_REQ_PEROUT && mctc->pout_ch >= 0)
+	if (rq->type == PTP_CLK_REQ_PEROUT && mctc->has_pout)
 		return mctc_pout_enable(mctc, &rq->perout, on);
 	if (rq->type != PTP_CLK_REQ_EXTTS)
 		return -EOPNOTSUPP;
@@ -892,9 +884,8 @@ static int mctc_enable(struct ptp_clock_info *info,
 	if (on && !(mctc->enabled & BIT(ch))) {
 		/*
 		 * Count only the edges missed from now on, and report only the
-		 * edges from now on: the channel may be enabled already (the
-		 * periodic output's), or have events from an earlier enable
-		 * still in the FIFO. The count is read first, so that an edge
+		 * edges from now on: the channel may have events from an
+		 * earlier enable still in the FIFO. The count is read first, so that an edge
 		 * missed between the two is counted, not absorbed.
 		 */
 		missed = mctc_read(mctc, MCTC_MISSED(ch / 4));
@@ -909,7 +900,7 @@ static int mctc_enable(struct ptp_clock_info *info,
 	} else if (!on) {
 		mctc->enabled &= ~BIT(ch);
 	}
-	mctc_write_enable(mctc);
+	mctc_write(mctc, MCTC_ENABLE, mctc->enabled);
 	spin_unlock_irqrestore(&mctc->lock, flags);
 
 	return 0;
@@ -942,11 +933,28 @@ static void mctc_check_missed(struct mctc *mctc)
 	}
 }
 
+/*
+ * Called with mctc->lock held, from the interrupt handler. The periodic
+ * output's interrupt: a pulse has begun. PEND is cleared before the next edge
+ * is armed, so that a pulse that begins meanwhile interrupts again; the write
+ * clears PEND and changes nothing else, whether or not the output is armed.
+ */
+static bool mctc_pout_irq(struct mctc *mctc)
+{
+	if (!mctc->has_pout ||
+	    !(mctc_read(mctc, MCTC_PEROUT) & MCTC_PEROUT_PEND))
+		return false;
+	mctc_write(mctc, MCTC_PEROUT, MCTC_PEROUT_PEND);
+	mctc_pout_service(mctc, false);
+	return true;
+}
+
 static irqreturn_t mctc_irq(int irq, void *data)
 {
 	struct ptp_clock_event event = { .type = PTP_CLOCK_EXTTS };
 	struct mctc *mctc = data;
 	irqreturn_t ret = IRQ_NONE;
+	bool events = false;
 	unsigned int i, ch;
 	u32 evt, lo, hi;
 	u64 cyc;
@@ -960,10 +968,11 @@ static irqreturn_t mctc_irq(int irq, void *data)
 	 * Arm the output's next edge before the drain as well as after it: a
 	 * long drain must not delay it past the margin.
 	 */
-	mctc_pout_service(mctc, false);
+	if (mctc_pout_irq(mctc))
+		ret = IRQ_HANDLED;
 
 	/*
-	 * The line is high while the FIFO holds an event, and goes low once
+	 * The line is also high while the FIFO holds an event, until
 	 * EVT has been read with the FIFO empty. Bound the loop in case the
 	 * bus returns nonsense.
 	 */
@@ -971,14 +980,11 @@ static irqreturn_t mctc_irq(int irq, void *data)
 		evt = mctc_read(mctc, MCTC_EVT);
 		if (!(evt & MCTC_EVT_VALID))
 			break;
-		ret = IRQ_HANDLED;
+		events = true;
 		lo = mctc_read(mctc, MCTC_EVT_LO);
 		hi = mctc_read(mctc, MCTC_EVT_HI);
 
 		ch = FIELD_GET(MCTC_EVT_CHAN, evt);
-		/* The output's edge has begun: arm the next before going on. */
-		if (ch == mctc->pout_ch)
-			mctc_pout_service(mctc, false);
 		/* An event from a channel just disabled, or on a failed clock. */
 		if (ch >= mctc->nch || !(mctc->enabled & BIT(ch)) || mctc->bad)
 			continue;
@@ -991,14 +997,9 @@ static irqreturn_t mctc_irq(int irq, void *data)
 		ptp_clock_event(mctc->ptp, &event);
 	}
 
-	/*
-	 * The output's own event reaches the FIFO through the channel's
-	 * samplers and a synchroniser to the system clock; ARM is cleared from
-	 * the same edge through a synchroniser alone. So once the event has
-	 * been read, ARM reads clear.
-	 */
-	if (ret == IRQ_HANDLED) {
-		mctc_pout_service(mctc, false);
+	if (events) {
+		ret = IRQ_HANDLED;
+		mctc_pout_irq(mctc);
 		mctc_check_missed(mctc);
 	}
 
@@ -1329,7 +1330,7 @@ static void mctc_disable_channels(struct mctc *mctc)
 	mctc->enabled = 0;
 	mctc->pout_on = false;
 	mctc_write(mctc, MCTC_ENABLE, 0);
-	if (mctc->pout_ch >= 0)
+	if (mctc->has_pout)
 		mctc_write(mctc, MCTC_PEROUT, 0);
 	spin_unlock_irqrestore(&mctc->lock, flags);
 }
@@ -1577,13 +1578,16 @@ static int mctc_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -ENODEV, "FREQ is 0\n");
 	mctc->freq = freq;
 
-	/* The periodic output, if there is one, and its channel. */
-	mctc->pout_ch = -1;
+	/*
+	 * The periodic output, if there is one. An older design's, which was
+	 * also a channel (and says which), has no interrupt of its own: it is
+	 * turned off and not used.
+	 */
 	val = resource_size(res) > MCTC_PEROUT_W_HI ?
 	      mctc_read(mctc, MCTC_PEROUT) : 0;
 	pout = (val & MCTC_PEROUT_PRESENT) && !(val & MCTC_PEROUT_ZERO);
-	if (pout && FIELD_GET(MCTC_PEROUT_CHAN, val) < mctc->nch) {
-		mctc->pout_ch = FIELD_GET(MCTC_PEROUT_CHAN, val);
+	if (pout && !FIELD_GET(MCTC_PEROUT_CHAN, val)) {
+		mctc->has_pout = true;
 		mctc->info.n_per_out = 1;
 		mctc->info.supported_perout_flags = PTP_PEROUT_DUTY_CYCLE |
 						    PTP_PEROUT_PHASE;
@@ -1594,8 +1598,9 @@ static int mctc_probe(struct platform_device *pdev)
 	mctc_write(mctc, MCTC_ENABLE, 0);
 	if (pout)
 		mctc_write(mctc, MCTC_PEROUT, 0);
-	if ((val & MCTC_PEROUT_PRESENT) && mctc->pout_ch < 0)
-		dev_warn(dev, "PEROUT %#x: periodic output not used\n", val);
+	if ((val & MCTC_PEROUT_PRESENT) && !mctc->has_pout)
+		dev_warn(dev, "PEROUT %#x: periodic output not used%s\n", val,
+			 pout ? " (an older design's, without its own interrupt)" : "");
 	val = mctc_read(mctc, MCTC_INFO);
 	mctc->nref = FIELD_GET(MCTC_INFO_NREF, val);
 	if (mctc->nref) {
@@ -1603,11 +1608,6 @@ static int mctc_probe(struct platform_device *pdev)
 		if (ret)
 			return ret;
 	}
-	/* The output's channel timestamps every edge (it arms the next). */
-	if (mctc->pout_ch >= 0 &&
-	    (mctc_read(mctc, MCTC_DIVMASK) & BIT(mctc->pout_ch)) &&
-	    resource_size(res) > MCTC_DIV(mctc->pout_ch))
-		mctc_write(mctc, MCTC_DIV(mctc->pout_ch), 0);
 
 	/* A lock lost since the last switch would make mctc_failed() refuse. */
 	ret = readl_poll_timeout(mctc->base + MCTC_STATUS, val,
@@ -1679,8 +1679,8 @@ static int mctc_probe(struct platform_device *pdev)
 		 "ptp%d: %u channels (internal %#x), FIFO %u, %u Hz\n",
 		 ptp_clock_index(mctc->ptp), mctc->nch, mctc->internal,
 		 mctc->fifo_depth, freq);
-	if (mctc->pout_ch >= 0)
-		dev_info(dev, "periodic output, on channel %d\n", mctc->pout_ch);
+	if (mctc->has_pout)
+		dev_info(dev, "one periodic output\n");
 	platform_set_drvdata(pdev, mctc);
 
 	return 0;

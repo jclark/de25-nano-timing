@@ -99,7 +99,15 @@ Periodic outputs on other PTP hardware clocks fall into three designs, and the c
 
 The MCTC uses the third design, with two additions over `mlx5`.
 First, any rate or time adjustment cancels and re-arms the pending edge (`mlx5` leaves it as armed, so an edge armed one second ahead is off by the full rate change times one second, or 10 us for a 10 ppm servo step).
-Second, channel 21 timestamps every rising edge of the output against the same counter as the inputs, so agreement between the output and the clock is measured directly rather than assumed.
+Second, the output is driven from the same counter that timestamps the inputs, so a jumper from the output to any input measures the agreement between the output and the clock directly rather than assuming it.
+
+The output has an interrupt of its own (`PEROUT`'s `IE` and `PEND`), at which the driver arms the next edge.
+An earlier design fed the output into an internal timestamp channel and used that channel's event as the interrupt, because the FIFO was the interrupt's only source.
+The driver never used the timestamp: it had computed the target, so it already knew the edge's time.
+The channel cost a FIFO entry and an interrupt for every pulse (the FIFO holds 64, shared with the inputs, and the output can make 1000 pulses a second), and what it gave programs was the target plus the delay from the output register to the channel's samplers, which is not the delay to the pin.
+`PEND` is separate from `FIRED` because `FIRED` is cleared only by arming again: a level interrupt on `FIRED` would stay high whenever the driver does not arm again (an edge skipped, or the output being turned off).
+A write that clears `PEND` changes nothing else in `PEROUT`, so the interrupt handler can clear it without knowing whether the output has been armed again meanwhile.
+Channel 20 is a different case and stays: it timestamps `eth0`'s PHC periodic output on the MCTC's counter, which ties the two clocks together in hardware.
 
 A countdown timer (load a count, fire at zero) was rejected even for a single edge, because it starts when the bus write arrives and turns bus latency into edge error.
 Comparing against a target counter value avoids bus latency completely.

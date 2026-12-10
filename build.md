@@ -92,7 +92,7 @@ fpga/sim/run-ts.sh
 ```
 
 This drives rising edges at random times on every channel and checks each timestamp to the quarter period, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
-It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and its timestamp on channel 21.
+It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
 It also tests arming while the previous pulse is high, cancellation, targets in the past and disabling the output.
 Make sure `run-ts.sh` passes after any change to `ts.sv`.
 

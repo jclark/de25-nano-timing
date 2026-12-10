@@ -64,7 +64,7 @@ Each row shows a facing pair of pins.
 |---|---|---|---|
 | 10 MHz in (external input), channel 18 | 1 | 2 | fake ground |
 | 10 MHz in (oscillator input), channel 19 | 3 | 4 | fake ground |
-| fake ground | 5 | 6 | PPS out: MCTC periodic output (also internal channel 21) |
+| fake ground | 5 | 6 | PPS out: MCTC periodic output |
 | free | 7 | 8 | UART TX, `/dev/ttyS3` |
 | free | 9 | 10 | UART RX, `/dev/ttyS3` |
 | **5 V** | 11 | 12 | **GND** |
@@ -122,7 +122,6 @@ Only rising edges are timestamped.
 | 16, 17 | JP1 pins 1, 3 | 10 MHz inputs (external, oscillator); timestamps every Nth edge, 1 Hz by default |
 | 18, 19 | JP2 pins 1, 3 | 10 MHz inputs (external, oscillator); timestamps every Nth edge, 1 Hz by default |
 | 20 | internal | `eth0`'s PHC periodic output, tapped inside the FPGA on its way to JP1 pin 6 |
-| 21 | internal | MCTC periodic output, tapped inside the FPGA on its way to JP2 pin 6 |
 
 ## Connecting a GNSS receiver
 
@@ -164,7 +163,8 @@ Pin 6 of each header is a periodic output, with a fake ground on pin 5 beside it
 ### Measuring outputs against inputs
 
 You can connect pin 6 of either header to any timestamping input pin with a jumper wire so the MCTC timestamps that output externally.
-Channels 20 and 21 timestamp the same two signals inside the FPGA, so the difference between the internal channel and the input channel is the combined delay of the output pin, the jumper wire and the input pin.
+For JP1 pin 6, channel 20 timestamps the same signal inside the FPGA, so the difference between the internal channel and the input channel is the combined delay of the output pin, the jumper wire and the input pin.
+For JP2 pin 6 there is no internal channel: the MCTC's periodic output rises at times of the MCTC clock that you chose (whole seconds, for a 1 Hz output with no phase), so the input channel's timestamp minus that time is the whole delay from the output register through the output pin, the jumper wire and the input pin.
 
 ## Limitations
 

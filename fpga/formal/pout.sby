@@ -2,7 +2,9 @@
 # Run: sby -f pout.sby
 #   bmc:   the properties hold on every run of DEPTH global clock steps
 #   cover: a pulse of the width written, two pulses, a pulse begun while the one before is
-#          high, a cancelled arming, a lost lock during a pulse, a switch while armed
+#          high, a cancelled arming, a lost lock during a pulse, a switch while armed, the
+#          output's interrupt with the FIFO empty, PEND set again as it is cleared, the
+#          interrupt from the FIFO alone
 [tasks]
 bmc
 cover

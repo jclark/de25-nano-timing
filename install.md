@@ -23,6 +23,9 @@ The `jclark-mctc-modules` package holds the `ptp_jclark_mctc` kernel module, bui
 Linux loads it at boot whenever the `timing` core is active.
 When you install a newer kernel, install the `jclark-mctc-modules` package built for that kernel at the same time.
 
+The two packages must match: core 0.10 or later goes with module 0.7 or later, and core 0.9 or earlier with module 0.6 or earlier.
+From core 0.10 the periodic output has an interrupt of its own instead of an internal channel, so a newer module does not use an older core's periodic output, and an older module does not run a newer core's correctly.
+
 After rebooting, check that everything came up:
 
 - `sudo de25-fpga status` should show `timing` as the active core.
@@ -32,8 +35,8 @@ After rebooting, check that everything came up:
 ```
 ptp-jclark-mctc 20011000.mctc: counter clock on reference 2 (oscillator input); 10 MHz inputs present 0x2
 ptp-jclark-mctc 20011000.mctc: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
-ptp-jclark-mctc 20011000.mctc: ptp0: 22 channels (internal 0x300000), FIFO 64, 1600000000 Hz
-ptp-jclark-mctc 20011000.mctc: periodic output, on channel 21
+ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x100000), FIFO 64, 1600000000 Hz
+ptp-jclark-mctc 20011000.mctc: one periodic output
 ```
 
 In this example, a 10 MHz oscillator is connected to JP1 pin 3 (reference 2).
@@ -145,8 +148,8 @@ Pass `-p 0` to turn the output off again.
 Without `-w`, the pulse width defaults to half the period.
 The minimum period is 1 ms.
 
-The pulses are also timestamped internally on channel 21, so you can read them back with `-i 21 -e 8`.
-The timestamps fall on whole seconds of the MCTC clock plus a small constant internal delay.
+To read the pulses back, connect JP2 pin 6 to an input pin with a jumper wire and read that channel, for example `-i 8 -e 8` for JP2 pin 14.
+The timestamps fall on whole seconds of the MCTC clock plus a small constant delay (see [Measuring outputs against inputs](wiring.md#measuring-outputs-against-inputs)).
 
 Because the output follows the MCTC clock, it is only a true PPS once something sets and steers the MCTC clock, such as a servo locked to one of its inputs.
 

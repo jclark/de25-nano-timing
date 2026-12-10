@@ -3,7 +3,7 @@
 # setup/hold window = (clock arrival - latch edge) + (uTsu incr + uTh incr) / 2 - pin-to-register
 # route. Usage: python3 window6.py DIR/rptw6
 import re, glob, sys, collections
-# Channels window6.tcl reports (20 and 21 are internal, not on a pin).
+# Channels window6.tcl reports (20 is internal, not on a pin).
 CHANNELS = list(range(20))
 def parse(f, kind):
     t = open(f).read()

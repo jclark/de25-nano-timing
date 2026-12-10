@@ -44,9 +44,10 @@ software as here, programs each edge's counter value as it comes.)
   cancels a pulse that has not started and leaves one that has.
 - Clearing the enable bit, a counter clock switch, or the counter's PLL losing its lock puts
   the output low at once.
-- The output is also an internal timestamp channel, the last one. Its event raises the
-  interrupt at which the driver programs the next edge, and gives the edge's time on the
-  same scale as every other channel.
+- The output has an interrupt of its own: a pulse's beginning sets `PEND` in `PEROUT`, which
+  raises the interrupt while `IE` is set, and at it the driver programs the next edge. The
+  output is not a timestamp channel and uses no FIFO entry (it was channel 21 at first, used
+  only for its event's interrupt: `NOTES.md`, "Periodic output").
 
 ### Driver
 
@@ -58,12 +59,13 @@ software as here, programs each edge's counter value as it comes.)
 - `adjfine`, `adjtime` and `settime` program the pending edge again from the new rate or
   time, if it is far enough ahead to be cancelled safely.
 - Re-arming goes by the hardware's state (not armed, while the output is on), looked at on
-  every interrupt and once a second, so a lost event cannot stop the output.
+  the output's interrupt and once a second, so the once-a-second look alone keeps the
+  output going.
 
 ### Channel numbers
 
 With the output the channels are renumbered, so that the two headers are alike and the
-internal channels come last:
+internal channel comes last:
 
 | Channel | |
 |---|---|
@@ -72,18 +74,19 @@ internal channels come last:
 | 16, 17 | JP1's 10 MHz inputs (references 1, 2) |
 | 18, 19 | JP2's 10 MHz inputs (references 3, 4) |
 | 20 | eth0's PHC's periodic output (internal) |
-| 21 | the MCTC's periodic output (internal) |
 
 ### Checks
 
 - Lean: the driver's conversion of a time to a target (within one grid step, monotonic).
 - SymbiYosys, on `ts.sv`: one pulse per arming, at the target, of the width written; low
-  when disabled; the arm handshake across the two clocks.
-- Simulation (`run-ts.sh`): pulses through the registers as the driver makes them, their
-  timestamps on the internal channel.
+  when disabled; the arm handshake across the two clocks; `PEND` set by each pulse's
+  beginning and only by that, and the interrupt.
+- Simulation (`run-ts.sh`): pulses through the registers as the driver makes them, the
+  clock on which each rises and falls, and each one's interrupt with no channel enabled.
 
 ## Still open
 
 - What JP1 pin 6 carries is the base's to decide: eth0's PHC's output, as now, or a choice.
 - The delay from the output register to the pin (measured with a jumper from JP2 pin 6 to an
-  input, against the internal channel).
+  input, the input's timestamps against the times asked for: that is the whole delay
+  through the pin, the jumper and the input pin).

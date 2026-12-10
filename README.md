@@ -9,7 +9,7 @@ The `timing` core provides:
 - 16 timestamping inputs on the two 40-pin GPIO headers.
   A rising edge on any input is timestamped against a single free-running counter in units of 625 ps.
 - A periodic output on JP2 pin 6, for a PPS signal or any period of 1 ms or more, with configurable pulse width.
-  Both this output and `eth0`'s PHC periodic output on JP1 pin 6 are also timestamped inside the FPGA on two internal channels.
+  `eth0`'s PHC periodic output on JP1 pin 6 is also timestamped inside the FPGA, on an internal channel.
 - Four 10 MHz inputs on pins 1 and 3 of each header.
   Any of these can clock the counter instead of the onboard oscillator, and each is also a timestamping channel that timestamps every Nth edge.
   The base design can also clock `eth0`'s PHC from one of these pins using `de25-fpga set eth0-clock`.
@@ -33,7 +33,7 @@ This is a working prototype, not a release.
 |---|---|
 | FPGA design | Builds on de25-nano-debian v0.3.1 or later (its `main` branch) with Quartus 26.3, with timing met. It runs on the base HPS image using `de25-fpga select timing` without reflashing. |
 | Driver (`ptp_jclark_mctc`) | Tested on a board with external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, and chrony using `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Built out of tree and packaged for one kernel release at a time. |
-| Untested features | Inputs other than channel 0, the internal channels (20 and 21), the periodic output, the 10 MHz inputs (not yet tested on any board), and the three added serial ports beyond verifying that they appear in Linux. |
+| Untested features | Inputs other than channel 0, the internal channel (20), the periodic output, the 10 MHz inputs (not yet tested on any board), and the three added serial ports beyond verifying that they appear in Linux. |
 | Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings and periodic output, and Lean 4 proofs (`fpga/lean/`). |
 | Calibration | None yet. Fixed delays differ between channels by up to about 0.9 ns, and the four 625 ps steps within a clock period are not equal in width (see [Accuracy and calibration](how-it-works.md#accuracy-and-calibration)). |
 | Interfaces | The register map, device tree binding and names may still change. |

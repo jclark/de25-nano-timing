@@ -33,7 +33,7 @@ set_false_path -to   [get_registers {*u_ts|plv_m1}]
 # synchroniser asynchronously: it falls and rises with no relation to the counter clock (which
 # may not be running at all), and the output is not in use when it rises.
 set_false_path -from [get_keepers {*ts_pll|altera_iopll_inst|tennm_ph2_iopll~pll_ctrl_reg}] \
-    -to [get_registers {*u_ts|pout_r *u_ts|pmon_q *u_ts|pen_m1 *u_ts|pen_f}]
+    -to [get_registers {*u_ts|pout_r *u_ts|plv_f *u_ts|pen_m1 *u_ts|pen_f}]
 # Held values: a channel's timestamp and the counter snapshot are taken two system clocks or
 # more after the toggle that announces them reaches the system side; a divider is read by the
 # counter side once its channel's enable has passed two counter clocks.

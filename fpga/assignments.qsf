@@ -155,9 +155,9 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_34_uart3_rx
 # clock) where that header's inputs enter the fabric (test-fourphase/place17.sh: unconstrained,
 # the fitter puts a header's samplers at X117-X120, Y49 for JP1 and Y9 for JP2). JP1's group also
 # samples channels 16-17 (JP1's 10 MHz pins) and 20, the MAC's PPS output; JP2's, 18-19 (JP2's
-# 10 MHz pins) and 21, the timestamper's own output.
-# A LAB takes at most 20 of these registers (10 channels on one sampler clock): each group,
-# 11 channels, has four LABs, two rows.
+# 10 MHz pins).
+# A LAB takes at most 20 of these registers (10 channels on one sampler clock): each group
+# (JP1's 11 channels, JP2's 10) has four LABs, two rows.
 set_instance_assignment -name PLACE_REGION "X119 Y49 X120 Y50" -to "u_ts|u_cap_a"
 set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|u_cap_a"
 set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|u_cap_a"

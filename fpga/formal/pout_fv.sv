@@ -4,10 +4,11 @@
 // likes. Registers updated every step are fv_step instances (fv_step.v): read_slang does not
 // know the global clock.
 //
-// The bus master is free: it may read or write PEROUT, the target, the width and CLKSEL at
-// any time, with any data, except that the target and the width stay below 2^63 (so that
+// The bus master is free: it may read or write PEROUT, the target, the width, CLKSEL, CTRL
+// and ENABLE at any time, with any data, except that the target and the width stay below 2^63 (so that
 // target + width does not wrap; the counter itself takes centuries to get there). The PLL's
-// locked signal is anything at all, at any time. The clock controller is a model that ends a
+// locked signal is anything at all, at any time, and so is the one channel's input (so the
+// FIFO may hold events). The clock controller is a model that ends a
 // switch (toggles done) at some step after it is asked. The system reset is low for the first
 // system clocks only.
 //
@@ -28,16 +29,28 @@
 //  F2 The output falls on the clock edge that loads the pulse's end into the counter, or
 //     because EN was low, or the PLL was not locked.
 //  E1 With EN low at the counter side on one clock edge, the output is low after it.
-//  E2 The register that drives the pin and the one the channel samples are equal.
+//  E2 The register that drives the pin and the one PEROUT's level reads are equal.
 //  L1 While the PLL is not locked the output is low, and the enable's synchroniser is clear.
 //  S1 A system clock after a counter clock switch is under way, ARM and EN are clear.
+//  P1 PEND rises only on the system clock after the one that counts a pulse's beginning.
+//  P2 On that clock PEND is set, whatever was written (a pulse that begins as PEND is cleared
+//     is not lost), unless EN was clear or the reset low.
+//  P3 A write of 1 to PEND clears it unless a pulse was counted on the same clock, and changes
+//     neither EN nor IE, nor ARM (which only a pulse's beginning or a switch then changes).
+//  P4 PEND stays set until it is written 1, EN is clear or the reset is low.
+//  P5 A system clock after EN is clear, PEND is clear.
+//  I1 The interrupt is, on each system clock, CTRL[0] and (FIFO not empty or IE and PEND) of
+//     the clock before.
 //
 // Covers: a pulse of the width written; two pulses; a pulse that begins while the one before
 // is high; an arming cancelled, after the counter side had it, with no pulse; the PLL losing
-// its lock during a pulse; a switch while armed.
+// its lock during a pulse; a switch while armed; a pulse raising the interrupt with the FIFO
+// empty; PEND set again by a pulse counted on the clock that clears it; the interrupt from
+// the FIFO alone.
 module pout_fv (
     input logic        step_s, step_f,    // the clocks' enables
     input logic        lock,              // the PLL's locked signal
+    input logic        tin,               // the channel's input
     input logic        m_go, m_wr,        // the bus master's choices
     input logic [2:0]  m_reg,
     input logic [31:0] m_data,
@@ -69,30 +82,30 @@ module pout_fv (
     logic [31:0] readdata;
     logic        readdatavalid, waitrequest, irq, pout;
     ts #(.NCH(1), .FIFO_AW(1), .INTERNAL(32'd1), .NREF(1), .REF_INFO(32'h0000_0040),
-         .NOW_TO(4), .PEROUT_CH(0)) dut (
+         .NOW_TO(4), .HAS_PEROUT(1'b1)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
         .clk_f(clk_f), .clk_f90(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(lock),
-        .tin(1'b0), .cnt_out(), .pout(pout), .irq(irq),
+        .tin(tin), .cnt_out(), .pout(pout), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(c_done), .clk_cur(3'd0),
         .clk_fail(1'b0), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1));
 
     // ------------------------------------------------------------ the bus master
     // Registers: 0 PEROUT, 1 PEROUT_T_LO, 2 PEROUT_T_HI, 3 PEROUT_W_LO, 4 PEROUT_W_HI,
-    // 5 CLKSEL.
+    // 5 CLKSEL, 6 CTRL, 7 ENABLE.
     logic [7:0] m_addr;
     always_comb case (m_reg)
         3'd0: m_addr = 8'h6c; 3'd1: m_addr = 8'h70; 3'd2: m_addr = 8'h74; 3'd3: m_addr = 8'h78;
-        3'd4: m_addr = 8'h7c; default: m_addr = 8'h34;
+        3'd4: m_addr = 8'h7c; 3'd5: m_addr = 8'h34; 3'd6: m_addr = 8'h10; default: m_addr = 8'h18;
     endcase
     wire m_hi = (m_reg == 3'd2 || m_reg == 3'd4);
     always_ff @(posedge clk_s)
         if (!rst_s_n) begin read <= 1'b0; write <= 1'b0; end
         else if (!(read || write) || !waitrequest) begin
-            read      <= m_go && !m_wr && m_reg <= 3'd5;
-            write     <= m_go &&  m_wr && m_reg <= 3'd5;
+            read      <= m_go && !m_wr;
+            write     <= m_go &&  m_wr;
             address   <= m_addr;
             writedata <= m_hi ? {1'b0, m_data[30:0]} : m_data;
         end
@@ -109,7 +122,7 @@ module pout_fv (
         end
         if (dut.parm_s || dut.parm_m1 || dut.parm_f)
             H2_end: assert (dut.pf_s == dut.pt_s[63:2] + w_clk);
-        E2_equal: assert (dut.pout_r == dut.pmon_q && pout == dut.pout_r);
+        E2_equal: assert (dut.pout_r == dut.plv_f && pout == dut.pout_r);
         if (!lock) L1_unlocked: assert (!pout && !dut.pen_m1 && !dut.pen_f);
     end
     logic        idle_d = 1'b1, busy_d = 1'b0;
@@ -120,6 +133,38 @@ module pout_fv (
         pt_d <= dut.pt_s; pw_d <= dut.pw_s;
         if (!idle_d && rst_s_n) H2_still: assert (dut.pt_s == pt_d && dut.pw_s == pw_d);
         if (busy_d) S1_switch: assert (!dut.parm_p && !dut.pen_s);
+    end
+
+    // ------------------------------------------------------------ P1 to P5, I1
+    // The clock before: a pulse counted, a write of 1 to PEND, and the registers.
+    wire  tog_s = (dut.pfr_s != dut.pfr_d);
+    wire  clr_w = write && address == 8'h6c && writedata[6];
+    logic spast = 1'b0, tog_sd = 1'b0, clr_d = 1'b0, rst_d = 1'b0;
+    logic ppend_d = 1'b0, pen_sd = 1'b0, pie_d = 1'b0, parm_pd = 1'b0, irq_w = 1'b0, emp_d = 1'b0;
+    always_ff @(posedge clk_s) begin
+        spast   <= 1'b1;
+        tog_sd  <= tog_s;
+        clr_d   <= clr_w;
+        rst_d   <= rst_s_n;
+        ppend_d <= dut.ppend; pen_sd <= dut.pen_s; pie_d <= dut.pie; parm_pd <= dut.parm_p;
+        emp_d   <= dut.empty;
+        irq_w   <= dut.irq_en && (!dut.empty || (dut.pie && dut.ppend));
+        if (spast) begin
+            if (dut.ppend && !ppend_d) P1_only: assert (tog_sd);
+            if (tog_sd && pen_sd && rst_d) P2_set: assert (dut.ppend);
+            if (clr_d && !tog_sd) P3_clear: assert (!dut.ppend);
+            if (clr_d && rst_d) begin
+                P3_ie: assert (dut.pie == pie_d);
+                if (!busy_d) P3_en: assert (dut.pen_s == pen_sd);
+                if (!busy_d && !tog_sd) P3_arm: assert (dut.parm_p == parm_pd);
+            end
+            if (ppend_d && pen_sd && rst_d && !clr_d) P4_stays: assert (dut.ppend);
+            if (!pen_sd) P5_off: assert (!dut.ppend);
+            if (rst_d) I1_irq: assert (irq == irq_w);
+            C_irq:   cover (irq && emp_d && ppend_d && pie_d);
+            C_again: cover (clr_d && tog_sd && ppend_d && dut.ppend);
+            C_fifo:  cover (irq && !ppend_d);
+        end
     end
 
     // ------------------------------------------------------------ R1, F1, F2, E1

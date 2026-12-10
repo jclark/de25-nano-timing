@@ -44,7 +44,7 @@ BASE=$BASE "$here/test-fourphase/window6.sh" > "$here/out/window6.txt"
 "$here/check.py" --window6 "$here/out/window6.txt" --json "$here/out/check.json" ||
     fail "the checks failed: see above, and $here/out/check.json"
 DESCRIPTION="The timing core: the base core plus a multi-channel timestamping clock (MCTC)
-with 22 timestamping channels (16 inputs and four 10 MHz inputs on the GPIO headers, two
+with 21 timestamping channels (16 inputs and four 10 MHz inputs on the GPIO headers, one
 internal) and a periodic output, its counter's clock from the board's oscillator or a
 10 MHz input, read by the ptp_jclark_mctc driver, and three more serial ports." \
     "$BASE/packages/mkdeb-core" timing "$(cat "$here/VERSION")" "$here/out" "$here/out"

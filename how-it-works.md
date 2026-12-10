@@ -125,13 +125,13 @@ Every access must be a single 32-bit read or write, because reading `EVT` pops a
 | Offset | Name | Access | Description |
 |---|---|---|---|
 | `0x00` | `ID` | ro | `0x4D435443` (`"MCTC"`) |
-| `0x04` | `INFO` | ro | `[7:0]` number of channels (`22`), `[15:8]` log2 of FIFO depth (`6`), `[19:16]` number of 10 MHz references (`4`); other bits 0 |
+| `0x04` | `INFO` | ro | `[7:0]` number of channels (`21`), `[15:8]` log2 of FIFO depth (`6`), `[19:16]` number of 10 MHz references (`4`); other bits 0 |
 | `0x08` | `FREQ` | ro | Timestamp units per second (`1600000000`), regardless of reference |
 | `0x0C` | `STATUS` | ro | `[0]` counter PLL locked, `[1]` clock switch in progress, `[2]` last switch failed, `[3]` counter PLL lost lock since last switch, `[6:4]` active counter reference, `[7]` a `NOW_LO` read failed since last `CLEAR`, `[15:8]` FIFO level, `[16]` reference measurement complete; `[2]` and `[6:4]` reflect the last completed switch |
 | `0x10` | `CTRL` | rw | `[0]` interrupt enable (`0` after reset) |
 | `0x14` | `CLEAR` | wo | Writing `1` to `[0]` empties the FIFO, zeroes all missed counts and clears `STATUS[7]`; an event entering the FIFO on the same cycle is also discarded and not counted as missed; reads `0` |
 | `0x18` | `ENABLE` | rw | Bit `n` enables channel `n` (`0` after reset) |
-| `0x1C` | `INTERNAL` | ro | Bit `n` set if channel `n` is internal to the FPGA (`0x300000`) |
+| `0x1C` | `INTERNAL` | ro | Bit `n` set if channel `n` is internal to the FPGA (`0x100000`) |
 | `0x20` | `NOW_LO` | ro | Reading latches a counter snapshot (waiting up to 2.56 us) and returns bits `31:0`; returns all ones, and sets `NOW_HI` to all ones, if no snapshot could be taken |
 | `0x24` | `NOW_HI` | ro | Bits `63:32` of that snapshot |
 | `0x28` | `EVT` | ro | Reading pops the oldest event from the FIFO: `[31]` valid (`0` if empty), `[7:0]` channel |
@@ -153,15 +153,18 @@ Every access must be a single 32-bit read or write, because reading `EVT` pops a
 
 `PEROUT` (`0x6C`) bits:
 
-- On write: `[0]` is `ARM` (`1` arms the output, accepted only when `EN` is set, neither `ARM` nor `BUSY` is set, and no clock switch is in progress; `0` disarms); `[1]` is `EN` (`0` forces the output low and disarms it).
-- On read: `[0]` `ARM`, `[1]` `EN`, `[2]` `BUSY` (disarmed, waiting for the counter domain to follow), `[3]` `FIRED` (a pulse has started since `ARM` was last set), `[4]` current output level, `[12:8]` internal channel number (`21`), `[23:16]` `COUNT` (wrapping count of pulses started), `[31]` `1` indicating that periodic output hardware is present.
+- On write: `[0]` is `ARM` (`1` arms the output, accepted only when `EN` is set, neither `ARM` nor `BUSY` is set, and no clock switch is in progress; `0` disarms); `[1]` is `EN` (`0` forces the output low and disarms it); `[5]` is `IE` (`1` enables the output's interrupt).
+  A write with `[6]` set clears `PEND` and does nothing else: `[0]`, `[1]` and `[5]` of that write are ignored.
+- On read: `[0]` `ARM`, `[1]` `EN`, `[2]` `BUSY` (disarmed, waiting for the counter domain to follow), `[3]` `FIRED` (a pulse has started since `ARM` was last set), `[4]` current output level, `[5]` `IE`, `[6]` `PEND` (a pulse has started since `PEND` was last cleared), `[12:8]` `0`, `[23:16]` `COUNT` (wrapping count of pulses started), `[31]` `1` indicating that periodic output hardware is present.
+  A pulse that starts on the clock cycle that clears `PEND` sets it again, so no pulse is lost.
+  `PEND` is also clear whenever `EN` is clear, which includes after a counter clock switch.
 
 Other offsets read as `0`.
 The layout has room for 32 channels and 4 references (`REFINFO` has one byte per reference).
 
 The interrupt is level-triggered on GIC SPI 49, the first FPGA-to-SoC interrupt line.
-It stays high while `CTRL[0]` is set and the FIFO holds an event.
-Reading `EVT` until bit 31 is `0` lowers the interrupt.
+It stays high while `CTRL[0]` is set and either the FIFO holds an event or the periodic output's interrupt is pending (`PEROUT`'s `IE` and `PEND` both set).
+Reading `EVT` until bit 31 is `0`, and clearing `PEND`, lowers the interrupt.
 Because the bridge posts writes, read a register back before relying on a write having taken effect.
 
 The register map has no version field on purpose: until a first release, it may change without distinguishing older maps.
@@ -188,8 +191,9 @@ Instead, the driver schedules one edge at a time:
 2. When the counter reaches the target, the output goes high.
    It goes low when the counter reaches `target + width`.
    Each arming produces one pulse and disarms itself when it fires.
-3. The output is also fed into channel 21, which timestamps its rising edge like any other channel.
-   That event raises the interrupt, and the driver then arms the next edge.
+3. The start of the pulse sets `PEND`, which raises the interrupt.
+   The driver clears `PEND` and then arms the next edge.
+   The output uses no timestamp channel and no FIFO entry.
 
 Every edge is computed from the MCTC clock's time, never from the previous edge.
 Edges therefore fall at `start + k * period` in clock time: rounding error on one edge does not carry into the next, and the output cannot drift from the clock.
@@ -205,10 +209,10 @@ The periodic output has the following limits and properties:
   Without a width in the request, the pulse is half the period.
 - The driver arms an edge only if it is at least 100 us in the future.
   If the driver is too late for an edge, it skips and logs that edge and arms the next one; a late edge is never emitted.
-  The driver checks the output state on every interrupt and once per second on a timer, so losing a channel 21 event to a full FIFO delays re-arming by at most one second and does not stop the output.
+  The driver arms the next edge according to the output's state (`ARM` clear), which it checks on the output's interrupt and once per second on a timer, so the timer alone would keep the output going.
 - A start time in the past is not an error: the first pulse is the next future edge on the same period grid.
-- Channel 21's timestamps show each rising edge on the same scale as the external inputs: the target plus the routing delay from the output register to channel 21's samplers.
-  This delay is constant for a given compiled core, and does not include the delay out to JP2 pin 6 or the output buffer (see [Measuring outputs against inputs](wiring.md#measuring-outputs-against-inputs)).
+- The output's edges are not timestamped inside the FPGA.
+  To see them on the same scale as the external inputs, connect JP2 pin 6 to an input (see [Measuring outputs against inputs](wiring.md#measuring-outputs-against-inputs)).
 - The output stays low while disabled, during a counter clock switch, and whenever the counter PLL is not locked.
 
 As a pulse starts, the counter domain latches `target + width` internally for the falling edge, so the driver can write the next target while the output is still high.
