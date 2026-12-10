@@ -12,8 +12,9 @@ maintainers:
 description:
   A register interface, implemented in FPGA designs, for a clock with
   timestamping inputs. It has a free-running 64-bit counter and up to 32
-  input channels. A rising edge on an enabled channel puts the counter value
-  into a FIFO, and the interrupt is high while the FIFO holds an event.
+  input channels. An edge on an enabled channel (rising, falling or both, as
+  the channel is set) puts the counter value into a FIFO, and the
+  interrupt is high while the FIFO holds an event.
   It may have a periodic output, which goes high when the counter reaches
   a value written to it; a pulse's beginning also raises the interrupt,
   until it is cleared.

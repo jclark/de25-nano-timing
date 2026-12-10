@@ -23,7 +23,8 @@ flowchart LR
 The MCTC is built around a single free-running 64-bit counter clocked at 400 MHz.
 An FPGA PLL generates this 400 MHz clock from a 10 MHz reference: either the onboard 50 MHz oscillator divided by 5, or a 10 MHz signal on one of four header pins (see [Clocking and 10 MHz references](#clocking-and-10-mhz-references)).
 The counter starts at zero when the core image is loaded and is never written.
-A rising edge on an enabled input latches the counter value into that channel's timestamp register.
+An edge on an enabled input latches the counter value into that channel's timestamp register.
+Each channel timestamps rising edges, falling edges or both, as its two enable bits say.
 Timestamps then move through a 64-entry FIFO to memory-mapped registers read by the SoC, with an interrupt raised while the FIFO holds anything.
 
 The Linux driver turns this into a PTP hardware clock.
@@ -50,7 +51,11 @@ This is proved for all inputs in `fpga/lean/TsSpec/Edge.lean`:
 - When input transitions are at least four quarters (2.5 ns) apart, each rising edge gives one timestamp, exact to the quarter period.
 - When input transitions are at least six quarters (3.75 ns) apart and the sample nearest an edge goes the wrong way, there is still one timestamp, shifted by at most one quarter period.
 
+A falling edge is found the same way with the samples inverted, and gets the same resolution and the same delay; `Edge.lean` proves the one-period case for it.
+
 Because edge detection looks at the last of a period's four samples, a pulse shorter than one 2.5 ns period can be missed altogether.
+A channel holds one timestamp at a time, of either edge, until the system side has taken it, which takes a few 10 ns system clock cycles (longer if many channels have timestamps waiting at once).
+An edge that arrives in that time is counted as missed, so on a channel that timestamps both edges a pulse must be longer than that for both of its edges to be timestamped; a pulse of 1 us is.
 
 Every timestamp is 16 to 17 units (10.0 to 10.6 ns) later than the edge's arrival at the samplers.
 This pipeline delay is the same on every channel, and the driver subtracts 17.
@@ -125,21 +130,21 @@ Every access must be a single 32-bit read or write, because reading `EVT` pops a
 | Offset | Name | Access | Description |
 |---|---|---|---|
 | `0x00` | `ID` | ro | `0x4D435443` (`"MCTC"`) |
-| `0x04` | `INFO` | ro | `[7:0]` number of channels (`21`), `[15:8]` log2 of FIFO depth (`6`), `[19:16]` number of 10 MHz references (`4`); other bits 0 |
+| `0x04` | `INFO` | ro | `[7:0]` number of channels (`21`), `[15:8]` log2 of FIFO depth (`6`), `[19:16]` number of 10 MHz references (`4`), `[20]` `1` if falling edges can be timestamped (`FALLING` and `EVT[8]` exist); other bits 0 |
 | `0x08` | `FREQ` | ro | Timestamp units per second (`1600000000`), regardless of reference |
 | `0x0C` | `STATUS` | ro | `[0]` counter PLL locked, `[1]` clock switch in progress, `[2]` last switch failed, `[3]` counter PLL lost lock since last switch, `[6:4]` active counter reference, `[7]` a `NOW_LO` read failed since last `CLEAR`, `[15:8]` FIFO level, `[16]` reference measurement complete; `[2]` and `[6:4]` reflect the last completed switch |
 | `0x10` | `CTRL` | rw | `[0]` interrupt enable (`0` after reset) |
 | `0x14` | `CLEAR` | wo | Writing `1` to `[0]` empties the FIFO, zeroes all missed counts and clears `STATUS[7]`; an event entering the FIFO on the same cycle is also discarded and not counted as missed; reads `0` |
-| `0x18` | `ENABLE` | rw | Bit `n` enables channel `n` (`0` after reset) |
+| `0x18` | `ENABLE` | rw | Bit `n` set: channel `n` timestamps rising edges (`0` after reset) |
 | `0x1C` | `INTERNAL` | ro | Bit `n` set if channel `n` is internal to the FPGA (`0x100000`) |
 | `0x20` | `NOW_LO` | ro | Reading latches a counter snapshot (waiting up to 2.56 us) and returns bits `31:0`; returns all ones, and sets `NOW_HI` to all ones, if no snapshot could be taken |
 | `0x24` | `NOW_HI` | ro | Bits `63:32` of that snapshot |
-| `0x28` | `EVT` | ro | Reading pops the oldest event from the FIFO: `[31]` valid (`0` if empty), `[7:0]` channel |
+| `0x28` | `EVT` | ro | Reading pops the oldest event from the FIFO: `[31]` valid (`0` if empty), `[8]` `1` for a falling edge, `[7:0]` channel |
 | `0x2C` | `EVT_LO` | ro | Bits `31:0` of that event's timestamp |
 | `0x30` | `EVT_HI` | ro | Bits `63:32` of that event's timestamp |
 | `0x34` | `CLKSEL` | rw | Writing `[2:0]` requests a switch to that reference (ignored while a switch is in progress); reads the last value written; switch before using the counter, as it stops while the PLL relocks |
 | `0x38` | `REFOK` | ro | Bit `k - 1` set when reference `k` is present (steady 10 MHz) |
-| `0x3C` | | ro | Reserved; reads `0` |
+| `0x3C` | `FALLING` | rw | Bit `n` set: channel `n` timestamps falling edges (`0` after reset); with its `ENABLE` bit set too, the channel timestamps every edge |
 | `0x40 + 4k` | `MISSED[k]` | ro | Missed-edge counts for channels `4k` to `4k + 3`, 8 bits each, lowest channel in `[7:0]`; counts wrap |
 | `0x60` | `REFINFO` | ro | Byte `k - 1` for reference `k`: `[4:0]` channel, `[7:6]` type (`1` external input, `2` oscillator input); `0x93529150` |
 | `0x64` | `REFFREQ` | ro | Nominal reference frequency in Hz (`10000000`) |
@@ -252,7 +257,8 @@ The hub's own fixed delay between its two captures (at most a few counts) has no
 
 `kernel/driver/ptp_jclark_mctc.c` registers a PTP hardware clock named `jclark MCTC` with:
 
-- one `extts` channel per MCTC channel, rising edges only, delivered from the interrupt handler
+- one `extts` channel per MCTC channel, delivered from the interrupt handler: rising edges, falling edges or both (`PTP_RISING_EDGE`, `PTP_FALLING_EDGE`; falling only when the hardware says in `INFO[20]` that it can), rising when a request names no edge.
+  Linux's event does not say which edge it is, so on a channel that timestamps both a program tells them apart by their times
 - one periodic output (`perout`), supporting `PTP_PEROUT_DUTY_CYCLE` and `PTP_PEROUT_PHASE`, when the hardware advertises one in `PEROUT[31]` (see [Periodic output](#periodic-output))
 - `gettimex64` (`PTP_SYS_OFFSET_EXTENDED`) from a `NOW` snapshot bracketed by two system clock readings
 - `getcrosststamp` (`PTP_SYS_OFFSET_PRECISE`) via the `EMAC1` SMTG hub

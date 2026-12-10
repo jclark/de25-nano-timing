@@ -112,7 +112,7 @@ Any wiring made for the base core continues to work unchanged.
 
 ## Channels
 
-Only rising edges are timestamped.
+Each channel timestamps rising edges, falling edges or both, as the program that enables it asks (rising by default).
 
 | Channel | Pin | Notes |
 |---|---|---|

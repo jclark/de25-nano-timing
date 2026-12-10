@@ -25,6 +25,7 @@ When you install a newer kernel, install the `jclark-mctc-modules` package built
 
 The two packages must match: core 0.10 or later goes with module 0.7 or later, and core 0.9 or earlier with module 0.6 or earlier.
 From core 0.10 the periodic output has an interrupt of its own instead of an internal channel, so a newer module does not use an older core's periodic output, and an older module does not run a newer core's correctly.
+Falling-edge timestamps need core 0.11 and module 0.8 together; with either one older, the channels timestamp rising edges only.
 
 After rebooting, check that everything came up:
 
@@ -35,7 +36,7 @@ After rebooting, check that everything came up:
 ```
 ptp-jclark-mctc 20011000.mctc: counter clock on reference 2 (oscillator input); 10 MHz inputs present 0x2
 ptp-jclark-mctc 20011000.mctc: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
-ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x100000), FIFO 64, 1600000000 Hz
+ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x100000), rising and falling edges, FIFO 64, 1600000000 Hz
 ptp-jclark-mctc 20011000.mctc: one periodic output
 ```
 
@@ -134,6 +135,7 @@ sudo testptp -d /dev/ptp_mctc -i 0 -e 8
 
 With a PPS connected, consecutive timestamps are one second apart, differing by the frequency offset of the onboard oscillator (a few parts per million).
 Pass `-X` to request a hardware cross-timestamp against the system clock.
+Pass `-E 2` to timestamp falling edges instead, or `-E 3` for both edges.
 
 ### Generating a PPS output
 
@@ -149,6 +151,7 @@ Without `-w`, the pulse width defaults to half the period.
 The minimum period is 1 ms.
 
 To read the pulses back, connect JP2 pin 6 to an input pin with a jumper wire and read that channel, for example `-i 8 -e 8` for JP2 pin 14.
+With `-E 3` the falling edges are timestamped too, which shows the pulse width.
 The timestamps fall on whole seconds of the MCTC clock plus a small constant delay (see [Measuring outputs against inputs](wiring.md#measuring-outputs-against-inputs)).
 
 Because the output follows the MCTC clock, it is only a true PPS once something sets and steers the MCTC clock, such as a servo locked to one of its inputs.
@@ -227,7 +230,7 @@ Presence detection tests only the edge rate, so a signal that passes the rate ch
 ### No events are received on a channel
 
 Check that the input is connected and not held high.
-All inputs have internal pull-ups and timestamp rising edges only.
+All inputs have internal pull-ups, and timestamp rising edges unless a program asks for falling edges or both.
 
 ### Kernel log messages about missed edges
 

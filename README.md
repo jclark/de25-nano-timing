@@ -7,7 +7,7 @@ You do not need any external hardware to run it: all signals go to the board's t
 The `timing` core provides:
 
 - 16 timestamping inputs on the two 40-pin GPIO headers.
-  A rising edge on any input is timestamped against a single free-running counter in units of 625 ps.
+  An edge on any input (rising, falling or both, chosen for each input) is timestamped against a single free-running counter in units of 625 ps.
 - A periodic output on JP2 pin 6, for a PPS signal or any period of 1 ms or more, with configurable pulse width.
   `eth0`'s PHC periodic output on JP1 pin 6 is also timestamped inside the FPGA, on an internal channel.
 - Four 10 MHz inputs on pins 1 and 3 of each header.

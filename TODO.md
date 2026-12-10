@@ -20,10 +20,12 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
     counter on a 10 MHz input (the select bit is shared with EMAC1, whose hub it uses);
   - with Signal Tap once: the counter PLL's lock output against its reset, the lock time
     against the 10 ms limit, the 400 MHz while relocking.
-- **Testing the existing PPS inputs**: only channel 0 has been tried.
+- **Testing the existing PPS inputs**: only channels 0 and 8 have been tried, and falling
+  edges on none.
 - **Testing the periodic output** (JP2 pin 6), on a board:
-  - periods between 1 s and 1 ms, and pulse widths (1 Hz and 1 kHz, a 100 ms pulse and a
-    phase have been tried, through a jumper to an input);
+  - periods between 1 s and 1 ms, and pulse widths, measured on an input that timestamps
+    both edges (1 Hz and 1 kHz, a 100 ms pulse and a phase have been tried, through a
+    jumper to an input, rising edges only);
   - the output at 1 kHz with the inputs busy: no event missed that would not be otherwise;
   - while a servo steers the clock (rate changes every second) and across a step of the
     clock: every edge within the grid of the time asked for, none missing, none doubled;

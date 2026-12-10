@@ -1,13 +1,15 @@
 // Test bench for src/ts.sv (Verilator 5, --binary --timing).
 //
-// Rising edges at random times on all channels. The bench counts the sampling instants itself
+// Pulses at random times on channels 0 to 16, which timestamp rising edges (0 to 5), both edges
+// (6 to 11) or falling edges (12 to 16). The bench counts the sampling instants itself
 // (every quarter period: both edges of the 0 and 90 degree clocks), so it knows the exact
 // timestamp each edge must get: the number of instants before it, plus 20. Events are read through the registers as Linux would and checked against that.
 // Phases: 1. read whenever the interrupt is raised (as a driver would); 2. stop reading, so the
 // FIFO fills and edges are missed; 3. read again (polling). The interrupt is checked on every
 // system clock: one clock after the enable and a non-empty FIFO, and only then. Each channel's events must be its edges in order with some skipped, every
 // received timestamp exact, and the skipped edges equal to the MISSED counts (mod 256: they wrap). NOW snapshots
-// are checked against the bench's count at the time of the read. Then the clear bit, and last
+// are checked against the bench's count at the time of the read. Then the clear bit, pulses of
+// 1 us on a channel that timestamps both edges (every edge must arrive), and last
 // the periodic output, with no channel enabled: pulses armed through the registers as the driver
 // arms them, each checked for the clock on which it rises and falls and for its interrupt (PEND,
 // raised with IE and cleared by writing it); a pulse armed while the one before is high;
@@ -17,6 +19,8 @@
 module tb_ts;
     localparam int NCH = 21;              // as the design: edges on 0 to 16, 17 to 20 idle
     localparam logic [31:0] INTERNAL = 32'h0010_0000, CAP_B = 32'h000c_ff00;
+    // Rising edges: channels 0 to 11 (and the idle ones); falling edges: 6 to 16.
+    localparam logic [31:0] EN_M = 32'h001e_0fff, FL_M = 32'h0001_ffc0;
     localparam int MW = (NCH + 3) / 4;
     localparam int TF2 = 1250;            // half period of the fast clock: 400 MHz
     localparam int TS2 = 5019;            // half period of the system clock: about 99.6 MHz
@@ -118,27 +122,35 @@ module tb_ts;
     // between channels by Verilator 5.032).
     localparam int QN = 8192;
     longint unsigned expv [NCH][QN];
+    bit expe [NCH][QN];                   // the edge expected: 1 falling
     int qh [NCH], qt [NCH];
     function automatic int qsize(int ch); return qt[ch] - qh[ch]; endfunction
     function automatic longint unsigned qfront(int ch); return expv[ch][qh[ch] % QN]; endfunction
     int generated [NCH], received [NCH], skipped [NCH];
     bit stop_edges = 0;
 
+    // Drive channel ch's input to v now (never exactly on a sampling instant: the caller sees
+    // to that), and expect its timestamp if the channel timestamps that edge.
+    task automatic drive(int ch, bit v);
+        tin[ch] = v;
+        if (v ? EN_M[ch] : FL_M[ch]) begin
+            expv[ch][qt[ch] % QN] = kq + 20; expe[ch][qt[ch] % QN] = !v; qt[ch]++;
+            generated[ch]++;
+        end
+    endtask
     task automatic edges(int ch);
         int unsigned w;
         forever begin
-            w = 600_000 + ($urandom % 5_400_000);     // 0.6 to 6 us low: 17 channels then give
-                                                      // about half the rate drain() can read
+            w = 600_000 + ($urandom % 5_400_000);     // 0.6 to 6 us low: the channels then give
+                                                      // about two thirds of the rate drain() can read
             if (((w + $time) % TQ) == 0) w++;         // never exactly on a sampling instant
             #(w);
             if (stop_edges) break;
-            tin[ch] = 1;
-            expv[ch][qt[ch] % QN] = kq + 20; qt[ch]++;
-            generated[ch]++;
+            drive(ch, 1);
             w = 20_000 + ($urandom % 200_000);         // 20 to 220 ns high
-            if (((w + $time) % TF2) == 0) w++;
+            if (((w + $time) % TQ) == 0) w++;
             #(w);
-            tin[ch] = 0;
+            drive(ch, 0);
         end
     endtask
 
@@ -151,13 +163,15 @@ module tb_ts;
         end
     endtask
 
-    task automatic check_event(int ch, longint unsigned ts);
+    task automatic check_event(int ch, longint unsigned ts, bit falling);
         int n = 0;
         while (qsize(ch) > 0 && qfront(ch) < ts) begin qh[ch]++; n++; end
         if (qsize(ch) == 0 || qfront(ch) != ts) begin
             fail($sformatf("ch%0d: timestamp %0d matches no edge (next expected %0d)", ch, ts, qfront(ch)));
             return;
         end
+        if (expe[ch][qh[ch] % QN] != falling)
+            fail($sformatf("ch%0d: timestamp %0d marked %s", ch, ts, falling ? "falling" : "rising"));
         qh[ch]++;
         received[ch]++;
         skipped[ch] += n;
@@ -166,7 +180,7 @@ module tb_ts;
     localparam logic [7:0] A_ID = 8'h00, A_INFO = 8'h04, A_FREQ = 8'h08, A_STATUS = 8'h0c,
         A_CTRL = 8'h10, A_CLEAR = 8'h14, A_ENABLE = 8'h18, A_INTERNAL = 8'h1c,
         A_NOW_LO = 8'h20, A_NOW_HI = 8'h24, A_EVT = 8'h28, A_EVT_LO = 8'h2c, A_EVT_HI = 8'h30,
-        A_MISSED = 8'h40;
+        A_FALLING = 8'h3c, A_MISSED = 8'h40;
     localparam logic [31:0] ALL = 32'((64'd1 << NCH) - 1);
 
     // Read the events in the FIFO, at most 256 (so that a busy bench cannot keep it here).
@@ -177,7 +191,8 @@ module tb_ts;
             if (!e[31]) break;
             rd(A_EVT_LO, lo); rd(A_EVT_HI, hi);
             if (e[7:0] >= NCH) fail($sformatf("bad channel %0d", e[7:0]));
-            else check_event(int'(e[7:0]), {hi, lo});
+            else check_event(int'(e[7:0]), {hi, lo}, e[8]);
+            if (e[30:9] != 0) fail($sformatf("EVT %h: reserved bits", e));
         end
     endtask
 
@@ -283,20 +298,26 @@ module tb_ts;
         repeat (2) @(posedge clk_s);
 
         rd(A_ID, d); if (d != 32'h4D435443) fail($sformatf("ID %h", d));
-        rd(A_INFO, d); if (d != {16'd0, 8'd6, 8'(NCH)}) fail($sformatf("INFO %h", d));
+        rd(A_INFO, d); if (d != {11'd0, 1'b1, 4'd0, 8'd6, 8'(NCH)}) fail($sformatf("INFO %h", d));
         rd(A_CTRL, d); if (d != 0) fail($sformatf("CTRL %h after reset", d));
         rd(A_ENABLE, d); if (d != 0) fail($sformatf("ENABLE %h after reset", d));
         rd(A_INTERNAL, d); if (d != 32'h0010_0000) fail($sformatf("INTERNAL %h", d));
         rd(A_FREQ, d); if (d != 1_600_000_000) fail($sformatf("FREQ %0d", d));
         rd(A_STATUS, d); if (d[0] != 1 || d[15:8] != 0) fail($sformatf("STATUS %h", d));
         rd(A_CLEAR, d); if (d != 0) fail($sformatf("CLEAR reads %h", d));
-        rd(8'h3c, d); if (d != 0) fail($sformatf("unused 0x3c reads %h", d));
+        rd(A_FALLING, d); if (d != 0) fail($sformatf("FALLING %h after reset", d));
         rd(A_MISSED + 8'(4 * MW), d); if (d != 0) fail($sformatf("past MISSED reads %h", d));
         // ENABLE by bytes: byte 1 only, then the rest.
         byteenable = 4'b0010; wr(A_ENABLE, 32'hffff_ffff); byteenable = 4'hf;
         rd(A_ENABLE, d); if (d != (ALL & 32'h0000_ff00)) fail($sformatf("ENABLE %h after a byte-1 write", d));
-        wr(A_ENABLE, ALL);
-        rd(A_ENABLE, d); if (d != ALL) fail($sformatf("ENABLE %h", d));
+        wr(A_ENABLE, EN_M);
+        rd(A_ENABLE, d); if (d != EN_M) fail($sformatf("ENABLE %h", d));
+        // FALLING likewise: byte 0 only, then the rest.
+        byteenable = 4'b0001; wr(A_FALLING, 32'hffff_ffff); byteenable = 4'hf;
+        rd(A_FALLING, d); if (d != (ALL & 32'h0000_00ff)) fail($sformatf("FALLING %h after a byte-0 write", d));
+        wr(A_FALLING, FL_M);
+        rd(A_FALLING, d); if (d != FL_M) fail($sformatf("FALLING %h", d));
+        rd(A_ENABLE, d); if (d != EN_M) fail($sformatf("ENABLE %h after FALLING was written", d));
         // Edges before this time were ignored (channels disabled): none were generated.
 
         // One generator per channel (written out: Verilator 5.032 mixes up a fork in a loop).
@@ -364,7 +385,8 @@ module tb_ts;
         rd(A_STATUS, d); if (d[15:8] > 1) fail($sformatf("FIFO level %0d after clear", d[15:8]));
         read_missed(nmiss);
         for (int i = 0; i < NCH; i++) if (nmiss[i] > 1) fail($sformatf("ch%0d: MISSED %0d after clear", i, nmiss[i]));
-        rd(A_ENABLE, d); if (d != ALL) fail($sformatf("ENABLE %h after clear", d));
+        rd(A_ENABLE, d); if (d != EN_M) fail($sformatf("ENABLE %h after clear", d));
+        rd(A_FALLING, d); if (d != FL_M) fail($sformatf("FALLING %h after clear", d));
         rd(A_CTRL, d); if (d != 1) fail($sformatf("CTRL %h after clear", d));
 
         // ---- The periodic output.
@@ -373,7 +395,24 @@ module tb_ts;
             int r0, f0;
             stop_edges = 1;
             #8_000_000;
+            // Pulses of 1 us on a channel that timestamps both edges: every edge arrives.
+            drain();
+            read_missed(nmiss);
+            r0 = received[6]; f0 = nmiss[6];
+            repeat (50) begin
+                int unsigned w;
+                w = 3_000_000 + ($urandom % 1000); if ((($time + w) % TQ) == 0) w++;
+                #(w); drive(6, 1);
+                w = 1_000_000; if ((($time + w) % TQ) == 0) w++;
+                #(w); drive(6, 0);
+                drain();
+            end
+            #1_000_000; drain();
+            read_missed(nmiss);
+            if (received[6] != r0 + 100 || nmiss[6] != f0 || qsize(6) != 0)
+                fail($sformatf("1 us pulses: %0d of 100 edges received, %0d missed", received[6] - r0, nmiss[6] - f0));
             wr(A_ENABLE, 32'h0);              // no channel: the interrupt is the output's alone
+            wr(A_FALLING, 32'h0);
             wr(A_CLEAR, 32'h1);
             rd(A_STATUS, d); if (d[15:8] != 0) fail("events left before the output's phase");
             if (irq) fail("interrupt raised with the FIFO empty and the output at rest");
@@ -459,7 +498,8 @@ module tb_ts;
             if (po_unequal != 0) fail("the output's two registers differed");
             if (cntp_bad != 0) fail("the comparison counter was not the counter + 3");
             $display("periodic output: %0d pulses, %0d rising edges", po_begins, po_rises);
-            wr(A_ENABLE, ALL);
+            wr(A_ENABLE, EN_M);
+            wr(A_FALLING, FL_M);
             wr(A_CTRL, 32'h1);
             repeat (4) @(posedge clk_s);
         end

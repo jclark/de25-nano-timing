@@ -15,6 +15,7 @@ set SYS_CLK [get_clocks {*u_sys_pll|iopll_0_outclk0}]
 
 # Counter clock <-> system clock: synchronisers.
 set_false_path -to   [get_registers {*u_ts|en_m1[*]}]
+set_false_path -to   [get_registers {*u_ts|fall_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|ack_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|snap_m1}]
 set_false_path -to   [get_registers {*u_ts|*u_cap_*|r*}]
@@ -34,10 +35,11 @@ set_false_path -to   [get_registers {*u_ts|plv_m1}]
 # may not be running at all), and the output is not in use when it rises.
 set_false_path -from [get_keepers {*ts_pll|altera_iopll_inst|tennm_ph2_iopll~pll_ctrl_reg}] \
     -to [get_registers {*u_ts|pout_r *u_ts|plv_f *u_ts|pen_m1 *u_ts|pen_f}]
-# Held values: a channel's timestamp and the counter snapshot are taken two system clocks or
+# Held values: a channel's timestamp (with its edge) and the counter snapshot are taken two system clocks or
 # more after the toggle that announces them reaches the system side; a divider is read by the
 # counter side once its channel's enable has passed two counter clocks.
 set_false_path -from [get_registers {*u_ts|ts_f*}]    -to $SYS_CLK
+set_false_path -from [get_registers {*u_ts|edg_f[*]}] -to $SYS_CLK
 set_false_path -from [get_registers {*u_ts|now_f[*]}] -to $SYS_CLK
 set_false_path -from [get_registers {*u_ts|div_s*}]   -to $CNT_CLK
 # The periodic output's target and target + width are read by the counter side only while the

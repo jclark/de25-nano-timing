@@ -1,9 +1,9 @@
-// Timestamper: timestamps rising edges on NCH inputs against a free-running
-// 64-bit counter on a fast clock, and hands them to Linux through a FIFO behind Avalon-MM
-// registers on the system clock.
+// Timestamper: timestamps edges (rising, falling or both, chosen for each channel) on NCH
+// inputs against a free-running 64-bit counter on a fast clock, and hands them to Linux through
+// a FIFO behind Avalon-MM registers on the system clock.
 //
 // Fast side (clk_f, 400 MHz from its own PLL): the counter; per channel a four-phase sampler,
-// rising-edge detect and a timestamp register. A captured timestamp is held until the system
+// edge detect and a timestamp register. A captured timestamp is held until the system
 // side has taken it (toggle handshake); an edge that arrives while its channel is still held is
 // counted as missed. The counter also goes out (cnt_out) to the SMTG hubs.
 //
@@ -17,6 +17,12 @@
 // last (270 degree) sample is 1 after one whose last sample was 0, so a sample that resolved the
 // wrong way near the edge can move the timestamp by a quarter but never makes two edges.
 // Timestamps, NOW and cnt_out are all in quarter periods (625 ps): 4 x counter + quarter.
+// A falling edge is the same with every sample inverted: a period whose last sample is 0 after
+// one whose last sample was 1, its quarter the number of 1 samples. Channel n timestamps rising
+// edges while ENABLE[n] is set and falling edges while FALLING[n] is set (both: every edge), and
+// EVT[8] says which an event is. The channel holds one timestamp at a time, of either edge: an
+// edge that follows another before the system side has taken the first (a few system clocks) is
+// missed.
 // System side (clk_s): takes held timestamps into a FIFO, one per clock, lowest channel first;
 // while the FIFO is full nothing is taken, so a full FIFO shows as missed edges, never as
 // wrong data.
@@ -26,8 +32,9 @@
 // clk_s. Reading EVT until it returns not valid, and clearing PEND, lower it.
 //
 // Dividers: a channel in PRESCALE (one with a 10 MHz reference on it) timestamps only every Nth
-// rising edge, N = DIV[n] + 1: the first edge after it is enabled, then every Nth. A write to
-// DIV while the channel is enabled is ignored. Edges between are not missed edges.
+// edge of those it timestamps, N = DIV[n] + 1: the first edge after it is enabled, then every
+// Nth. A write to DIV while the channel is enabled (in ENABLE or FALLING) is ignored. Edges
+// between are not missed edges.
 //
 // Counter clock: with NREF > 0 the counter's PLL takes one of references 0 to NREF (0: made from
 // the board's own oscillator; 1 to NREF: 10 MHz inputs), switched by a clock controller (tsclk)
@@ -60,7 +67,8 @@
 //
 // Registers (byte offsets, 32 bits, little endian; every access one 32-bit word):
 //   0x00 ID        ro  0x4D435443 ("MCTC")
-//   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth, [19:16] NREF; other bits 0
+//   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth, [19:16] NREF, [20] 1: falling edges can
+//                      be timestamped (FALLING, EVT[8]); other bits 0
 //   0x08 FREQ      ro  timestamp units per second: 4 x the counter clock (1600000000), whatever
 //                      the reference
 //   0x0C STATUS    ro  [0] counter PLL locked, [1] counter clock switch under way, [2] the last
@@ -74,20 +82,21 @@
 //   0x10 CTRL      rw  [0] interrupt enable
 //   0x14 CLEAR     wo  write 1 in [0]: empty the FIFO, zero every missed count, clear
 //                      STATUS[7] (reads 0)
-//   0x18 ENABLE    rw  [NCH-1:0] channel enables
+//   0x18 ENABLE    rw  [NCH-1:0] channel enables: bit n, channel n timestamps rising edges
 //   0x1C INTERNAL  ro  bit n: channel n is internal, not on a header
 //   0x20 NOW_LO    ro  reading it takes a snapshot of the counter (the read waits for it) and
 //                      returns bits 31:0; NOW_HI then returns bits 63:32 of the same snapshot.
 //                      All ones: no snapshot (see above).
 //   0x24 NOW_HI    ro
 //   0x28 EVT       ro  reading it takes the oldest event off the FIFO: [31] valid (0: FIFO was
-//                      empty), [7:0] channel; EVT_LO and EVT_HI then hold its timestamp
+//                      empty), [8] 1: a falling edge, [7:0] channel; EVT_LO and EVT_HI then
+//                      hold its timestamp
 //   0x2C EVT_LO    ro
 //   0x30 EVT_HI    ro
 //   0x34 CLKSEL    rw  [2:0] write: switch the counter clock to this reference (ignored while a
 //                      switch is under way, or if above NREF); read: the last written
 //   0x38 REFOK     ro  bit k-1: reference k is present (a steady 10 MHz, measured every 10 ms)
-//   0x3C           reserved, reads 0
+//   0x3C FALLING   rw  [NCH-1:0] bit n: channel n timestamps falling edges; written as ENABLE
 //   0x40+4k MISSED[k] ro  missed-edge counts of channels 4k..4k+3, 8 bits each, lowest channel
 //                      in [7:0], wrapping
 //   0x60 REFINFO   ro  byte k-1 for reference k: [4:0] the channel it is on, [7:6] its kind
@@ -112,8 +121,8 @@
 //   0x80+4n DIV[n] rw  [DIV_W-1:0] channel n's divider, N - 1 (DIV_DEF after reset); 0 for a
 //                      channel without one; written byte by byte; ignored while enabled
 //   other offsets read 0.
-// A timestamp is 16 to 17 quarters (10.0 to 10.6 ns) later than the edge's arrival at the
-// samplers, on the counter's own scale (value 4k from the clock edge that loads k, as NOW and the
+// A timestamp is 16 to 17 quarters (10.0 to 10.6 ns) later than the edge's (rising or falling)
+// arrival at the samplers, on the counter's own scale (value 4k from the clock edge that loads k, as NOW and the
 // hubs see it): a constant delay, the same on every channel. (The bench's form: 20 + the number
 // of sampling instants, every quarter period from the first clock edge, before the edge.)
 /* verilator lint_off UNUSEDSIGNAL */  // address[1:0], most write data bits, now_s[31:0]
@@ -171,7 +180,8 @@ module ts #(
     localparam logic [NCH-1:0] PRE = NCH'(PRESCALE);
 
     // System side registers that the fast side reads (declared here, before their first use).
-    logic [NCH-1:0] en_s = '0;
+    logic [NCH-1:0] en_s = '0;            // ENABLE: rising edges
+    logic [NCH-1:0] fall_s = '0;          // FALLING: falling edges
     logic [NCH-1:0] ack_s = '0;           // never reset: it must stay in step with req_f
     logic           snap_req_s = 1'b0;    // never reset: the fast side follows its level
     logic [DIV_W-1:0] div_s [NCH];        // read by the fast side: written only while disabled
@@ -253,6 +263,7 @@ module ts #(
 
     // Signals from the system side, synchronised.
     logic [NCH-1:0] en_m1 = '0, en_f = '0;
+    logic [NCH-1:0] fall_m1 = '0, fall_f = '0;
     logic [NCH-1:0] ack_m1 = '0, ack_f = '0;
     logic           snap_m1 = 1'b0, snap_f = 1'b0;
 
@@ -260,6 +271,7 @@ module ts #(
     logic [NCH-1:0] req_f = '0;           // toggles when a timestamp is captured
     logic [NCH-1:0] miss_f = '0;          // toggles when an edge is missed
     logic [63:0]    ts_f [NCH];
+    logic [NCH-1:0] edg_f = '0;           // the held timestamp's edge (1: falling), held as ts_f
     logic [63:0]    now_f = '0;
     logic           snap_ack_f = 1'b0;
     logic [DIV_W-1:0] pre_f [NCH];        // edges still to pass before the next timestamp
@@ -267,14 +279,19 @@ module ts #(
 
     always_ff @(posedge clk_f) begin
         en_m1  <= en_s;   en_f  <= en_m1;
+        fall_m1 <= fall_s; fall_f <= fall_m1;
         ack_m1 <= ack_s;  ack_f <= ack_m1;
         snap_m1 <= snap_req_s; snap_f <= snap_m1;
 
+        // An edge: the period's last sample differs from the one before's, which says which
+        // edge it is (0: rising, 1: falling). A falling edge's quarter is that of the samples
+        // inverted.
         for (int i = 0; i < NCH; i++) begin
-            if (en_f[i] && v2[i][3] && !last_f[i]) begin
+            if (v2[i][3] != last_f[i] && (last_f[i] ? fall_f[i] : en_f[i])) begin
                 if (!PRE[i] || pre_f[i] == '0) begin
                     if (req_f[i] == ack_f[i]) begin
-                        ts_f[i]  <= {cnt_f[61:0], quarter(v2[i])};
+                        ts_f[i]  <= {cnt_f[61:0], quarter(last_f[i] ? ~v2[i] : v2[i])};
+                        edg_f[i] <= last_f[i];
                         req_f[i] <= ~req_f[i];
                     end else begin
                         miss_f[i] <= ~miss_f[i];
@@ -282,7 +299,7 @@ module ts #(
                     if (PRE[i]) pre_f[i] <= div_s[i];    // held still while the channel is enabled
                 end else
                     pre_f[i] <= pre_f[i] - 1'b1;
-            end else if (!en_f[i])
+            end else if (!en_f[i] && !fall_f[i])
                 pre_f[i] <= '0;
         end
 
@@ -392,9 +409,9 @@ module ts #(
         plv_m1 <= plv_f;   plv_s <= plv_m1;
     end
 
-    // FIFO of {channel, timestamp}.
+    // FIFO of {channel, edge, timestamp}.
     localparam int DEPTH = 1 << FIFO_AW;
-    logic [CW+63:0]    fifo_mem [DEPTH];
+    logic [CW+64:0]    fifo_mem [DEPTH];
     logic [FIFO_AW:0]  wp, rp;
     wire  [FIFO_AW:0]  level = wp - rp;
     wire               full  = level[FIFO_AW];
@@ -436,7 +453,7 @@ module ts #(
     localparam logic [5:0] R_ID = 6'h00, R_INFO = 6'h01, R_FREQ = 6'h02, R_STATUS = 6'h03,
         R_CTRL = 6'h04, R_CLEAR = 6'h05, R_ENABLE = 6'h06, R_INTERNAL = 6'h07,
         R_NOW_LO = 6'h08, R_NOW_HI = 6'h09, R_EVT = 6'h0a, R_EVT_LO = 6'h0b, R_EVT_HI = 6'h0c,
-        R_CLKSEL = 6'h0d, R_REFOK = 6'h0e,
+        R_CLKSEL = 6'h0d, R_REFOK = 6'h0e, R_FALLING = 6'h0f,
         R_MISSED = 6'h10,                 // R_MISSED + k, k < 8
         R_REFINFO = 6'h18, R_REFFREQ = 6'h19, R_DIVMASK = 6'h1a,
         R_PEROUT = 6'h1b, R_PT_LO = 6'h1c, R_PT_HI = 6'h1d, R_PW_LO = 6'h1e, R_PW_HI = 6'h1f,
@@ -453,10 +470,10 @@ module ts #(
     always_comb for (int b = 0; b < 4; b++) en_mask[8*b +: 8] = {8{avs_byteenable[b]}};
 
     always_ff @(posedge clk_s) begin
-        // Take one waiting timestamp per clock (ts_f is stable: it is not changed again
-        // until this side's ack reaches the fast side).
+        // Take one waiting timestamp per clock (ts_f and edg_f are stable: they are not
+        // changed again until this side's ack reaches the fast side).
         if (take_ok) begin
-            fifo_mem[wp[FIFO_AW-1:0]] <= {take_ch, ts_f[take_ch]};
+            fifo_mem[wp[FIFO_AW-1:0]] <= {take_ch, edg_f[take_ch], ts_f[take_ch]};
             ack_s[take_ch] <= ~ack_s[take_ch];
         end
 
@@ -533,6 +550,7 @@ module ts #(
         if (!rst_s_n) begin
             wp <= '0; rp <= '0;
             en_s <= '0;
+            fall_s <= '0;
             irq_en <= 1'b0;
             irq <= 1'b0;
             snap_busy <= 1'b0;
@@ -553,8 +571,10 @@ module ts #(
                 irq_en <= avs_writedata[0];
             if (avs_write && reg_i == R_ENABLE)
                 en_s <= NCH'((32'(en_s) & ~en_mask) | (avs_writedata & en_mask));
+            if (avs_write && reg_i == R_FALLING)
+                fall_s <= NCH'((32'(fall_s) & ~en_mask) | (avs_writedata & en_mask));
             for (int i = 0; i < NCH; i++)
-                if (PRE[i] && !en_s[i] && avs_write && reg_i == R_DIV + 6'(i))
+                if (PRE[i] && !en_s[i] && !fall_s[i] && avs_write && reg_i == R_DIV + 6'(i))
                     div_s[i] <= DIV_W'((32'(div_s[i]) & ~en_mask) | (avs_writedata & en_mask));
             for (int i = 0; i < NCH; i++)             // wraps; a drop at the resync is a miss
                 missed[i] <= missed[i] + 8'(miss_s[i] != miss_m2[i])
@@ -581,7 +601,7 @@ module ts #(
         rdata = 32'd0;
         case (reg_i)
             R_ID:       rdata = 32'h4D43_5443;
-            R_INFO:     rdata = {12'd0, 4'(NREF), 8'(FIFO_AW), 8'(NCH)};
+            R_INFO:     rdata = {11'd0, 1'b1, 4'(NREF), 8'(FIFO_AW), 8'(NCH)};
             R_FREQ:     rdata = 32'(FREQ_HZ);
             R_STATUS:   rdata = {15'd0, cst_s[1], 8'(level), now_bad, cur_l, cst_s[0], fail_l, clk_busy, lock_m[1]};
             R_CLKSEL:   rdata = {29'd0, clksel};
@@ -598,10 +618,12 @@ module ts #(
             R_PW_HI:    rdata = pw_s[63:32];
             R_CTRL:     rdata = {31'd0, irq_en};
             R_ENABLE:   rdata = 32'(en_s);
+            R_FALLING:  rdata = 32'(fall_s);
             R_INTERNAL: rdata = INTERNAL & 32'((64'd1 << NCH) - 1);
             R_NOW_LO:   rdata = now_to ? '1 : now_f[31:0];  // when the read completes (see waitrequest)
             R_NOW_HI:   rdata = now_s[63:32];
-            R_EVT:      rdata = empty ? 32'd0 : {1'b1, 23'd0, 8'(fifo_mem[rp[FIFO_AW-1:0]][CW+63:64])};
+            R_EVT:      rdata = empty ? 32'd0 : {1'b1, 22'd0, fifo_mem[rp[FIFO_AW-1:0]][64],
+                                                  8'(fifo_mem[rp[FIFO_AW-1:0]][CW+64:65])};
             R_EVT_LO:   rdata = evt_ts[31:0];
             R_EVT_HI:   rdata = evt_ts[63:32];
             default: begin

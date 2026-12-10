@@ -5,8 +5,9 @@
  * for the Terasic DE25-Nano (Altera Agilex 5).
  *
  * The MCTC is a free-running 64-bit counter, whose rate the FREQ register gives,
- * and a number of input channels. A rising edge on an enabled channel puts the
- * counter value and the channel number into a FIFO, and a level interrupt is
+ * and a number of input channels. An edge on an enabled channel (rising, or,
+ * where the hardware can, falling or both: PTP_RISING_EDGE, PTP_FALLING_EDGE)
+ * puts the counter value and the channel number into a FIFO, and a level interrupt is
  * high while the FIFO holds an event (or the periodic output's own interrupt
  * is pending). Each channel is an external timestamp
  * (extts) channel of the clock. There is no network interface.
@@ -82,7 +83,7 @@
 #define MCTC_STATUS		0x0c
 #define MCTC_CTRL		0x10
 #define MCTC_CLEAR		0x14
-#define MCTC_ENABLE		0x18
+#define MCTC_ENABLE		0x18	/* channels that timestamp rising edges */
 #define MCTC_INTERNAL		0x1c
 #define MCTC_NOW_LO		0x20	/* reading takes a snapshot */
 #define MCTC_NOW_HI		0x24
@@ -95,6 +96,7 @@
 #define MCTC_REFINFO		0x60
 #define MCTC_REFFREQ		0x64
 #define MCTC_DIVMASK		0x68
+#define MCTC_FALLING		0x3c	/* channels that timestamp falling edges */
 #define MCTC_PEROUT		0x6c
 #define MCTC_PEROUT_T_LO		0x70	/* target; written while not armed or busy */
 #define MCTC_PEROUT_T_HI		0x74
@@ -106,6 +108,7 @@
 #define MCTC_INFO_NCH		GENMASK(7, 0)
 #define MCTC_INFO_FIFO_LOG2	GENMASK(15, 8)
 #define MCTC_INFO_NREF		GENMASK(19, 16)
+#define MCTC_INFO_FALLING	BIT(20)	/* FALLING and EVT_FALLING exist */
 #define MCTC_STATUS_LOCKED	BIT(0)
 #define MCTC_STATUS_SWITCHING	BIT(1)
 #define MCTC_STATUS_SWITCH_FAIL	BIT(2)
@@ -139,6 +142,7 @@
 #define MCTC_PEROUT_PRESENT	BIT(31)
 #define MCTC_EVT_VALID		BIT(31)
 #define MCTC_EVT_CHAN		GENMASK(7, 0)
+#define MCTC_EVT_FALLING		BIT(8)	/* PTP's events do not say which edge */
 
 #define MCTC_MAX_CHANNELS	32
 
@@ -236,7 +240,10 @@ struct mctc {
 	u64 anchor_ns;
 	u64 mult;
 	u64 base_mult;
-	u32 enabled;
+	u32 enabled;		/* channels on: rising | falling */
+	u32 rising;		/* ENABLE */
+	u32 falling;		/* FALLING */
+	bool has_falling;	/* the hardware timestamps falling edges */
 	u8 missed[MCTC_MAX_CHANNELS];
 	u64 since[MCTC_MAX_CHANNELS];	/* count at which the channel was enabled */
 	bool bad;		/* the counter's clock has failed */
@@ -277,6 +284,23 @@ static void mctc_write(struct mctc *mctc, unsigned int off, u32 val)
 	readl(mctc->base + off);
 }
 
+/* Called with mctc->lock held: the channels' edges to the hardware. */
+static void mctc_write_edges(struct mctc *mctc)
+{
+	mctc_write(mctc, MCTC_ENABLE, mctc->rising);
+	if (mctc->has_falling)
+		mctc_write(mctc, MCTC_FALLING, mctc->falling);
+}
+
+/* Called with mctc->lock held. */
+static void mctc_channels_off(struct mctc *mctc)
+{
+	mctc->enabled = 0;
+	mctc->rising = 0;
+	mctc->falling = 0;
+	mctc_write_edges(mctc);
+}
+
 /*
  * Called with mctc->lock held. The counter's time is lost for good: stop the
  * channels, so that they no longer interrupt, and refuse time from now on.
@@ -288,9 +312,8 @@ static void mctc_mark_bad(struct mctc *mctc, const char *why)
 	dev_err(mctc->dev, "counter clock failed (%s): time unavailable until the driver is loaded again\n",
 		why);
 	mctc->bad = true;
-	mctc->enabled = 0;
 	mctc->pout_on = false;
-	mctc_write(mctc, MCTC_ENABLE, 0);
+	mctc_channels_off(mctc);
 	if (mctc->has_pout)
 		mctc_write(mctc, MCTC_PEROUT, 0);
 }
@@ -858,7 +881,7 @@ static int mctc_enable(struct ptp_clock_info *info,
 		       struct ptp_clock_request *rq, int on)
 {
 	struct mctc *mctc = container_of(info, struct mctc, info);
-	unsigned int ch;
+	unsigned int ch, edges, cur;
 	unsigned long flags;
 	u32 missed;
 	u64 now;
@@ -868,8 +891,16 @@ static int mctc_enable(struct ptp_clock_info *info,
 	if (rq->type != PTP_CLK_REQ_EXTTS)
 		return -EOPNOTSUPP;
 
-	/* The core has checked the index and the flags. */
+	/*
+	 * The core has checked the index and the flags. The old ioctl may name
+	 * no edge: rising then.
+	 */
 	ch = rq->extts.index;
+	edges = rq->extts.flags & PTP_EXTTS_EDGES;
+	if (!edges)
+		edges = PTP_RISING_EDGE;
+	if ((edges & PTP_FALLING_EDGE) && !mctc->has_falling)
+		return -EOPNOTSUPP;
 
 	spin_lock_irqsave(&mctc->lock, flags);
 	/* No events without the interrupt (before probe ends, after shutdown). */
@@ -881,12 +912,15 @@ static int mctc_enable(struct ptp_clock_info *info,
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return -EIO;
 	}
-	if (on && !(mctc->enabled & BIT(ch))) {
+	cur = (mctc->rising & BIT(ch) ? PTP_RISING_EDGE : 0) |
+	      (mctc->falling & BIT(ch) ? PTP_FALLING_EDGE : 0);
+	if (on && cur != edges) {
 		/*
-		 * Count only the edges missed from now on, and report only the
-		 * edges from now on: the channel may have events from an
-		 * earlier enable still in the FIFO. The count is read first, so that an edge
-		 * missed between the two is counted, not absorbed.
+		 * Newly enabled, or for other edges. Count only the edges
+		 * missed from now on, and report only the edges from now on:
+		 * the channel may have events from an earlier enable still in
+		 * the FIFO. The count is read first, so that an edge missed
+		 * between the two is counted, not absorbed.
 		 */
 		missed = mctc_read(mctc, MCTC_MISSED(ch / 4));
 		now = mctc_now(mctc, NULL);
@@ -897,10 +931,18 @@ static int mctc_enable(struct ptp_clock_info *info,
 		mctc->since[ch] = now;
 		mctc->missed[ch] = missed >> (8 * (ch % 4));
 		mctc->enabled |= BIT(ch);
+		mctc->rising &= ~BIT(ch);
+		mctc->falling &= ~BIT(ch);
+		if (edges & PTP_RISING_EDGE)
+			mctc->rising |= BIT(ch);
+		if (edges & PTP_FALLING_EDGE)
+			mctc->falling |= BIT(ch);
 	} else if (!on) {
 		mctc->enabled &= ~BIT(ch);
+		mctc->rising &= ~BIT(ch);
+		mctc->falling &= ~BIT(ch);
 	}
-	mctc_write(mctc, MCTC_ENABLE, mctc->enabled);
+	mctc_write_edges(mctc);
 	spin_unlock_irqrestore(&mctc->lock, flags);
 
 	return 0;
@@ -1327,9 +1369,8 @@ static void mctc_disable_channels(struct mctc *mctc)
 	unsigned long flags;
 
 	spin_lock_irqsave(&mctc->lock, flags);
-	mctc->enabled = 0;
 	mctc->pout_on = false;
-	mctc_write(mctc, MCTC_ENABLE, 0);
+	mctc_channels_off(mctc);
 	if (mctc->has_pout)
 		mctc_write(mctc, MCTC_PEROUT, 0);
 	spin_unlock_irqrestore(&mctc->lock, flags);
@@ -1571,6 +1612,11 @@ static int mctc_probe(struct platform_device *pdev)
 	    FIELD_GET(MCTC_INFO_FIFO_LOG2, val) > 12)
 		return dev_err_probe(dev, -ENODEV, "INFO %#010x\n", val);
 	mctc->fifo_depth = 1U << FIELD_GET(MCTC_INFO_FIFO_LOG2, val);
+	/* Falling edges, if the hardware has them. */
+	if (val & MCTC_INFO_FALLING) {
+		mctc->has_falling = true;
+		mctc->info.supported_extts_flags |= PTP_FALLING_EDGE;
+	}
 	mctc->internal = mctc_read(mctc, MCTC_INTERNAL) & GENMASK(mctc->nch - 1, 0);
 
 	freq = mctc_read(mctc, MCTC_FREQ);
@@ -1595,7 +1641,7 @@ static int mctc_probe(struct platform_device *pdev)
 
 	/* No interrupt, no channels and no output while the counter clock may switch. */
 	mctc_write(mctc, MCTC_CTRL, 0);
-	mctc_write(mctc, MCTC_ENABLE, 0);
+	mctc_write_edges(mctc);
 	if (pout)
 		mctc_write(mctc, MCTC_PEROUT, 0);
 	if ((val & MCTC_PEROUT_PRESENT) && !mctc->has_pout)
@@ -1676,8 +1722,9 @@ static int mctc_probe(struct platform_device *pdev)
 	schedule_delayed_work(&mctc->check, HZ);
 
 	dev_info(dev,
-		 "ptp%d: %u channels (internal %#x), FIFO %u, %u Hz\n",
+		 "ptp%d: %u channels (internal %#x), %s, FIFO %u, %u Hz\n",
 		 ptp_clock_index(mctc->ptp), mctc->nch, mctc->internal,
+		 mctc->has_falling ? "rising and falling edges" : "rising edges",
 		 mctc->fifo_depth, freq);
 	if (mctc->has_pout)
 		dev_info(dev, "one periodic output\n");

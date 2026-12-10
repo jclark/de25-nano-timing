@@ -91,8 +91,9 @@ To test the timestamper and periodic output (`ts.sv`):
 fpga/sim/run-ts.sh
 ```
 
-This drives rising edges at random times on every channel and checks each timestamp to the quarter period, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
+This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each timestamp to the quarter period and which edge it is marked as, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
+Before that, it checks that both edges of 1 us pulses are timestamped.
 It also tests arming while the previous pulse is high, cancellation, targets in the past and disabling the output.
 Make sure `run-ts.sh` passes after any change to `ts.sv`.
 
@@ -136,7 +137,7 @@ fpga/lean/check.sh
 This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain`) with no external packages, and runs in a few seconds.
 It fails on any error, warning or unfinished proof.
 
-- `TsSpec/Edge.lean` proves that for every input, the four samples in a period produce one timestamp per rising edge accurate to the quarter period, and are off by at most one quarter (never dropping or duplicating an edge) when the sample closest to the edge goes the wrong way.
+- `TsSpec/Edge.lean` proves that for every input, the four samples in a period produce one timestamp per rising edge accurate to the quarter period, and are off by at most one quarter (never dropping or duplicating an edge) when the sample closest to the edge goes the wrong way; and, for one period, the same for a falling edge.
 - `TsSpec/Window.lean` proves the band of frequencies `tsclk` accepts as 10 MHz and that its edge counter cannot overflow.
 - `TsSpec/Target.lean` proves the driver's conversion of a periodic output edge time into a hardware target: the result lies on the 2.5 ns grid, is within half a grid step of the exact count, and never moves earlier for a later time.
 

@@ -19,6 +19,9 @@ Proved, for every input:
 * `rising_gives_edge`, `edge_from_rising`: when the input's transitions are at least four
   instants apart, there is exactly one edge for each rising transition, in the period of
   the transition, and its stamp is the instant of the first 1 sample: exact, to the quarter;
+* `window_fall`: a falling edge, found with the samples inverted (the period's last sample
+  0, the one before the period 1; quarter: the number of 1 samples), is likewise one edge
+  for one fall within a period's window, at the place of the first 0 sample;
 * `glitch`: one sample that resolved the wrong way next to a transition moves that
   transition by one instant (so the stamp by one quarter) and makes no other edge, given
   transitions six instants apart (so that the moved ones are still four apart).
@@ -81,6 +84,20 @@ theorem window (w0 w1 w2 w3 w4 : Bool) (h : oneChange w0 w1 w2 w3 w4) :
     (w2 = true ∧ w1 = false → quarter w1 w2 w3 w4 = 1) ∧
     (w3 = true ∧ w2 = false → quarter w1 w2 w3 w4 = 2) ∧
     (w4 = true ∧ w3 = false → quarter w1 w2 w3 w4 = 3) := by
+  revert h
+  cases w0 <;> cases w1 <;> cases w2 <;> cases w3 <;> cases w4 <;> unfold oneChange quarter <;> decide
+
+/-- The same for a falling edge, which `ts.sv` finds with the samples inverted: with at most
+    one change, the period's last sample is 0 after a 1 exactly when the change is a fall,
+    and the quarter of the inverted samples is then the place of the first 0. -/
+theorem window_fall (w0 w1 w2 w3 w4 : Bool) (h : oneChange w0 w1 w2 w3 w4) :
+    ((w4 = false ∧ w0 = true) ↔
+      ((w1 = false ∧ w0 = true) ∨ (w2 = false ∧ w1 = true) ∨
+       (w3 = false ∧ w2 = true) ∨ (w4 = false ∧ w3 = true))) ∧
+    (w1 = false ∧ w0 = true → quarter (!w1) (!w2) (!w3) (!w4) = 0) ∧
+    (w2 = false ∧ w1 = true → quarter (!w1) (!w2) (!w3) (!w4) = 1) ∧
+    (w3 = false ∧ w2 = true → quarter (!w1) (!w2) (!w3) (!w4) = 2) ∧
+    (w4 = false ∧ w3 = true → quarter (!w1) (!w2) (!w3) (!w4) = 3) := by
   revert h
   cases w0 <;> cases w1 <;> cases w2 <;> cases w3 <;> cases w4 <;> unfold oneChange quarter <;> decide
 
