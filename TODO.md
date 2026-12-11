@@ -21,14 +21,15 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
   - with Signal Tap once: the counter PLL's lock output against its reset, the lock time
     against the 10 ms limit, the 400 MHz while relocking.
 - **Testing the existing PPS inputs**: only channels 0 and 8 have been tried, and falling
-  edges on none.
+  edges on channel 8 only.
 - **Testing the periodic output** (JP2 pin 6), on a board:
-  - periods between 1 s and 1 ms, and pulse widths, measured on an input that timestamps
-    both edges (1 Hz and 1 kHz, a 100 ms pulse and a phase have been tried, through a
-    jumper to an input, rising edges only);
+  - periods between 1 s and 1 ms (1 Hz and 1 kHz have been tried, with widths from 1 us to
+    the period less 1 us and a phase, through a jumper to an input that timestamps both
+    edges); a pulse or a gap of 100 ns, the least allowed;
   - the output at 1 kHz with the inputs busy: no event missed that would not be otherwise;
-  - while a servo steers the clock (rate changes every second) and across a step of the
-    clock: every edge within the grid of the time asked for, none missing, none doubled;
+  - a long run while a servo steers the clock (a few minutes have been tried, and the rate
+    and the time changed by hand: every edge within the grid of the time asked for, none
+    missing, none doubled);
   - a start time in the past; the request repeated with other values while running; off;
   - with a full FIFO (nothing reading the other channels' events): the output goes on;
   - the pin on an oscilloscope: the edge's shape, and the pulse width.
