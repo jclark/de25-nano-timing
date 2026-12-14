@@ -53,10 +53,10 @@ Each row shows a facing pair of pins.
 | fake ground | 27 | 28 | Channel 7 |
 | **3.3 V** | 29 | 30 | **GND** |
 | free | 31 | 32 | UART TX, `/dev/ttyS2` |
-| SPI SCLK (SPI master 0) | 33 | 34 | UART RX, `/dev/ttyS2` |
-| SPI MOSI | 35 | 36 | I2C SCL (`10c02a00.i2c`) |
-| SPI MISO | 37 | 38 | I2C SDA |
-| SPI CE0 | 39 | 40 | SPI CE1 |
+| free | 33 | 34 | UART RX, `/dev/ttyS2` |
+| free | 35 | 36 | I2C SCL (`10c02a00.i2c`) |
+| free | 37 | 38 | I2C SDA |
+| free | 39 | 40 | free |
 
 ## JP2
 
@@ -78,10 +78,10 @@ Each row shows a facing pair of pins.
 | fake ground | 27 | 28 | Channel 15 |
 | **3.3 V** | 29 | 30 | **GND** |
 | free | 31 | 32 | UART TX, `/dev/ttyS4` |
-| SPI SCLK (SPI master 1) | 33 | 34 | UART RX, `/dev/ttyS4` |
-| SPI MOSI | 35 | 36 | I2C SCL (`10c02b00.i2c`) |
-| SPI MISO | 37 | 38 | I2C SDA |
-| SPI CE0 | 39 | 40 | SPI CE1 |
+| free | 33 | 34 | UART RX, `/dev/ttyS4` |
+| free | 35 | 36 | I2C SCL (`10c02b00.i2c`) |
+| free | 37 | 38 | I2C SDA |
+| free | 39 | 40 | free |
 
 ### Pin definitions
 
@@ -107,7 +107,7 @@ I2C buses and PTP clocks do not, because Linux numbers them in the order their d
 To find the bus number of an I2C controller, look for an `i2c-<number>` directory in `/sys/bus/platform/devices/<address>.i2c/`.
 For giving the MCTC a fixed device name, see [Giving the MCTC a fixed device name](install.md#giving-the-mctc-a-fixed-device-name).
 
-All pins used by the base core stay in the same places with the same functions: pins 6, 8, 10, 14 and 33 to 40 on JP1, and pins 33 to 40 on JP2.
+All pins used by the base core stay in the same places with the same functions: pins 6, 8, 10, 14, 36 and 38 on JP1, and pins 36 and 38 on JP2.
 Any wiring made for the base core continues to work unchanged.
 
 ## Channels

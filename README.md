@@ -21,7 +21,7 @@ The `timing` core provides:
 The main use case is connecting PPS outputs from several GNSS receivers or other clocks and comparing them with each other and with the system clock to about a nanosecond.
 Used this way, the board works as a multi-channel time interval counter.
 
-The design is built on de25-nano-debian's base FPGA design and keeps everything the base design provides: Ethernet with `eth0`'s PHC, HDMI, the fan controller, and the header UART, I2C and SPI interfaces.
+The design is built on de25-nano-debian's base FPGA design and keeps everything the base design provides: Ethernet with `eth0`'s PHC, HDMI, the fan controller, and the header UART and I2C interfaces.
 It installs as a separate package alongside the base core and is selected with `de25-fpga select timing`.
 Selecting it does not write to the board's flash.
 

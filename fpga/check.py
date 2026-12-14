@@ -70,6 +70,12 @@ KNOWN_CLK_RULES = [
 KNOWN_STA_WARNINGS = {
     '21620': "the Design Assistant's summary; its rules are checked here one by one",
 }
+# And those expected by their text: (pattern, why).
+KNOWN_STA_TEXT = [
+    (r'\((332049|332174)\): Ignored \w+ at jtag\.sdc\(',
+     "Altera's constraints on the FPGA's JTAG pins, which the base keeps for a derived design "
+     "that uses them (a JTAG UART, SignalTap); this design has nothing on those pins"),
+]
 
 results, data = [], {}
 
@@ -132,7 +138,8 @@ def main(argv):
                      if l.startswith('Critical Warning')]
     new = sorted({l[:150] for l in sta.splitlines() if l.startswith('Warning')
                   and re.match(r'Warning \((\d+)\)', l)
-                  and re.match(r'Warning \((\d+)\)', l).group(1) not in KNOWN_STA_WARNINGS})
+                  and re.match(r'Warning \((\d+)\)', l).group(1) not in KNOWN_STA_WARNINGS
+                  and not any(re.search(p, l) for p, _ in KNOWN_STA_TEXT)})
     check('critical-warnings', not crit, '; '.join(crit[:5]) if crit else 'none')
     check('sta-warnings', not new, '; '.join(new[:5]) if new else 'only known ones', warn=True)
 
