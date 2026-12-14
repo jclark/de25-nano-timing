@@ -9,10 +9,10 @@ The `timing` core provides:
 - 16 timestamping inputs on the two 40-pin GPIO headers.
   An edge on any input (rising, falling or both, chosen for each input) is timestamped against a single free-running counter in units of 625 ps.
 - A periodic output on JP2 pin 6, for a PPS signal or any period of 1 ms or more, with configurable pulse width.
-  `eth0`'s PHC periodic output on JP1 pin 6 is also timestamped inside the FPGA, on an internal channel.
+  The periodic output of the Ethernet PHC (the PTP hardware clock of the board's Ethernet port, `EMAC0`'s PHC) on JP1 pin 6 is also timestamped inside the FPGA, on an internal channel.
 - Four 10 MHz inputs on pins 1 and 3 of each header.
   Any of these can clock the counter instead of the onboard oscillator, and each is also a timestamping channel that timestamps every Nth edge.
-  The base design can also clock `eth0`'s PHC from one of these pins using `de25-fpga set eth0-clock`.
+  The base design can also clock the Ethernet PHC from one of these pins using `de25-fpga set emac0-clock`.
 - A Linux PTP hardware clock (`/dev/ptpN`, named `jclark MCTC`) with no associated network interface.
   Each input appears as an external timestamp (`extts`) channel and the output as a periodic output (`perout`), so chrony, SatPulse, `ts2phc` and `testptp` can use it like any other PHC.
 - Hardware cross-timestamping against the Linux system clock (`PTP_SYS_OFFSET_PRECISE`), which works even while the timestamping inputs are enabled.
@@ -21,7 +21,7 @@ The `timing` core provides:
 The main use case is connecting PPS outputs from several GNSS receivers or other clocks and comparing them with each other and with the system clock to about a nanosecond.
 Used this way, the board works as a multi-channel time interval counter.
 
-The design is built on de25-nano-debian's base FPGA design and keeps everything the base design provides: Ethernet with `eth0`'s PHC, HDMI, the fan controller, and the header UART and I2C interfaces.
+The design is built on de25-nano-debian's base FPGA design and keeps everything the base design provides: Ethernet with its PHC, HDMI, the fan controller, and the header UART and I2C interfaces.
 It installs as a separate package alongside the base core and is selected with `de25-fpga select timing`.
 Selecting it does not write to the board's flash.
 

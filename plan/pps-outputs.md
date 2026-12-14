@@ -2,8 +2,8 @@
 
 Pin 6 of each header is a PPS output.
 
-- **JP1 pin 6** carries eth0's PHC's periodic output: EMAC0's PPS, controlled through
-  eth0's PHC's standard periodic-output (perout) interface. The pin is the base design's, not
+- **JP1 pin 6** carries EMAC0's PHC's periodic output: EMAC0's PPS, controlled through
+  EMAC0's PHC's standard periodic-output (perout) interface. The pin is the base design's, not
   this design's, so changing what it carries is a change to the base. The same signal is
   timestamped inside the FPGA on an internal channel.
 - **JP2 pin 6** carries the MCTC's periodic output, described here.
@@ -73,7 +73,7 @@ internal channel comes last:
 | 8 to 15 | JP2 inputs |
 | 16, 17 | JP1's 10 MHz inputs (references 1, 2) |
 | 18, 19 | JP2's 10 MHz inputs (references 3, 4) |
-| 20 | eth0's PHC's periodic output (internal) |
+| 20 | EMAC0's PHC's periodic output (internal) |
 
 ### Checks
 
@@ -86,7 +86,7 @@ internal channel comes last:
 
 ## Still open
 
-- What JP1 pin 6 carries is the base's to decide: eth0's PHC's output, as now, or a choice.
+- What JP1 pin 6 carries is the base's to decide: EMAC0's PHC's output, as now, or a choice.
 - The delay from the output register to the pin (measured with a jumper from JP2 pin 6 to an
   input, the input's timestamps against the times asked for: that is the whole delay
   through the pin, the jumper and the input pin).

@@ -34,16 +34,17 @@ A Raspberry Pi add-on board will not fit.
 
 Each row shows a facing pair of pins.
 "Channel N" is MCTC timestamping channel N.
+The "Ethernet PHC" is the PTP hardware clock of the board's Ethernet port (`EMAC0`'s PHC).
 
 | Inner row | Pin | Pin | Edge row |
 |---|---|---|---|
 | 10 MHz in (external input), channel 16 | 1 | 2 | fake ground |
 | 10 MHz in (oscillator input), channel 17 | 3 | 4 | fake ground |
-| fake ground | 5 | 6 | PPS out: `eth0`'s PHC periodic output (also internal channel 20) |
+| fake ground | 5 | 6 | PPS out: the Ethernet PHC's periodic output (also internal channel 20) |
 | free | 7 | 8 | UART TX, `/dev/ttyS1` |
 | free | 9 | 10 | UART RX, `/dev/ttyS1` |
 | **5 V** | 11 | 12 | **GND** |
-| fake ground | 13 | 14 | Channel 0 (also `eth0`'s PHC timestamp input) |
+| fake ground | 13 | 14 | Channel 0 (also the Ethernet PHC's timestamp input) |
 | fake ground | 15 | 16 | Channel 1 |
 | fake ground | 17 | 18 | Channel 2 |
 | fake ground | 19 | 20 | Channel 3 |
@@ -98,7 +99,7 @@ These pins are input-only with weak pull-ups, so nothing toggles if nothing is c
 Any of the four pins can serve as the MCTC counter reference.
 Each pin is also an MCTC channel that timestamps every Nth rising edge, once per second by default.
 See [Clocking and 10 MHz references](how-it-works.md#clocking-and-10-mhz-references) for details.
-The base design can also clock `eth0`'s PHC from one of these pins; see [Clocking `eth0`'s PHC](install.md#clocking-eth0s-phc).
+The base design can also clock the Ethernet PHC from one of these pins; see [Clocking the Ethernet PHC](install.md#clocking-the-ethernet-phc).
 
 Pins marked **free** are not connected in this design.
 
@@ -116,12 +117,12 @@ Each channel timestamps rising edges, falling edges or both, as the program that
 
 | Channel | Pin | Notes |
 |---|---|---|
-| 0 | JP1 pin 14 | Shared with `eth0`'s PHC timestamp input (`extts` channel 1), so one PPS wired here is timestamped by both clocks |
+| 0 | JP1 pin 14 | Shared with the Ethernet PHC's timestamp input (`extts` channel 1), so one PPS wired here is timestamped by both clocks |
 | 1 to 7 | JP1 pins 16, 18, 20, 22, 24, 26, 28 | External PPS inputs |
 | 8 to 15 | JP2 pins 14, 16, 18, 20, 22, 24, 26, 28 | External PPS inputs |
 | 16, 17 | JP1 pins 1, 3 | 10 MHz inputs (external, oscillator); timestamps every Nth edge, 1 Hz by default |
 | 18, 19 | JP2 pins 1, 3 | 10 MHz inputs (external, oscillator); timestamps every Nth edge, 1 Hz by default |
-| 20 | internal | `eth0`'s PHC periodic output, tapped inside the FPGA on its way to JP1 pin 6 |
+| 20 | internal | The Ethernet PHC's periodic output, tapped inside the FPGA on its way to JP1 pin 6 |
 
 ## Connecting a GNSS receiver
 
@@ -141,7 +142,7 @@ A receiver powered from a 5 V pin must still use 3.3 V signals on its UART and P
 Most receiver modules on 5 V breakout boards do, but check before connecting one.
 
 The JP1 5 V block is the right place for your first receiver.
-Its PPS input also reaches `eth0`'s PHC, which is what SatPulse and the base setup use, and its serial port (`/dev/ttyS1`) is the SoC's own UART rather than a soft UART in the FPGA.
+Its PPS input also reaches the Ethernet PHC, which is what SatPulse and the base setup use, and its serial port (`/dev/ttyS1`) is the SoC's own UART rather than a soft UART in the FPGA.
 
 ### Additional PPS inputs
 
@@ -156,7 +157,7 @@ If the board is otherwise floating and that ground connection is poor, mains-rel
 
 Pin 6 of each header is a periodic output, with a fake ground on pin 5 beside it.
 
-- JP1 pin 6 is `eth0`'s PHC periodic output, as on the base core.
+- JP1 pin 6 is the Ethernet PHC's periodic output, as on the base core.
 - JP2 pin 6 is the MCTC periodic output, configured through the MCTC PTP clock (period, start time or phase, and pulse width; see [Generating a PPS output](install.md#generating-a-pps-output)).
   It stays low until a program enables it, and its edges fall on a 2.5 ns grid.
 

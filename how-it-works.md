@@ -108,8 +108,8 @@ A reference that is not present is refused at once.
 If a present reference fails to lock, the controller tries reference 0 instead; if even reference 0 does not lock, the switch ends as failed with the PLL left running unlocked.
 Whenever the requested reference cannot be used, the driver leaves the counter on reference 0.
 
-`eth0`'s PHC is not part of the MCTC.
-The base design can clock `eth0`'s PHC from one of the same 10 MHz header pins using its own PLL and the `de25-fpga set eth0-clock` setting, which is off by default and checked once at boot (see "eth0's PTP clock from the FPGA" in de25-nano-debian's `how-it-works.md`).
+The Ethernet PHC (`EMAC0`'s PHC, the PTP hardware clock of the board's Ethernet port) is not part of the MCTC.
+The base design can clock the Ethernet PHC from one of the same 10 MHz header pins using its own PLL and the `de25-fpga set emac0-clock` setting, which is off by default and checked once at boot (see "EMAC0's PTP clock from the FPGA" in de25-nano-debian's `how-it-works.md`).
 Those pins are inputs of the base design, and the `timing` core reads them too.
 
 If the active reference fails after it was selected, the hardware does not switch away from it.
@@ -236,7 +236,7 @@ The MCTC feeds its counter into that fabric input.
 
 The driver uses the hub of the second MAC (`EMAC1`), which is not used for Ethernet on the DE25-Nano.
 The base design routes `EMAC1` to the FPGA and ties it off, which makes the SoC expose the hub's fabric counter input.
-The driver never touches `EMAC0` (the board's `eth0` interface) or `eth0`'s PHC.
+The driver never touches `EMAC0` (the board's Ethernet port) or the Ethernet PHC.
 To take a cross-timestamp, the driver toggles `EMAC1`'s general-purpose output to trigger the hub and reads the two captured values through `EMAC1`'s MDIO registers.
 It checks that each captured value lies between readings taken just before and just after the trigger, and returns the pair through `PTP_SYS_OFFSET_PRECISE`.
 One call takes about 0.4 ms, almost all of it spent on MDIO reads.
@@ -244,8 +244,8 @@ One call takes about 0.4 ms, almost all of it spent on MDIO reads.
 When the counter runs on reference 0, the MCTC counter and the SoC system counter run from the same onboard 50 MHz oscillator, so their difference stays constant and successive cross-timestamps agree to a count or two.
 On a 10 MHz reference input, the two clocks have different rates and cross-timestamping measures that difference.
 
-Because this uses `EMAC1`'s hub instead of `eth0`'s PHC timestamp input, it works while the MCTC's inputs are enabled.
-By contrast, `eth0`'s PHC shares hardware between its cross-timestamp and its external timestamp input, and refuses to cross-timestamp while external timestamping is on.
+Because this uses `EMAC1`'s hub instead of the Ethernet PHC's timestamp input, it works while the MCTC's inputs are enabled.
+By contrast, the Ethernet PHC shares hardware between its cross-timestamp and its external timestamp input, and refuses to cross-timestamp while external timestamping is on.
 
 The `jclark,smtg-mac` device tree property names the MAC to use.
 The driver takes that MAC's clocks and resets from its device tree node, and refuses to use a node that is enabled for Ethernet.

@@ -24,7 +24,7 @@ the only source of the MCTC's interrupt, not because anything needs the measurem
   a fixed delay from the output register to channel 21's samplers, which is not the delay to
   the pin.
 
-Channel 20 is different and stays: it timestamps eth0's PHC's periodic output (JP1 pin 6) on
+Channel 20 is different and stays: it timestamps EMAC0's PHC's periodic output (JP1 pin 6) on
 the MCTC's counter, which ties the two clocks together in hardware.
 
 ## The change

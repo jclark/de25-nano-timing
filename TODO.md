@@ -5,7 +5,7 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 ## Testing on a board
 
 - **Testing the 10 MHz inputs**, as in [plan/10mhz.md](plan/10mhz.md), "Testing", and:
-  - eth0's PHC on a pin 3 oscillator by the base's setting (`de25-fpga set eth0-clock jp1-3`) while
+  - EMAC0's PHC on a pin 3 oscillator by the base's setting (`de25-fpga set emac0-clock jp1-3`) while
     the MCTC's counter is on it too: both PHCs at the same rate (channel 20 against the
     counter);
   - `dmesg` names the reference the counter is on; many power cycles;
@@ -16,7 +16,7 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
     logged, the FPGA PHC gives no time, nothing hangs;
   - the driver loaded again with each `clock` value, including an absent and a pulled
     reference; a reboot (a cold reset of the SoC on this board);
-  - the MCTC driver probing before and after eth0, and `PTP_SYS_OFFSET_PRECISE` with the
+  - the MCTC driver probing before and after EMAC0's driver, and `PTP_SYS_OFFSET_PRECISE` with the
     counter on a 10 MHz input (the select bit is shared with EMAC1, whose hub it uses);
   - with Signal Tap once: the counter PLL's lock output against its reset, the lock time
     against the 10 ms limit, the 400 MHz while relocking.

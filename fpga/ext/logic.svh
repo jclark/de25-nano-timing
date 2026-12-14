@@ -29,7 +29,7 @@ assign hub_cnt     = ts_cnt;
 // References: 0 the 50 MHz divided by 5; 1 JP1 pin 1; 2 JP1 pin 3; 3 JP2 pin 1; 4 JP2 pin 3
 // (the base's 10 MHz input ports; pin 1 is called an external input and pin 3 an oscillator
 // input: REF_INFO below). Held in reset by the base's system reset, which is low until the device has entered
-// user mode. (eth0's PTP clock from a header pin is the base's, not this design's.)
+// user mode. (EMAC0's PTP clock from a header pin is the base's, not this design's.)
 tsclk #(.NREF(4)) u_tsclk (
     .clk50       (ts_clk50),
     .rst_n       (sys_clk_100_reset_n),

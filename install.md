@@ -78,30 +78,30 @@ Reloading the driver also resets the MCTC's software clock state.
 If the active reference fails while the driver is running (for example, if the cable is unplugged), the driver logs `counter clock failed` in `dmesg`.
 From then on, all time and timestamp calls fail with `-EIO` until the driver is reloaded, so the clock never returns a wrong time.
 
-### Clocking `eth0`'s PHC
+### Clocking the Ethernet PHC
 
-`eth0`'s PHC keeps its default clock unless you configure another one.
-If you have a good 10 MHz oscillator on a header pin, you can clock `eth0`'s PHC from it for better holdover as a PTP grandmaster.
+The Ethernet PHC (`EMAC0`'s PHC, the PTP hardware clock of the board's Ethernet port) keeps its default clock unless you configure another one.
+If you have a good 10 MHz oscillator on a header pin, you can clock the Ethernet PHC from it for better holdover as a PTP grandmaster.
 Use `de25-fpga` to name the header pin and reboot; for JP1 pin 3:
 
 ```
-sudo de25-fpga set eth0-clock jp1-3
+sudo de25-fpga set emac0-clock jp1-3
 sudo reboot
 de25-fpga status
 ```
 
 Use `jp1-1` to select JP1 pin 1 instead.
-At boot, the base design checks the selected pin once (for a 10 MHz signal and PLL lock) and derives `eth0`'s PHC clock from it.
+At boot, the base design checks the selected pin once (for a 10 MHz signal and PLL lock) and derives the Ethernet PHC's clock from it.
 If the check fails, it falls back to the onboard clock and `de25-fpga status` says why.
 
-To switch back to the internal clock, run `sudo de25-fpga set eth0-clock internal` and reboot.
+To switch back to the internal clock, run `sudo de25-fpga set emac0-clock internal` and reboot.
 The hardware clock switch is cleared only by a cold reset; an ordinary reboot is a cold reset on the DE25-Nano (as is a power cycle), whereas a warm reset is not.
-This setting belongs to de25-nano-debian and works with the base core as well; see "eth0's PTP clock from the FPGA" in de25-nano-debian's `how-it-works.md` for details.
+This setting belongs to de25-nano-debian and works with the base core as well; see "EMAC0's PTP clock from the FPGA" in de25-nano-debian's `how-it-works.md` for details.
 
 ### Giving the MCTC a fixed device name
 
 Linux numbers `/dev/ptpN` devices in the order their drivers start.
-With `ptp_jclark_mctc` loaded at boot, the MCTC is usually `/dev/ptp0` and `eth0`'s PHC is `/dev/ptp1`, the opposite of the base core.
+With `ptp_jclark_mctc` loaded at boot, the MCTC is usually `/dev/ptp0` and the Ethernet PHC is `/dev/ptp1`, the opposite of the base core.
 To give the MCTC a fixed device path at `/dev/ptp_mctc`, create `/etc/udev/rules.d/80-ptp-mctc.rules`:
 
 ```
@@ -123,7 +123,7 @@ To list the PTP clocks and their names:
 grep . /sys/class/ptp/*/clock_name
 ```
 
-This lists `jclark MCTC` alongside `eth0`'s PHC.
+This lists `jclark MCTC` alongside the Ethernet PHC.
 
 ### Reading timestamps
 
@@ -180,7 +180,7 @@ refclock SOCK /var/run/chrony.satpulse.sock poll 0 filter 1 refid GNSS noselect
 refclock PHC /dev/ptp_mctc:extpps:pin=-1 poll 2 refid MCTC lock GNSS
 ```
 
-In this setup, omit the `interface` key from the `[phc]` section of `/etc/satpulse.toml` so that `satpulsed` does not also try to steer `eth0`'s PHC.
+In this setup, omit the `interface` key from the `[phc]` section of `/etc/satpulse.toml` so that `satpulsed` does not also try to steer the Ethernet PHC.
 chrony starts using the MCTC about 15 seconds after startup, with no network connection needed.
 
 Without serial data from the receiver, you can use an NTP server instead:

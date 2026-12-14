@@ -9,7 +9,7 @@
 //
 // The main instance (u_clk, ts.sv's dut), through the bus as a driver would use it:
 //  - nothing before the reset release; REFOK and STATUS[16] after two gates;
-//  - register 0x3C (MACCLK until eth0's clock moved to the base) reads 0;
+//  - register 0x3C (MACCLK until EMAC0's clock moved to the base) reads 0;
 //  - switches: to 1 (success; busy seen), to 3 (absent: fails at once, stays), to 4 (1% off:
 //    not present), reference 0's PLL check of its duty, a lock that chatters (fails, back to
 //    0), reference 0 itself refusing (fails without a loop), a reference lost while in use

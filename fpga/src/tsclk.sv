@@ -1,7 +1,7 @@
 // Clock control for the timestamper's PLL, on the board's 50 MHz (clk50), which runs from
 // configuration and is no PLL's output. Held in reset while rst_n is low (the base's system
 // reset: low until the device has entered user mode and whenever the FPGA is reset); the PLL
-// is held in reset then too. (eth0's PTP clock from a header pin is the base's.)
+// is held in reset then too. (EMAC0's PTP clock from a header pin is the base's.)
 //
 // References: NREF 10 MHz inputs (reference k on ref_in[k-1]), and reference 0, 10 MHz made
 // from clk50 (divided by 5, both edges: 50% duty, as the PLLs require of a 10 MHz reference).

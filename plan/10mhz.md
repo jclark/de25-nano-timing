@@ -19,7 +19,7 @@ can be made from the board's 50 MHz.
 
 Clocks:
 
-- **eth0's PHC**, the Ethernet MAC's PHC. Its source: its own internal clock, or a clock
+- **EMAC0's PHC**, the Ethernet MAC's PHC. Its source: its own internal clock, or a clock
   from the FPGA.
 - **The FPGA PHC** (the timestamper). Its source: a clock made from the board's
   50 MHz, as now, or a 10 MHz input.
@@ -29,13 +29,13 @@ Clocks:
 
 What a 10 MHz input can do:
 
-1. **Drive eth0's PHC.** One input at a time.
+1. **Drive EMAC0's PHC.** One input at a time.
 2. **Drive the FPGA PHC.** One input at a time.
 3. **Be measured**: divided down and timestamped on a channel of the FPGA PHC. Any
    number of inputs at once.
 
 One input can drive both PHCs; they then run at the same rate. Measuring the input that
-drives the FPGA PHC shows nothing, since it always comes out exact. eth0's PHC is measured
+drives the FPGA PHC shows nothing, since it always comes out exact. EMAC0's PHC is measured
 already: its PPS is on an internal channel.
 
 ## Decided
@@ -54,12 +54,12 @@ already: its PPS is on an internal channel.
   such as a TCXO's); its filter combines up to 64 samples a poll by default, so up to about
   16 Hz suits it. At such rates the driver's event rate is no concern.
 
-## eth0's PHC driven by a 10 MHz input
+## EMAC0's PHC driven by a 10 MHz input
 
-- **Why**: a better PTP grandmaster. eth0's PHC's holdover is then that of the oscillator on
+- **Why**: a better PTP grandmaster. EMAC0's PHC's holdover is then that of the oscillator on
   the input, which can be much better than that of its own clock. Useful with or without any timestamping.
-- **Moved to the base** (de25-nano-debian, 2026-12-07): eth0's PHC is the base's, not part
-  of the MCTC. The base's own PLL and setting (`de25-fpga set eth0-clock`, naming a header
+- **Moved to the base** (de25-nano-debian, 2026-12-07): EMAC0's PHC is the base's, not part
+  of the MCTC. The base's own PLL and setting (`de25-fpga set emac0-clock`, naming a header
   pin or the board clock; off by default; a pin is checked once at boot) do it, and this
   design has no part in it.
 
@@ -69,7 +69,7 @@ With a 10 MHz oscillator on pin 3 of one header and a GNSS receiver's PPS on an 
 
 - **The FPGA PHC from the oscillator input**: the GNSS PPS measures the oscillator against
   GNSS; compare with the FPGA PHC from the 50 MHz.
-- **eth0's PHC from the oscillator input**: its PPS on its internal channel shows it running
+- **EMAC0's PHC from the oscillator input**: its PPS on its internal channel shows it running
   at the FPGA PHC's rate when both are from the same input.
 - **Measured inputs**: each appears on its channel at the rate set; the external input with
   a 10 MHz reference connected to pin 1.
@@ -88,10 +88,10 @@ Implemented in `fpga/src/tsclk.sv`, `fpga/src/ts.sv` and the driver; checked by
 - **The FPGA PHC's input** is chosen by the driver when it loads, before it registers the
   clock (module parameter `clock`, default the first oscillator input present). An input that is
   absent or does not lock gives reference 0, the board's 50 MHz.
-- **eth0's PHC's input** is the base's (since 2026-12-07): off by default; a setting read at
+- **EMAC0's PHC's input** is the base's (since 2026-12-07): off by default; a setting read at
   boot names a header pin or the board clock; a pin is checked once (about 10 MHz there, its
   PLL locked), and if it fails the base makes the clock from the board clock instead, so the
-  clock Linux is told about is always there. The first version of this design chose eth0's
+  clock Linux is told about is always there. The first version of this design chose EMAC0's
   input itself by a fixed rule (JP1 pin 3, else JP2 pin 3, else reference 0), which was
   never decided and is gone.
 - **Measured inputs** are pin channels 16-19, not internal ones, each timestamping every

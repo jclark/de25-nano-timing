@@ -48,10 +48,10 @@ Other details found during bring-up:
 - Routing a MAC to the FPGA enables an option (`FPGA_EMAC_PTP_clk_en`) by default that exposes an FPGA PTP reference clock input to all three MACs.
   Up to de25-nano-debian 0.2, the base design switched this off as a precaution.
   The option only exposes the input; a single bit shared by all three MACs (`ptp_clk_sel` in `TSN_GLOBAL`, cleared only by a cold reset, which an ordinary reboot is on the DE25-Nano) selects it, and a patched `dwmac-socfpga` sets that bit when a MAC's device tree node includes `altr,f2h_ptp_ref_clk`.
-  The base design drives that input and requests it only when `eth0-clock` names a header pin that passes its boot check; the `timing` core does neither.
+  The base design drives that input and requests it only when `emac0-clock` names a header pin that passes its boot check; the `timing` core does neither.
 - A MAC routed to the FPGA requires its receive and transmit clocks to be running before leaving reset; the base design supplies the 100 MHz system clock.
 - The hub is read over that MAC's MDIO bus at port `0x15` using clause 22: four 16-bit registers for each captured 64-bit value.
-- Mainline Linux already uses `EMAC0`'s hub for `eth0`'s PHC (`dwmac-socfpga.c`), reading only the system counter capture.
+- Mainline Linux already uses `EMAC0`'s hub for its PHC (`dwmac-socfpga.c`), reading only the system counter capture.
 
 Two things have not been measured yet: the hub's fixed delay between its two captures, and the highest clock rate its fabric input accepts (400 MHz works).
 
@@ -65,7 +65,7 @@ In the full design built on de25-nano-debian, all four pins are used as the 10 M
 
 ## Which PLL sites accept a fabric reference
 
-Both the counter PLL and the base design's PLL for `eth0`'s PHC take their reference from a fabric clock multiplexer rather than a dedicated clock pin.
+Both the counter PLL and the base design's PLL for `EMAC0`'s PHC take their reference from a fabric clock multiplexer rather than a dedicated clock pin.
 On the A5EB013B, a PLL fed from the fabric locks only when placed in an HVIO block on the left or right edge of the die.
 The chip has five HVIO fabric-feeding PLL sites:
 
@@ -73,7 +73,7 @@ The chip has five HVIO fabric-feeding PLL sites:
 |---|---|---|
 | `IOPLL_X1_Y3` | left edge | Works (used by the counter PLL) |
 | `IOPLL_X121_Y6` | 6E/6F, right edge | Used by the base HDMI PLL (from a clock pin) |
-| `IOPLL_X121_Y31` | 6G/6H, right edge | Works (used by the base `eth0` PLL) |
+| `IOPLL_X121_Y31` | 6G/6H, right edge | Works (used by the base's PLL for `EMAC0`'s PHC) |
 | `IOPLL_X106_Y53` | 6C/6D, top middle | Used by the base system PLL (from a clock pin) |
 | `IOPLL_X106_Y2` | 6A/6B, bottom middle | Never locks |
 
@@ -107,7 +107,7 @@ The driver never used the timestamp: it had computed the target, so it already k
 The channel cost a FIFO entry and an interrupt for every pulse (the FIFO holds 64, shared with the inputs, and the output can make 1000 pulses a second), and what it gave programs was the target plus the delay from the output register to the channel's samplers, which is not the delay to the pin.
 `PEND` is separate from `FIRED` because `FIRED` is cleared only by arming again: a level interrupt on `FIRED` would stay high whenever the driver does not arm again (an edge skipped, or the output being turned off).
 A write that clears `PEND` changes nothing else in `PEROUT`, so the interrupt handler can clear it without knowing whether the output has been armed again meanwhile.
-Channel 20 is a different case and stays: it timestamps `eth0`'s PHC periodic output on the MCTC's counter, which ties the two clocks together in hardware.
+Channel 20 is a different case and stays: it timestamps the periodic output of `EMAC0`'s PHC on the MCTC's counter, which ties the two clocks together in hardware.
 
 A countdown timer (load a count, fire at zero) was rejected even for a single edge, because it starts when the bus write arrives and turns bus latency into edge error.
 Comparing against a target counter value avoids bus latency completely.
