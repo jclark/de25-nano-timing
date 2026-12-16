@@ -1663,7 +1663,8 @@ static int mctc_centres(u16 *ps, const u32 *counts, unsigned int steps)
 	return 0;
 }
 
-static int mctc_calibrate(struct mctc *mctc, unsigned int ch)
+/* At probe all channels are disabled and the PHC is not yet registered. */
+static int mctc_calibrate(struct mctc *mctc, unsigned int ch, bool probing)
 {
 	u32 counts[MCTC_MAX_STEPS], st;
 	u16 ps[MCTC_MAX_STEPS];
@@ -1672,7 +1673,7 @@ static int mctc_calibrate(struct mctc *mctc, unsigned int ch)
 
 	/* Reserve this input under the same lock as extts enables. */
 	scoped_guard(spinlock_irqsave, &mctc->lock) {
-		if (!mctc->ready || mctc_failed(mctc))
+		if ((!probing && !mctc->ready) || mctc_failed(mctc))
 			return -EIO;
 		if (mctc->calibrating || (mctc->enabled & BIT(ch)) ||
 		    (mctc_read(mctc, MCTC_CAL) & MCTC_CAL_BUSY))
@@ -1697,7 +1698,7 @@ static int mctc_calibrate(struct mctc *mctc, unsigned int ch)
 
 	guard(spinlock_irqsave)(&mctc->lock);
 	mctc->calibrating = 0;
-	if (!mctc->ready || mctc_failed(mctc))
+	if ((!probing && !mctc->ready) || mctc_failed(mctc))
 		return -EIO;
 	if (!ret)
 		memcpy(mctc->channels[ch].ps, ps, mctc->steps * sizeof(*ps));
@@ -1758,7 +1759,7 @@ static ssize_t calibration_store(struct device *dev, struct device_attribute *at
 	if (memchr(buf, '\0', len))
 		return -EINVAL;
 	if (sysfs_streq(buf, "calibrate")) {
-		ret = mctc_calibrate(mctc, ch);
+		ret = mctc_calibrate(mctc, ch, false);
 		if (ret)
 			return ret;
 		return len;
@@ -1906,6 +1907,20 @@ static int mctc_probe(struct platform_device *pdev)
 
 	/* Nothing in the FIFO; NOW_FAILED cleared. */
 	mctc_write(mctc, MCTC_CLEAR, MCTC_CLEAR_ALL);
+
+	/* One burst per channel before anyone can enable timestamping. */
+	if (mctc->steps) {
+		unsigned int ch;
+
+		for (ch = 0; ch < mctc->nch; ch++) {
+			ret = mctc_calibrate(mctc, ch, true);
+			if (mctc->bad)
+				return -EIO;
+			if (ret)
+				dev_warn(dev, "channel %u calibration failed (%d), using equal steps\n",
+					 ch, ret);
+		}
+	}
 
 	mctc->base_mult = div_u64(((u64)NSEC_PER_SEC << MCTC_SHIFT) + freq / 2,
 				  freq);

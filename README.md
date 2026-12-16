@@ -35,7 +35,7 @@ This is a working prototype, not a release.
 | Driver (`ptp_jclark_mctc`) | Tested on a board with external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, and chrony using `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Built out of tree and packaged for one kernel release at a time. |
 | Remaining hardware tests | See [TODO.md](TODO.md) for the inputs, periodic output and serial ports. |
 | Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, calibration control and periodic output, and Lean 4 proofs (`fpga/lean/`). |
-| Calibration | [On request](install.md#calibrating-an-input) for the unequal steps within a channel. Available on all 21 channels. Absolute accuracy and temperature dependence still need measurement. Fixed offsets between channels remain uncorrected (see [Accuracy and calibration](how-it-works.md#accuracy-and-calibration)). |
+| Calibration | The driver measures the unequal steps on all 21 channels once at load. You can [recalibrate an idle channel](install.md#calibrating-an-input) before a measurement. Absolute accuracy and drift during warm-up still need measurement. Fixed offsets between channels remain uncorrected (see [Accuracy and calibration](how-it-works.md#accuracy-and-calibration)). |
 | Interfaces | The register map, device tree binding and names may still change. |
 
 ## Documentation

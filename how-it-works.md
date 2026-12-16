@@ -82,7 +82,10 @@ From the timing model of one compile (not measured on a board):
 The driver uses one table per channel to correct the unequal steps.
 It leaves the fixed offsets between channels unchanged.
 The table gives the centre of each step in whole picoseconds from the start of the 2500 ps period.
-Initially it holds `313 938 1563 2188`, the centres of four equal steps rounded to the nearest picosecond.
+Once the counter clock has locked, the driver measures each channel in turn before registering the PTP clock.
+If a burst fails, the driver warns and keeps the centres of four equal steps (`313 938 1563 2188`) for that channel.
+Loss of the counter clock still prevents registration.
+After that first pass the driver measures a channel only on request.
 
 [Requesting calibration](install.md#calibrating-an-input) switches a gated ring oscillator onto the selected channel just before its input branches to the four samplers.
 Only a disabled channel can be selected.
@@ -101,7 +104,7 @@ For a step containing `n` of `N` edges, with `s` edges in all preceding steps, i
 For both rising and falling events the driver replaces the nominal position within the period with this centre.
 It applies the clock's current rate to the whole interval, including the fraction, then rounds to the nearest nanosecond for Linux PTP.
 Counter snapshots, cross-timestamps and the periodic output are unchanged.
-The accuracy of the calibration and its variation with temperature still need measurement on hardware.
+The absolute accuracy and the change from cold start to operating temperature still need measurement.
 
 ## Clocking and 10 MHz references
 

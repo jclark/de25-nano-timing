@@ -10,7 +10,7 @@ work, in what order.
 | Delay | Size | Varies with | Matters for | Now |
 |---|---|---|---|---|
 | Offsets between channels: the routes from the pins to the samplers | up to about 0.9 ns, from the timing model | every compile; the chip's speed | comparing inputs on different channels | not corrected |
-| Unequal quarter steps within a channel: the four sampling instants not a quarter period apart | 70 to 210 ps on most channels, about 350 ps on one, from the timing model | every compile; the chip's speed | timestamps on one channel, below a clock period | calibrated on request |
+| Unequal quarter steps within a channel: the four sampling instants not a quarter period apart | 70 to 210 ps on most channels, about 350 ps on one, from the timing model | every compile; the chip's speed | timestamps on one channel, below a clock period | calibrated at load and on request |
 | From an edge at the samplers to its timestamp | 16 to 17 quarters (10.0 to 10.6 ns), the same on every channel | nothing (it is in the logic) | the absolute time of every input | a constant in the driver (17 units) |
 | Between the hub's two captures (the system counter and the FPGA's counter) | unknown | unknown | the cross-timestamp between the FPGA PHC and the system clock | not corrected |
 | EMAC0's PHC's PPS to channel 20, inside the FPGA | unknown | every compile | comparing EMAC0's PHC with the FPGA PHC | not corrected |
@@ -37,16 +37,17 @@ different things, measured in different ways, and neither needs the other.
 The four sampling instants of a channel are not a quarter period apart. This is what
 "calibration" means below; it says nothing about how one channel stands against another.
 
-[On-demand calibration](../install.md#calibrating-an-input) is implemented for all channels.
+[Calibration](../install.md#calibrating-an-input) runs once on all channels at driver load.
+An idle channel can be recalibrated before a sensitive measurement.
 The FPGA switches a ring oscillator onto a disabled channel's samplers and measures the
 widths by code density. The driver keeps the step centres in picoseconds, with equal
-steps until a table is measured or supplied. The [registers and arithmetic](../how-it-works.md#accuracy-and-calibration)
+steps as a fallback if measurement fails. The [registers and arithmetic](../how-it-works.md#accuracy-and-calibration)
 are described with the design.
 
-The driver is not expected to need to calibrate again as the temperature changes (above).
-To confirm it: calibrate again and again while the board's temperature changes, read from
-its TMP117, and see how far the widths move. Whether the driver should calibrate by itself
-at load is decided after that.
+The timing model above suggests little benefit from periodic recalibration.
+To check that a table measured at boot remains useful, compare it with repeated measurements
+as the board warms up. Record the FPGA temperatures and the TMP117 where available.
+Compare changes in each step centre with the scatter of repeated bursts at steady temperature.
 
 A PPS on the input is not a way to calibrate: a few thousand edges take about an hour, in
 which the widths move with temperature; only a channel with a PPS on it is calibrated; and
