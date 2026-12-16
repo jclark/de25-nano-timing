@@ -4,20 +4,18 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 
 ## Testing on a board
 
-- **Testing the 10 MHz inputs**, as in [plan/10mhz.md](plan/10mhz.md), "Testing", and:
-  - EMAC0's PHC on a pin 3 oscillator by the base's setting (`de25-fpga set emac0-clock jp1-3`) while
-    the MCTC's counter is on it too: both PHCs at the same rate (channel 20 against the
-    counter);
-  - `dmesg` names the reference the counter is on; many power cycles;
-  - channels 16-19 give events at `ref_rate`, for rates that divide 10 MHz and ones that
-    do not (refused); REFOK over minutes with no signal on pin 1, and what pin 1 reads then;
+- **Testing the 10 MHz inputs**: what [plan/10mhz.md](plan/10mhz.md), "Testing", lists has
+  been done (the counter and EMAC0's PHC on a pin 1 and on a pin 3 input, at the same rate;
+  the inputs on their channels at 1 Hz; nothing connected; the `clock` parameter). Still
+  to do:
+  - many power cycles;
+  - channels 16-19 at other values of `ref_rate`, ones that divide 10 MHz and ones that do
+    not (refused); REFOK over minutes with no signal on pin 1, and what pin 1 reads then;
   - the 10 MHz signals near 50% duty, as the PLLs need;
   - pulling each 10 MHz source while it is in use: the lost lock is
     logged, the FPGA PHC gives no time, nothing hangs;
-  - the driver loaded again with each `clock` value, including an absent and a pulled
-    reference; a reboot (a cold reset of the SoC on this board);
-  - the MCTC driver probing before and after EMAC0's driver, and `PTP_SYS_OFFSET_PRECISE` with the
-    counter on a 10 MHz input (the select bit is shared with EMAC1, whose hub it uses);
+  - the driver loaded with a `clock` value that names an absent reference, and a pulled one;
+  - the MCTC driver probing before EMAC0's driver;
   - with Signal Tap once: the counter PLL's lock output against its reset, the lock time
     against the 10 ms limit, the 400 MHz while relocking.
 - **Testing the existing PPS inputs**: only channels 0 and 8 have been tried, and falling
