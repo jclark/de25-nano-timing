@@ -16,6 +16,7 @@ check failed. What is checked:
   ignored    no ignored or overridden assignment or constraint of this design's, beyond the
              known ones listed below with the reason they are expected
   sdc        the Design Assistant's clock rules (CLK-*) find nothing
+  ring       the calibration oscillator is the sole loop, with all its delay cells
   plls       every PLL is at the site known to work on the board (PLL_SITES): a PLL whose
              reference comes from the fabric did not lock at every site
   regions    the samplers' placement regions in assignments.qsf are the fitter's, and (with
@@ -177,6 +178,15 @@ def main(argv):
     check('sdc', counts and not bad, '; '.join(bad) if bad else
           ('no clock rule violated' + (' beyond %d known' % len(known_clk) if known_clk else ''))
           if counts else 'no Design Assistant results')
+
+    # The calibration loop is deliberate. Check the actual synthesis result:
+    # the gate by itself or a shortened chain would also be a loop.
+    synth = read(rpt + 'drc.synthesized.rpt')
+    loops = table(synth, 'LNT-30011 - Design Contains Combinational Loops') or []
+    ring = {'u_ts|ring_gate'} | {'u_ts|g_delay[%d].delay_cell' % i for i in range(1, 63)}
+    ok = len(loops) == 1 and len(loops[0]) >= 3 and set(loops[0][2].split()) == ring
+    check('ring', ok, 'gate and 62 delay cells' if ok else
+          'expected just the 63-cell calibration loop, found %s' % [r[:2] for r in loops])
 
     # PLL sites, from the fitter's PLL Usage Summary.
     fitr = read(rpt + 'fit.rpt')

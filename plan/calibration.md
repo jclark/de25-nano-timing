@@ -10,7 +10,7 @@ work, in what order.
 | Delay | Size | Varies with | Matters for | Now |
 |---|---|---|---|---|
 | Offsets between channels: the routes from the pins to the samplers | up to about 0.9 ns, from the timing model | every compile; the chip's speed | comparing inputs on different channels | not corrected |
-| Unequal quarter steps within a channel: the four sampling instants not a quarter period apart | 70 to 210 ps on most channels, about 350 ps on one, from the timing model | every compile; the chip's speed | timestamps on one channel, below a clock period | not corrected |
+| Unequal quarter steps within a channel: the four sampling instants not a quarter period apart | 70 to 210 ps on most channels, about 350 ps on one, from the timing model | every compile; the chip's speed | timestamps on one channel, below a clock period | calibrated on request |
 | From an edge at the samplers to its timestamp | 16 to 17 quarters (10.0 to 10.6 ns), the same on every channel | nothing (it is in the logic) | the absolute time of every input | a constant in the driver (17 units) |
 | Between the hub's two captures (the system counter and the FPGA's counter) | unknown | unknown | the cross-timestamp between the FPGA PHC and the system clock | not corrected |
 | EMAC0's PHC's PPS to channel 20, inside the FPGA | unknown | every compile | comparing EMAC0's PHC with the FPGA PHC | not corrected |
@@ -37,34 +37,11 @@ different things, measured in different ways, and neither needs the other.
 The four sampling instants of a channel are not a quarter period apart. This is what
 "calibration" means below; it says nothing about how one channel stands against another.
 
-- The data: for each channel, a table of four values, the place of each step in the
-  period. A timestamp is 4 × count + table[channel][quarter].
-- Measured on the board, not compiled in, since the steps change with every compile and
-  from board to board.
-- By code density: edges unrelated to the 400 MHz clock land in each step in proportion
-  to its width, so a few thousand edges give the widths.
-
-The edges for code density come from a ring oscillator in the FPGA: a loop of logic that
-toggles at a rate set by its own delays, so its edges are unrelated to the clock whatever
-the reference is. Switched onto a channel's samplers in place of the input, it gives the
-edges for a calibration in under a millisecond, with nothing connected to the board, on
-every channel. While it is switched in, the channel does not see its input; on a PPS
-channel there is time for that just after each edge.
-
-What is built first is calibration on request:
-
-- In the FPGA: the oscillator and its switch, a count for each step of each channel, a
-  bit to start a burst and one that says it is done. Worked out when it is built.
-- In the driver: one sysfs file for each channel, which holds the channel's table.
-  Reading it gives the table in use. Writing values to it sets the table, so one made
-  earlier, or elsewhere, can be put back. Writing the word `calibrate` to it starts a
-  calibration of that channel, which runs a burst, reads the counts, works out the table
-  and keeps it in memory. Anything else written, an empty line included, is refused. The
-  values are whole picoseconds from the start of the clock period, one for each step.
-  The counts are not shown: they are only how a burst arrives at the table. Nothing is
-  stored on the board.
-- Until a channel has been calibrated or its table written, the table is the nominal one
-  (equal steps): four-phase capture works without calibration, which only refines it.
+[On-demand calibration](../install.md#calibrating-an-input) is implemented for all channels.
+The FPGA switches a ring oscillator onto a disabled channel's samplers and measures the
+widths by code density. The driver keeps the step centres in picoseconds, with equal
+steps until a table is measured or supplied. The [registers and arithmetic](../how-it-works.md#accuracy-and-calibration)
+are described with the design.
 
 The driver is not expected to need to calibrate again as the temperature changes (above).
 To confirm it: calibrate again and again while the board's temperature changes, read from
@@ -78,11 +55,9 @@ GPSDO's PPS and 10 MHz), since every edge then lands in the same quarter. It ser
 as a check of the ring oscillator's result: a PPS unrelated to the counter's reference, on
 one channel for an hour, should give the same widths.
 
-The table should not be fixed at four steps a channel: a finer
+The driver takes the number of steps from the hardware. A finer
 measurement ([subnanosecond.md](subnanosecond.md)) would be calibrated the same way with
 more steps.
-
-This waits on nothing: it uses no pin.
 
 ## The offsets between channels
 

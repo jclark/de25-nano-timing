@@ -15,6 +15,10 @@ description:
   input channels. An edge on an enabled channel (rising, falling or both, as
   the channel is set) puts the counter value into a FIFO, and the
   interrupt is high while the FIFO holds an event.
+  An optional calibration engine measures the widths of the sampling
+  steps within one counter period on a disabled channel. Its control and
+  counts share the register block. It uses an internal oscillator and
+  needs no additional pins, clocks or interrupts.
   It may have a periodic output, which goes high when the counter reaches
   a value written to it; a pulse's beginning also raises the interrupt,
   until it is cleared.

@@ -1,0 +1,26 @@
+# One clock, full burst length. The fast side's response can be anything.
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 32
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_slang --top cal_fv cal_fv.sv ts.sv
+prep -top cal_fv
+flatten
+select -assert-count 1 w:dut.cal_ack_s
+cutpoint w:dut.cal_ack_s
+opt_clean
+
+[files]
+cal_fv.sv
+../src/ts.sv

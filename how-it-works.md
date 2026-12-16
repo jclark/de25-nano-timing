@@ -4,10 +4,13 @@
 
 ```mermaid
 flowchart LR
-  pins(["16 header pins, 4 10 MHz inputs<br/>and 2 PPS outputs"]) --> s["Four-phase samplers<br/>(4 per channel)"]
+  pins(["16 header pins, 4 10 MHz inputs<br/>and the Ethernet PHC output"]) --> s["Four-phase samplers<br/>(4 per channel)"]
   refs(["10 MHz reference:<br/>header pin or 50 MHz / 5"]) --> pll
   pll["PLL<br/>400 MHz"] --> s
   pll --> c["64-bit counter"]
+  ring["Gated ring oscillator"] -->|During calibration| s
+  s --> bins["Step counts"]
+  bins --> r
   s --> t["Per-channel<br/>timestamp"]
   c --> t
   t --> f["64-entry<br/>FIFO"]
@@ -58,7 +61,9 @@ A channel holds one timestamp at a time, of either edge, until the system side h
 An edge that arrives in that time is counted as missed, so on a channel that timestamps both edges a pulse must be longer than that for both of its edges to be timestamped; a pulse of 1 us is.
 
 Every timestamp is 16 to 17 units (10.0 to 10.6 ns) later than the edge's arrival at the samplers.
-This pipeline delay is the same on every channel, and the driver subtracts 17.
+The driver subtracts 17 to identify the last sampling instant before the edge.
+The low two bits **after** this subtraction select the step in the calibration table.
+For example, if the first high sample is at 0 degrees, the rising edge belongs to step 3 of the preceding period.
 
 Each channel holds one timestamp until logic in the 100 MHz system clock domain moves it into the FIFO, which takes a few system clock cycles.
 An edge that arrives while its channel is still held, or while the FIFO is full, is counted as missed and not timestamped.
@@ -67,7 +72,6 @@ The inputs are meant for PPS signals and other slow signals: a few thousand edge
 
 ## Accuracy and calibration
 
-Nothing is calibrated yet.
 From the timing model of one compile (not measured on a board):
 
 - Between channels, there are fixed offsets of up to about 0.9 ns, mostly from the different lengths of the routes from the pins to the samplers.
@@ -75,8 +79,29 @@ From the timing model of one compile (not measured on a board):
   This means the four 625 ps steps within a cycle are not equal in width.
 - Both change with every compile of the design, and both scale with chip speed across temperature, voltage and chip-to-chip variation.
 
-The plan is a table of four values per channel, measured on the board and supplied to the driver rather than compiled into the bitstream.
-Until then, treat differences between two channels as good to about a nanosecond, and differences between timestamps on one channel as good to a few hundred picoseconds, plus the noise of the signals themselves.
+The driver uses one table per channel to correct the unequal steps.
+It leaves the fixed offsets between channels unchanged.
+The table gives the centre of each step in whole picoseconds from the start of the 2500 ps period.
+Initially it holds `313 938 1563 2188`, the centres of four equal steps rounded to the nearest picosecond.
+
+[Requesting calibration](install.md#calibrating-an-input) switches a gated ring oscillator onto the selected channel just before its input branches to the four samplers.
+Only a disabled channel can be selected.
+The oscillator feeds the same samplers as the input, including on channel 20 and on channels 16–19.
+The reference pins continue to feed the clock controller and PLL throughout.
+Other channels keep timestamping.
+
+The edges of the oscillator drift through the phases of the counter clock.
+Assuming that they sample all phases uniformly, the number of rising edges in each step is proportional to its width (code density).
+The FPGA counts them for 65536 system clocks (655.36 µs), before the channel divider, without using the event FIFO.
+It allows time for the samplers to settle at each change of input and stops the oscillator even if the counter clock stops.
+The driver rejects a failed burst, fewer than 4096 edges in total, an empty step or centres that cannot be represented in order.
+A failure leaves the old table in place.
+For a step containing `n` of `N` edges, with `s` edges in all preceding steps, its centre is `2500 × (s + n/2) / N` ps, rounded once.
+
+For both rising and falling events the driver replaces the nominal position within the period with this centre.
+It applies the clock's current rate to the whole interval, including the fraction, then rounds to the nearest nanosecond for Linux PTP.
+Counter snapshots, cross-timestamps and the periodic output are unchanged.
+The accuracy of the calibration and its variation with temperature still need measurement on hardware.
 
 ## Clocking and 10 MHz references
 
@@ -154,7 +179,14 @@ Every access must be a single 32-bit read or write, because reading `EVT` pops a
 | `0x74` | `PEROUT_T_HI` | rw | Target counter value, bits `63:32`; same write rule |
 | `0x78` | `PEROUT_W_LO` | rw | Pulse width in timestamp units, bits `31:0`; same write rule |
 | `0x7C` | `PEROUT_W_HI` | rw | Pulse width, bits `63:32`; same write rule |
-| `0x80 + 4n` | `DIV[n]` | rw | Channel `n` divider, `N - 1` (every Nth edge), 24 bits; writes ignored while enabled; `9999999` after reset; `0` on channels without a divider |
+| `0x80 + 4n` | `DIV[n]` | rw | Channel `n` divider for `0 ≤ n < 21`, `N - 1` (every Nth edge), 24 bits; writes ignored while enabled; `9999999` after reset; `0` on channels without a divider |
+| `0xD4` | `CAL` | rw | Write `[8]` START with channel in `[4:0]` (both low bytes enabled). Read `[4:0]` selected channel, `[9]` BUSY, `[10]` DONE, `[19:16]` steps per period (4) |
+| `0xD8 + 4k` | `CAL_COUNT[k]` | ro | Rising edges in step `k` (0–3) of the last completed burst, valid while DONE is set |
+
+`CAL` accepts START only for an existing, disabled channel while idle, with the PLL locked and no clock switch in progress.
+An accepted start clears DONE and sets BUSY. The selected channel's rising and falling enables stay clear until BUSY clears.
+Completion sets DONE until the next accepted start or reset. A clock switch or lost lock during the burst clears BUSY without setting DONE.
+Calibration raises no interrupt.
 
 `PEROUT` (`0x6C`) bits:
 
@@ -165,7 +197,7 @@ Every access must be a single 32-bit read or write, because reading `EVT` pops a
   `PEND` is also clear whenever `EN` is clear, which includes after a counter clock switch.
 
 Other offsets read as `0`.
-The layout has room for 32 channels and 4 references (`REFINFO` has one byte per reference).
+The layout has room for 32 channels (dividers on channels 0–20 only) and 4 references (`REFINFO` has one byte per reference).
 
 The interrupt is level-triggered on GIC SPI 49, the first FPGA-to-SoC interrupt line.
 It stays high while `CTRL[0]` is set and either the FIFO holds an event or the periodic output's interrupt is pending (`PEROUT`'s `IE` and `PEND` both set).

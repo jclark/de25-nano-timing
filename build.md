@@ -33,6 +33,7 @@ You will still need to build U-Boot in that clone before the core build can fini
 The compile takes about 25 minutes.
 It stops with an error if timing is not met or if the design changes any SoC settings.
 Next, `fpga/test-fourphase/window6.sh` extracts the sampling instants of every channel from the timing model (taking a few minutes), and `fpga/check.py` checks the compile.
+For each header channel, `window6.py` checks that all four pin-to-sampler paths pass through the same calibration switch.
 The `.deb` package is created only if no check fails:
 
 | Check | Failure condition |
@@ -43,6 +44,7 @@ The `.deb` package is created only if no check fails:
 | `sta-warnings` | (Warning only) The timing analyser reports a warning not on the expected list |
 | `ignored` | An assignment or constraint from this design is ignored or overridden, beyond the known cases listed in `check.py` |
 | `sdc` | The Design Assistant flags any clock rule (`CLK-*`) |
+| `ring` | Synthesis reports any combinational loop other than the 63 cells of the calibration oscillator, or fails to retain that loop |
 | `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
 | `spread` | (Warning only) A channel's four sampling instants spread over more than 450 ps at some timing corner |
 
@@ -82,7 +84,7 @@ Bump it whenever a changed core image leaves the build machine.
 
 ### Simulation
 
-Two Verilator 5 testbenches run in a few seconds without Quartus or a board.
+Two Verilator 5 testbenches run without Quartus or a board.
 Both exit non-zero on failure.
 
 To test the timestamper and periodic output (`ts.sv`):
@@ -92,6 +94,8 @@ fpga/sim/run-ts.sh
 ```
 
 This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each timestamp to the quarter period and which edge it is marked as, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
+The calibration test supplies edges in known, unequal proportions in the four steps, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
+It tests the digital logic with simulated oscillator edges. The routed ring needs a board to measure its frequency and phase distribution.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
 Before that, it checks that both edges of 1 us pulses are timestamped.
 It also tests arming while the previous pulse is high, cancellation, targets in the past and disabling the output.
@@ -103,7 +107,7 @@ To test the clock controller (`tsclk.sv`) together with the timestamper:
 fpga/sim/run-clk.sh
 ```
 
-This tests the clock controller through the register bus as the driver uses it: 10 MHz presence detection, successful switches, failing switches (absent reference, off-frequency reference, chattering PLL lock, and reference 0 refusing to lock), loss of an active reference, `NOW_LO` timeouts, `CLEAR`, and the channel dividers.
+This tests the clock controller through the register bus as the driver uses it: 10 MHz presence detection, successful switches, failing switches (absent reference, off-frequency reference, chattering PLL lock, and reference 0 refusing to lock), loss of an active reference, `NOW_LO` timeouts, `CLEAR`, the channel dividers and a calibration interrupted by loss of lock.
 A stand-in PLL model locks only on a 10 MHz signal with the right period and duty cycle.
 
 ### Formal verification
@@ -111,9 +115,12 @@ A stand-in PLL model locks only on a 10 MHz signal with the right period and dut
 The formal checks use SymbiYosys (`sby`) with the `slang` plugin and Bitwuzla from OSS CAD Suite:
 
 ```
-cd fpga/formal && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
+cd fpga/formal && sby -f cal.sby && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
 ```
 
+- `cal.sby` proves by induction that a calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
+  It uses the full burst length with two channels and allows any response from the counter side.
+  Its covers include competing writes, counting while another channel is enabled, reset and loss of lock.
 - `tsclk.sby` proves clock controller properties by unbounded k-induction: the PLL reference mux changes only while the PLL is held in reset (with the required wait before and after), `ts_done` toggles once per request, a successful switch ends on the requested reference with a settled PLL lock, a failed switch stays on the previous reference or falls back to reference 0, the PLL input always matches the mux selection (with reference 0 from the divide-by-5 counter), and a steady input is reported not present.
   Its `bmc` task bounds how long a switch can take, and its `cover` task shows every outcome can happen.
 - `ts10m.sby` checks the timestamper across independent clocks, with the counter clock stopped or running during switches and a system reset at any cycle.
@@ -122,7 +129,7 @@ cd fpga/formal && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
   It checks that a pulse rises only on the clock edge that loads the target into the counter (once per arming), falls at `target + width` and cannot stay high, stays low when disabled or unlocked, and leaves the counter side disarmed with every pulse counted once `ARM` and `BUSY` are clear (which is what the driver relies on when cancelling an edge).
   Its `cover` task shows a full pulse, two consecutive pulses, cancellation and other cases can happen.
 
-All three harnesses use scaled-down parameters.
+The other three harnesses use scaled-down parameters.
 `tsclk.sby` and `pout.sby` take a few minutes each; `ts10m.sby` takes longer.
 Each harness header lists what it assumes and what it proves.
 

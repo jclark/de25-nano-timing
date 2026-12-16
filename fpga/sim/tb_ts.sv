@@ -282,6 +282,62 @@ module tb_ts;
         end
     endtask
 
+    // Put a known, unequal number of edges in each interval between
+    // successive sampling clocks. An edge after 270 degrees must count in
+    // step 3 even though its first high sample is phase 0 of the next period.
+    localparam logic [7:0] A_CAL = 8'hd4, A_COUNT = 8'hd8;
+    task automatic burst(int ch, int n);
+        logic [31:0] d;
+        int want;
+        tin[ch] = 1;
+        wr(A_CAL, 256 + ch);
+        rd(A_CAL, d);
+        if (d != 32'h40200 + ch) fail($sformatf("CAL start %h", d));
+        wr(A_CAL, 257);    // cannot replace a burst
+        wr(A_ENABLE, (1 << ch) | 1);
+        wr(A_FALLING, 1 << ch);
+        rd(A_ENABLE, d); if (d != 1) fail("enabled during calibration");
+        rd(A_FALLING, d); if (d != 0) fail("falling during calibration");
+        rd(A_CAL, d); if (d != 32'h40200 + ch) fail("second start");
+        repeat (32) @(posedge clk_s);
+        tin[0] = 1;
+        for (int k = 0; k < 4; k++) begin
+            want = n * (k + 1);
+            repeat (want) begin
+                @(posedge clk_f);
+                #(k*TQ + 300);
+                force dut.cal_ring = 1'b1;
+                #6100;
+                force dut.cal_ring = 1'b0;
+                #6100;
+            end
+        end
+        rd(A_EVT, d); if (d != 32'h80000000) fail("other channel lost");
+        tin[0] = 0;
+        check_now();
+        repeat (800) begin
+            #1000000;
+            rd(A_CAL, d);
+            if (!d[9]) break;
+        end
+        if (d != 32'h40400 + ch) fail($sformatf("CAL completion %h", d));
+        for (int k = 0; k < 4; k++) begin
+            rd(A_COUNT + 8'(4*k), d);
+            if (d != n * (k + 1)) fail($sformatf("step %0d got %0d want %0d", k, d, n*(k+1)));
+        end
+        wr(A_ENABLE, 1 << ch);
+        wr(A_FALLING, 1 << ch);
+        repeat (10) @(posedge clk_s);
+        rd(A_EVT, d); if (d != 0) fail("calibration leaked into FIFO");
+        rd(A_MISSED + 8'(4*(ch/4)), d); if (d != 0) fail("calibration counted as missed");
+        tin[ch] = 0;
+        repeat (12) @(posedge clk_s);
+        rd(A_EVT, d); if (d != 32'h80000100 + ch) fail("input not restored");
+        wr(A_FALLING, 0);
+        wr(A_ENABLE, 0);
+        $display("calibration: channel %0d, %0d rising edges", ch, 10*n);
+    endtask
+
     initial begin
         int unsigned seed, us;
         logic [31:0] d;
@@ -307,6 +363,17 @@ module tb_ts;
         rd(A_CLEAR, d); if (d != 0) fail($sformatf("CLEAR reads %h", d));
         rd(A_FALLING, d); if (d != 0) fail($sformatf("FALLING %h after reset", d));
         rd(A_MISSED + 8'(4 * MW), d); if (d != 0) fail($sformatf("past MISSED reads %h", d));
+        rd(A_CAL, d); if (d != 32'h40000) fail("CAL after reset");
+        wr(A_CAL, 287);                  // channel 31 does not exist
+        wr(A_ENABLE, 1); wr(A_CAL, 256);
+        wr(A_ENABLE, 0);
+        wr(A_FALLING, 2); wr(A_CAL, 257);
+        wr(A_FALLING, 0);
+        byteenable = 4'b0010; wr(A_CAL, 256); byteenable = 4'hf;
+        rd(A_CAL, d); if (d != 32'h40000) fail("invalid CAL start");
+        burst(8, 1200);
+        burst(20, 750);
+        release dut.cal_ring;
         // ENABLE by bytes: byte 1 only, then the rest.
         byteenable = 4'b0010; wr(A_ENABLE, 32'hffff_ffff); byteenable = 4'hf;
         rd(A_ENABLE, d); if (d != (ALL & 32'h0000_ff00)) fail($sformatf("ENABLE %h after a byte-1 write", d));

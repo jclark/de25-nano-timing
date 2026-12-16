@@ -61,6 +61,12 @@
 // pulse's beginning sets PEND, which raises irq while IE is set, with no channel and no FIFO
 // entry used.
 //
+// Calibration: one disabled channel at a time. Substitute a gated ring oscillator at the
+// common input of its four samplers, count rising edges by step before the divider, then
+// restore the input. Other channels, the reference clock and the FIFO are undisturbed.
+// CAL_COUNT indexes the step AFTER subtracting the pipeline delay of 17: a first high at
+// phase 1 ends step 0, and a first high at phase 0 ends step 3 of the preceding period.
+//
 // NOW_LO never holds the bus for long: if the counter side has not answered a snapshot within
 // NOW_TO system clocks (a stopped counter clock, or a switch under way), the read returns all
 // ones (NOW_HI too), a value the counter never reaches, and STATUS[7] is set.
@@ -118,8 +124,14 @@
 //   0x74 PEROUT_T_HI rw  rises; a write is ignored while ARM or BUSY is set
 //   0x78 PEROUT_W_LO rw  the width: how long the output stays high (timestamp units); as
 //   0x7C PEROUT_W_HI rw  PEROUT_T
-//   0x80+4n DIV[n] rw  [DIV_W-1:0] channel n's divider, N - 1 (DIV_DEF after reset); 0 for a
+//   0x80+4n DIV[n] rw  n < 21: [DIV_W-1:0] channel n's divider, N - 1 (DIV_DEF after reset); 0 for a
 //                      channel without one; written byte by byte; ignored while enabled
+//   0xD4 CAL       rw  write [8] START with [4:0] channel (both bytes enabled). Ignored if
+//                      BUSY, invalid, enabled, switching clocks or unlocked. Read [4:0] channel,
+//                      [9] BUSY (its enables are held off), [10] DONE (counts valid until next
+//                      start or reset), [19:16] number of steps (4). Loss of lock or a clock
+//                      switch aborts a burst without DONE.
+//   0xD8+4k CAL_COUNT[k] ro  rising edges in step k of the last completed burst, k = 0..3
 //   other offsets read 0.
 // A timestamp is 16 to 17 quarters (10.0 to 10.6 ns) later than the edge's (rising or falling)
 // arrival at the samplers, on the counter's own scale (value 4k from the clock edge that loads k, as NOW and the
@@ -202,6 +214,34 @@ module ts #(
     always_ff @(posedge clk_f) cnt_hub <= cnt_f[61:0] + 62'd1;
     assign cnt_out = {cnt_hub, 2'b00};
 
+    // Calibration. Keep the switch as one cell per channel: the route AFTER the
+    // switch, including where it branches to the four samplers, must be common to
+    // real and calibration edges. The oscillator is data, never a clock.
+    localparam int STEPS = 4;
+    initial assert ((PRESCALE >> 21) == 0) else $fatal(1, "DIV would overlap CAL");
+    logic [NCH-1:0] cal_mux_s = '0;
+    logic cal_run_s = 1'b0;
+    logic cal_ring;
+`ifdef MCTC_RING
+    // A gated inverter and 62 delay cells. Explicit LUTs so that synthesis
+    // cannot collapse the delay line or remove the inversion in the feedback.
+    wire [62:0] ring_node;
+    tennm_lcell_comb #(.lut_mask(64'h4444444444444444), .dont_touch("on")) ring_gate (
+        .dataa(ring_node[62]), .datab(cal_run_s), .combout(ring_node[0]));
+    for (genvar j = 1; j <= 62; j++) begin : g_delay
+        tennm_lcell_comb #(.lut_mask(64'hAAAAAAAAAAAAAAAA), .dont_touch("on")) delay_cell (
+            .dataa(ring_node[j-1]), .combout(ring_node[j]));
+    end
+    assign cal_ring = ring_node[62];
+`else
+    // The simulation bench supplies asynchronous edges by forcing cal_ring.
+    assign cal_ring = 1'b0;
+`endif
+    (* keep = 1 *) logic [NCH-1:0] sample_in;
+    for (genvar i = 0; i < NCH; i++) begin : g_mux
+        assign sample_in[i] = cal_mux_s[i] ? cal_ring : tin[i];
+    end
+
     // Four-phase sampling (see the header). a*: one sample per phase, on the sampler clocks.
     localparam logic [NCH-1:0] IN_B = NCH'(CAP_B);
     localparam int NB = $countones(IN_B);
@@ -219,7 +259,7 @@ module ts #(
     always_comb begin
         da = '0; db = '0;
         for (int i = 0; i < NCH; i++)
-            if (IN_B[i]) db[gpos(i)] = tin[i]; else da[gpos(i)] = tin[i];
+            if (IN_B[i]) db[gpos(i)] = sample_in[i]; else da[gpos(i)] = sample_in[i];
     end
     ts_capv #(.N(NA)) u_cap_a (.s0(clk_a0), .s90(clk_a90), .d(da),
                                 .q0(qa0), .q1(qa1), .q2(qa2), .q3(qa3));
@@ -260,6 +300,33 @@ module ts #(
     function automatic logic [1:0] quarter(input logic [3:0] x);   // x[3] = 1: 4 - popcount
         return 2'(3'd4 - (3'(x[0]) + 3'(x[1]) + 3'(x[2]) + 3'(x[3])));
     endfunction
+
+    // Tap the same samples and edge detector as the timestamp path. Pipeline
+    // channel selection and decoding so that neither limits the counter clock.
+    // The one-hot selection settles well before the gate opens. The gate's
+    // falling edge freezes the counts until the next burst.
+    logic [NCH-1:0] cal_sel_m1 = '0, cal_sel_f = '0;
+    logic cal_gate_s = 1'b0, cal_gate_m1 = 1'b0, cal_gate_f = 1'b0, cal_ack_f = 1'b0;
+    logic [NCH-1:0] cal_hit [STEPS];
+    logic [STEPS-1:0] cal_inc;
+    logic [18:0] cal_count_f [STEPS];
+    always_ff @(posedge clk_f) begin
+        cal_sel_m1 <= cal_mux_s;
+        cal_sel_f <= cal_sel_m1;
+        cal_gate_m1 <= cal_gate_s;
+        cal_gate_f <= cal_gate_m1;
+        cal_ack_f <= cal_gate_f;
+        for (int k = 0; k < STEPS; k++) begin
+            for (int i = 0; i < NCH; i++)
+                cal_hit[k][i] <= cal_sel_f[i] && !last_f[i] && v2[i][3]
+                                  && quarter(v2[i]) == 2'(k + 1);
+            cal_inc[k] <= |cal_hit[k];
+            if (cal_gate_f && !cal_ack_f)
+                cal_count_f[k] <= 19'(cal_inc[k]);
+            else if (cal_gate_f && cal_inc[k])
+                cal_count_f[k] <= cal_count_f[k] + 1'b1;
+        end
+    end
 
     // Signals from the system side, synchronised.
     logic [NCH-1:0] en_m1 = '0, en_f = '0;
@@ -457,13 +524,75 @@ module ts #(
         R_MISSED = 6'h10,                 // R_MISSED + k, k < 8
         R_REFINFO = 6'h18, R_REFFREQ = 6'h19, R_DIVMASK = 6'h1a,
         R_PEROUT = 6'h1b, R_PT_LO = 6'h1c, R_PT_HI = 6'h1d, R_PW_LO = 6'h1e, R_PW_HI = 6'h1f,
-        R_DIV = 6'h20;                    // R_DIV + n, n < 32
+        R_DIV = 6'h20, R_CAL = 6'h35, R_CAL_COUNT = 6'h36;
     wire rd_now = avs_read && reg_i == R_NOW_LO;
     wire rd_evt = avs_read && reg_i == R_EVT;
     wire clear  = avs_write && reg_i == R_CLEAR && avs_byteenable[0] && avs_writedata[0];
     wire now_ok = snap_busy && snap_ack_s == snap_req_s;   // the snapshot is in
     wire now_to = 32'(now_w) >= NOW_TO;                     // given up
     assign avs_waitrequest = rd_now && !now_ok && !now_to;
+
+    // Burst timing uses the system clock, so even a stopped counter clock
+    // cannot leave the ring running. Allow 16 clocks for the mux and sampler
+    // pipeline at each end. Check that the gate reached the fast side and
+    // came back down before publishing the held counts.
+    localparam int CAL_OPEN = 16, CAL_CLOSE = CAL_OPEN + 65536;
+    localparam int CAL_RESTORE = CAL_CLOSE + 8, CAL_FINISH = CAL_RESTORE + 16;
+    logic [4:0] cal_ch = '0;
+    logic [NCH-1:0] cal_mask = '0;
+    logic cal_busy = 1'b0, cal_done = 1'b0;
+    logic cal_ack_m1 = 1'b0, cal_ack_s = 1'b0;
+    logic [16:0] cal_time = '0;
+    logic [18:0] cal_count [STEPS];
+    wire [4:0] cal_wch = avs_writedata[4:0];
+    wire [NCH-1:0] cal_wmask = NCH'(1) << cal_wch;
+    always_ff @(posedge clk_s) begin
+        cal_ack_m1 <= cal_ack_f;
+        cal_ack_s <= cal_ack_m1;
+        if (cal_busy) begin
+            cal_time <= cal_time + 1'b1;
+            if (cal_time == 17'(CAL_OPEN)) cal_gate_s <= 1'b1;
+            if (cal_time == 17'(CAL_CLOSE)) cal_gate_s <= 1'b0;
+            if (cal_time == 17'(CAL_RESTORE)) begin
+                cal_run_s <= 1'b0;
+                cal_mux_s <= '0;
+            end
+            if (cal_time == 17'(CAL_FINISH)) begin
+                cal_busy <= 1'b0;
+                cal_mask <= '0;
+                cal_done <= !cal_ack_s;
+                for (int k = 0; k < STEPS; k++) cal_count[k] <= cal_count_f[k];
+            end
+            if (clk_busy || !lock_m[1] || (cal_time == 17'(CAL_CLOSE) && !cal_ack_s)) begin
+                cal_gate_s <= 1'b0;
+                cal_run_s <= 1'b0;
+                cal_mux_s <= '0;
+                cal_mask <= '0;
+                cal_busy <= 1'b0;
+                cal_done <= 1'b0;
+            end
+        end else if (avs_write && reg_i == R_CAL && &avs_byteenable[1:0] &&
+                     avs_writedata[8] && !clk_busy && lock_m[1] && !cal_ack_s &&
+                     |cal_wmask && ~|(cal_wmask & (en_s | fall_s))) begin
+            cal_ch <= cal_wch;
+            cal_mask <= cal_wmask;
+            cal_mux_s <= cal_wmask;
+            cal_time <= '0;
+            cal_run_s <= 1'b1;
+            cal_busy <= 1'b1;
+            cal_done <= 1'b0;
+        end
+        if (!rst_s_n) begin
+            cal_ch <= '0;
+            cal_mask <= '0;
+            cal_mux_s <= '0;
+            cal_gate_s <= 1'b0;
+            cal_run_s <= 1'b0;
+            cal_busy <= 1'b0;
+            cal_done <= 1'b0;
+            for (int k = 0; k < STEPS; k++) cal_count[k] <= '0;
+        end
+    end
 
     // ENABLE written byte by byte as the byte enables say.
     logic [31:0] en_mask;
@@ -570,9 +699,9 @@ module ts #(
             if (avs_write && reg_i == R_CTRL && avs_byteenable[0])
                 irq_en <= avs_writedata[0];
             if (avs_write && reg_i == R_ENABLE)
-                en_s <= NCH'((32'(en_s) & ~en_mask) | (avs_writedata & en_mask));
+                en_s <= NCH'((32'(en_s) & ~en_mask) | (avs_writedata & en_mask)) & ~cal_mask;
             if (avs_write && reg_i == R_FALLING)
-                fall_s <= NCH'((32'(fall_s) & ~en_mask) | (avs_writedata & en_mask));
+                fall_s <= NCH'((32'(fall_s) & ~en_mask) | (avs_writedata & en_mask)) & ~cal_mask;
             for (int i = 0; i < NCH; i++)
                 if (PRE[i] && !en_s[i] && !fall_s[i] && avs_write && reg_i == R_DIV + 6'(i))
                     div_s[i] <= DIV_W'((32'(div_s[i]) & ~en_mask) | (avs_writedata & en_mask));
@@ -616,6 +745,7 @@ module ts #(
             R_PT_HI:    rdata = pt_s[63:32];
             R_PW_LO:    rdata = pw_s[31:0];
             R_PW_HI:    rdata = pw_s[63:32];
+            R_CAL:      rdata = {12'd0, 4'(STEPS), 5'd0, cal_done, cal_busy, 4'd0, cal_ch};
             R_CTRL:     rdata = {31'd0, irq_en};
             R_ENABLE:   rdata = 32'(en_s);
             R_FALLING:  rdata = 32'(fall_s);
@@ -630,7 +760,9 @@ module ts #(
                 for (int k = 0; k < MW; k++)
                     if (reg_i == R_MISSED + 6'(k)) rdata = missed_w[k];
                 for (int i = 0; i < NCH; i++)
-                    if (reg_i == R_DIV + 6'(i)) rdata = 32'(div_s[i]);
+                    if (PRE[i] && reg_i == R_DIV + 6'(i)) rdata = 32'(div_s[i]);
+                for (int k = 0; k < STEPS; k++)
+                    if (reg_i == R_CAL_COUNT + 6'(k)) rdata = 32'(cal_count[k]);
             end
         endcase
     end

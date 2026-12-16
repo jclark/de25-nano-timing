@@ -14,7 +14,8 @@
 //    not present), reference 0's PLL check of its duty, a lock that chatters (fails, back to
 //    0), reference 0 itself refusing (fails without a loop), a reference lost while in use
 //    (STATUS[3]; the clock stops; NOW_LO gives up with all ones and STATUS[7]; CLEAR clears
-//    it), DIV ignored while enabled, and every Nth edge timestamped (1600 units apart).
+//    it), calibration with the reference still in use and with its lock lost,
+//    DIV ignored while enabled, and every Nth edge timestamped (1600 units apart).
 `timescale 1ps/1ps
 
 module refgen #(parameter time OFS = 333) (output logic o);
@@ -199,13 +200,42 @@ module tb_clk;
         rd(8'h0c, st); check(!st[7], $sformatf("CLEAR clears STATUS[7] (%h)", st));
 
         // The reference in use lost: STATUS[3]; with the clock stopped NOW gives up.
+        wr(8'hd4, 257);
+        rd(8'hd4, d); check(d == 32'h40201, "calibration on a reference channel");
         r1.high = 30000;                   // duty 30%: the PLL loses its lock
         #(2_000_000);
         rd(8'h0c, st); check(st[3] && !st[0], $sformatf("lock lost on 1: STATUS[3] (%h)", st));
         rd(8'h20, d); check(d == 32'hffff_ffff, $sformatf("NOW with the clock stopped: all ones (%h)", d));
+        rd(8'hd4, d); check(d == 32'h40001, "lost lock aborts calibration");
+        wr(8'hd4, 256);
+        rd(8'hd4, d); check(d == 32'h40001, "no calibration without lock");
         r1.high = 50000;
         switch_to(1, st);
         check(st[6:4] == 1 && !st[2] && !st[3], $sformatf("switch to 1 again clears STATUS[3] (%h)", st));
+
+        // A free-running oscillator of period 25025 ps advances by 25 ps
+        // each cycle, visiting all four bins 25 times each per 100 rises.
+        // Channel 1 is still the PLL reference. Its divider must not be
+        // applied to the counts or the reference disconnected from the PLL.
+        wr(8'hd4, 257);
+        #10;
+        repeat (26300) begin
+            force dut.cal_ring = 1'b1;
+            #12500;
+            force dut.cal_ring = 1'b0;
+            #12525;
+        end
+        release dut.cal_ring;
+        rd(8'hd4, d); check(d == 32'h40401, "reference calibration completed");
+        rd(8'h0c, st); check(st[0] && !st[3] && st[6:4] == 1, "reference still locked");
+        n = 0;
+        for (int k = 0; k < 4; k++) begin
+            rd(8'hd8 + 8'(4*k), d);
+            check(d >= 6520 && d <= 6575, $sformatf("step %0d: %0d rises", k, d));
+            n += d;
+        end
+        check(n == 26188 || n == 26189, $sformatf("655.36 us: %0d rises", n));
+        rd(8'h28, d); check(d == 0, "no event during calibration");
 
         // DIV: ignored while enabled.
         wr(8'h14, 1);

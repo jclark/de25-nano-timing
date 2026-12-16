@@ -33,9 +33,9 @@ This is a working prototype, not a release.
 |---|---|
 | FPGA design | Builds on de25-nano-debian v0.3.1 or later (its `main` branch) with Quartus 26.3, with timing met. It runs on the base HPS image using `de25-fpga select timing` without reflashing. |
 | Driver (`ptp_jclark_mctc`) | Tested on a board with external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, and chrony using `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Built out of tree and packaged for one kernel release at a time. |
-| Untested features | Inputs other than channel 0, the internal channel (20), the periodic output, the 10 MHz inputs (not yet tested on any board), and the three added serial ports beyond verifying that they appear in Linux. |
-| Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings and periodic output, and Lean 4 proofs (`fpga/lean/`). |
-| Calibration | None yet. Fixed delays differ between channels by up to about 0.9 ns, and the four 625 ps steps within a clock period are not equal in width (see [Accuracy and calibration](how-it-works.md#accuracy-and-calibration)). |
+| Remaining hardware tests | See [TODO.md](TODO.md) for the inputs, periodic output and serial ports. |
+| Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, calibration control and periodic output, and Lean 4 proofs (`fpga/lean/`). |
+| Calibration | [On request](install.md#calibrating-an-input) for the unequal steps within a channel. Available on all 21 channels. Absolute accuracy and temperature dependence still need measurement. Fixed offsets between channels remain uncorrected (see [Accuracy and calibration](how-it-works.md#accuracy-and-calibration)). |
 | Interfaces | The register map, device tree binding and names may still change. |
 
 ## Documentation

@@ -164,6 +164,7 @@ set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|u_cap_a"
 set_instance_assignment -name PLACE_REGION "X119 Y8 X120 Y9" -to "u_ts|g_b.u_cap_b"
 set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|g_b.u_cap_b"
 set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|g_b.u_cap_b"
+set_global_assignment -name VERILOG_MACRO "MCTC_RING=1"
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/tsclk.sv
 set_global_assignment -name SDC_FILE ts.sdc

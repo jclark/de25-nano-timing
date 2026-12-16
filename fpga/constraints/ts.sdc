@@ -23,6 +23,15 @@ set_false_path -to   [get_registers {*u_ts|req_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|miss_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|snap_ack_m1}]
 set_false_path -to   [get_registers {*u_ts|lock_m[0]}]
+# Break only the oscillator loop for timing analysis. The gate feeds
+# asynchronous sampler inputs, never a register clock.
+set_disable_timing [get_cells {u_ts|ring_gate}]
+# Calibration: one-hot selection settles 16 system clocks before the gate.
+# Counts are held when the gate closes, 16 system clocks before readout.
+set_false_path -to [get_registers {*u_ts|cal_sel_m1[*]}]
+set_false_path -to [get_registers {*u_ts|cal_gate_m1}]
+set_false_path -to [get_registers {*u_ts|cal_ack_m1}]
+set_false_path -from [get_registers {*u_ts|cal_count_f*}] -to $SYS_CLK
 # (the periodic output's: armed and enable to the counter side; armed, the pulse toggle and
 # the output's level back)
 set_false_path -to   [get_registers {*u_ts|parm_m1}]

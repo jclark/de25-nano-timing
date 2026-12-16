@@ -26,6 +26,7 @@ When you install a newer kernel, install the `jclark-mctc-modules` package built
 The two packages must match: core 0.10 or later goes with module 0.7 or later, and core 0.9 or earlier with module 0.6 or earlier.
 From core 0.10 the periodic output has an interrupt of its own instead of an internal channel, so a newer module does not use an older core's periodic output, and an older module does not run a newer core's correctly.
 Falling-edge timestamps need core 0.11 and module 0.8 together; with either one older, the channels timestamp rising edges only.
+Calibration needs core 0.13 and module 0.9 or later together.
 
 After rebooting, check that everything came up:
 
@@ -124,6 +125,36 @@ grep . /sys/class/ptp/*/clock_name
 ```
 
 This lists `jclark MCTC` alongside the Ethernet PHC.
+
+### Calibrating an input
+
+Each of the 21 channels has a file under `calibration` on the MCTC platform device.
+For example, to read the table for channel 8, calibrate that channel and save the new table:
+
+```
+table=/sys/bus/platform/devices/20011000.mctc/calibration/channel8
+cat "$table"
+echo calibrate | sudo tee "$table" >/dev/null
+cat "$table" | tee channel8.ps
+```
+
+The channel must be idle for the burst. If it is timestamping either edge or another calibration is running, the write returns `Device or resource busy`.
+No cable or signal is needed. The write waits for the burst to finish.
+Other inputs, including the source of the counter clock, keep working.
+
+The numbers are the centres of the four steps, in picoseconds from the start of the clock period.
+The initial table is `313 938 1563 2188`.
+The driver keeps tables in memory until it is unloaded. It never calibrates automatically.
+To restore a saved table for the same channel, board and FPGA image:
+
+```
+sudo tee "$table" < channel8.ps >/dev/null
+```
+
+Supply one line of four strictly increasing decimal integers from 0 through 2499 separated by spaces or tabs.
+A table can be replaced while the channel is in use. Each event uses the table in effect when the driver processes it.
+An invalid write or failed measurement leaves the table unchanged.
+[Calibration](how-it-works.md#accuracy-and-calibration) corrects the spacing within a period. Delays between channels remain.
 
 ### Reading timestamps
 

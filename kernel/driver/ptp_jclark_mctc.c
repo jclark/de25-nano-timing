@@ -57,6 +57,7 @@
 #include <linux/bits.h>
 #include <linux/cleanup.h>
 #include <linux/clk.h>
+#include <linux/ctype.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/interrupt.h>
@@ -71,6 +72,7 @@
 #include <linux/ptp_clock_kernel.h>
 #include <linux/reset.h>
 #include <linux/spinlock.h>
+#include <linux/sysfs.h>
 #include <linux/timekeeping.h>
 #include <linux/workqueue.h>
 
@@ -103,6 +105,17 @@
 #define MCTC_PEROUT_W_LO		0x78	/* width; as the target */
 #define MCTC_PEROUT_W_HI		0x7c
 #define MCTC_DIV(n)		(0x80 + 4 * (n))
+
+#define MCTC_CAL			0xd4
+#define MCTC_CAL_COUNT(k)	(0xd8 + 4 * (k))
+#define MCTC_CAL_CHAN		GENMASK(4, 0)
+#define MCTC_CAL_START		BIT(8)
+#define MCTC_CAL_BUSY		BIT(9)
+#define MCTC_CAL_DONE		BIT(10)
+#define MCTC_CAL_STEPS		GENMASK(19, 16)
+#define MCTC_MAX_STEPS		8
+#define MCTC_PERIOD_PS		2500
+#define MCTC_MIN_EDGES		4096
 
 #define MCTC_ID_MAGIC		0x4d435443	/* "MCTC" */
 #define MCTC_INFO_NCH		GENMASK(7, 0)
@@ -219,6 +232,11 @@ struct mctc_hub {
 	struct mutex lock;	/* one trigger and its readout at a time */
 };
 
+struct mctc_channel {
+	struct device_attribute attr;
+	u16 ps[MCTC_MAX_STEPS];	/* step centres from the start of the period */
+};
+
 struct mctc {
 	struct device *dev;
 	void __iomem *base;
@@ -233,7 +251,7 @@ struct mctc {
 	/*
 	 * lock protects the anchor and rate, the counter snapshot (NOW_LO then
 	 * NOW_HI), the channel enables, the missed-edge bookkeeping, since[],
-	 * ready and the periodic output. The interrupt handler takes it.
+	 * ready, calibration and the periodic output. The interrupt handler takes it.
 	 */
 	spinlock_t lock;
 	u64 anchor_cyc;
@@ -267,6 +285,11 @@ struct mctc {
 	u64 pout_fall;		/* count at which the last pulse that began ends */
 	u64 pout_skipped;	/* edges skipped, not yet logged */
 	int pout_err;		/* why the output was turned off, not yet logged */
+
+	unsigned int steps;	/* zero on cores without CAL */
+	u32 calibrating;	/* mask, at most one channel */
+	struct mctc_channel *channels;
+	struct attribute_group cal_group;
 
 	struct delayed_work check;	/* the counter's clock, once a second */
 	struct mctc_hub *hub;
@@ -389,6 +412,35 @@ static u64 mctc_cyc2ns(struct mctc *mctc, u64 cyc)
 
 	return mctc->anchor_ns - mul_u64_u64_shr(mctc->anchor_cyc - cyc,
 						mctc->mult, MCTC_SHIFT);
+}
+
+/*
+ * cyc is already corrected for MCTC_EVT_DELAY. Its low bits name the
+ * interval starting at that sample, including step 3 after a borrow.
+ * Keep the fraction discarded by cyc2ns (signed, since an event may
+ * precede the anchor), apply the same rate to the step centre and round
+ * just once to the nanoseconds that PTP accepts.
+ */
+static u64 mctc_event_ns(struct mctc *mctc, unsigned int ch, u64 cyc)
+{
+	unsigned int step;
+	u64 ns, offset;
+	s64 frac;
+
+	if (!mctc->steps)
+		return mctc_cyc2ns(mctc, cyc);
+
+	step = cyc & (mctc->steps - 1);
+	cyc -= step;
+	ns = mctc_cyc2ns(mctc, cyc);
+	if (cyc >= mctc->anchor_cyc)
+		frac = lower_32_bits((cyc - mctc->anchor_cyc) * mctc->mult);
+	else
+		frac = -(s64)lower_32_bits((mctc->anchor_cyc - cyc) * mctc->mult);
+
+	offset = mctc->channels[ch].ps[step] * mctc->mult * mctc->steps;
+	frac += div_u64(offset, MCTC_PERIOD_PS);
+	return ns + ((frac + (1LL << (MCTC_SHIFT - 1))) >> MCTC_SHIFT);
 }
 
 /*
@@ -912,6 +964,10 @@ static int mctc_enable(struct ptp_clock_info *info,
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return -EIO;
 	}
+	if (on && (mctc->calibrating & BIT(ch))) {
+		spin_unlock_irqrestore(&mctc->lock, flags);
+		return -EBUSY;
+	}
 	cur = (mctc->rising & BIT(ch) ? PTP_RISING_EDGE : 0) |
 	      (mctc->falling & BIT(ch) ? PTP_FALLING_EDGE : 0);
 	if (on && cur != edges) {
@@ -1035,7 +1091,7 @@ static irqreturn_t mctc_irq(int irq, void *data)
 		if (cyc < mctc->since[ch])
 			continue;
 		event.index = ch;
-		event.timestamp = mctc_cyc2ns(mctc, cyc);
+		event.timestamp = mctc_event_ns(mctc, ch, cyc);
 		ptp_clock_event(mctc->ptp, &event);
 	}
 
@@ -1579,6 +1635,187 @@ static void mctc_check_stop(void *data)
 	cancel_delayed_work_sync(&mctc->check);
 }
 
+/*
+ * Each count measures a width. Calculate the centres from the cumulative
+ * counts, keeping the half bin until the final rounding to picoseconds.
+ */
+static int mctc_centres(u16 *ps, const u32 *counts, unsigned int steps)
+{
+	unsigned int k;
+	u32 total = 0, sum = 0;
+
+	for (k = 0; k < steps; k++) {
+		if (!counts[k] || counts[k] > GENMASK(18, 0))
+			return -EIO;
+		total += counts[k];
+	}
+	if (total < MCTC_MIN_EDGES)
+		return -EIO;
+
+	for (k = 0; k < steps; k++) {
+		u64 num = (u64)(2 * sum + counts[k]) * MCTC_PERIOD_PS;
+
+		ps[k] = DIV_ROUND_CLOSEST_ULL(num, 2 * total);
+		if (ps[k] >= MCTC_PERIOD_PS || (k && ps[k] <= ps[k - 1]))
+			return -EIO;
+		sum += counts[k];
+	}
+	return 0;
+}
+
+static int mctc_calibrate(struct mctc *mctc, unsigned int ch)
+{
+	u32 counts[MCTC_MAX_STEPS], st;
+	u16 ps[MCTC_MAX_STEPS];
+	unsigned int k;
+	int ret;
+
+	/* Reserve this input under the same lock as extts enables. */
+	scoped_guard(spinlock_irqsave, &mctc->lock) {
+		if (!mctc->ready || mctc_failed(mctc))
+			return -EIO;
+		if (mctc->calibrating || (mctc->enabled & BIT(ch)) ||
+		    (mctc_read(mctc, MCTC_CAL) & MCTC_CAL_BUSY))
+			return -EBUSY;
+		writel(MCTC_CAL_START | ch, mctc->base + MCTC_CAL);
+		st = mctc_read(mctc, MCTC_CAL);
+		if (!(st & MCTC_CAL_BUSY) || FIELD_GET(MCTC_CAL_CHAN, st) != ch)
+			return -EIO;
+		mctc->calibrating = BIT(ch);
+	}
+
+	/* The burst lasts about 656 us. Leave interrupts and other inputs live. */
+	ret = readl_poll_timeout(mctc->base + MCTC_CAL, st,
+				 !(st & MCTC_CAL_BUSY), 100, 20000);
+	if (!ret && (!(st & MCTC_CAL_DONE) || FIELD_GET(MCTC_CAL_CHAN, st) != ch))
+		ret = -EIO;
+	if (!ret) {
+		for (k = 0; k < mctc->steps; k++)
+			counts[k] = mctc_read(mctc, MCTC_CAL_COUNT(k));
+		ret = mctc_centres(ps, counts, mctc->steps);
+	}
+
+	guard(spinlock_irqsave)(&mctc->lock);
+	mctc->calibrating = 0;
+	if (!mctc->ready || mctc_failed(mctc))
+		return -EIO;
+	if (!ret)
+		memcpy(mctc->channels[ch].ps, ps, mctc->steps * sizeof(*ps));
+	return ret;
+}
+
+/* Exactly one increasing row of unsigned decimal picoseconds. */
+static int mctc_parse_table(u16 *ps, unsigned int steps, const char *buf, size_t len)
+{
+	const char *end = buf + len;
+	unsigned int k;
+
+	if (len && end[-1] == '\n')
+		end--;
+	for (k = 0; k < steps; k++) {
+		unsigned int v = 0;
+
+		if (k)
+			while (buf < end && (*buf == ' ' || *buf == '\t'))
+				buf++;
+		if (buf == end || !isdigit(*buf))
+			return -EINVAL;
+		do {
+			v = v * 10 + *buf++ - '0';
+			if (v >= MCTC_PERIOD_PS)
+				return -EINVAL;
+		} while (buf < end && isdigit(*buf));
+		if (k && v <= ps[k - 1])
+			return -EINVAL;
+		ps[k] = v;
+	}
+	return buf == end ? 0 : -EINVAL;
+}
+
+static ssize_t calibration_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
+	struct mctc *mctc = dev_get_drvdata(dev);
+	unsigned int k;
+	int len = 0;
+
+	guard(spinlock_irqsave)(&mctc->lock);
+	for (k = 0; k < mctc->steps; k++)
+		len += sysfs_emit_at(buf, len, "%u%c", chan->ps[k],
+				     k + 1 == mctc->steps ? '\n' : ' ');
+	return len;
+}
+
+static ssize_t calibration_store(struct device *dev, struct device_attribute *attr,
+				 const char *buf, size_t len)
+{
+	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
+	struct mctc *mctc = dev_get_drvdata(dev);
+	unsigned int ch = chan - mctc->channels;
+	u16 ps[MCTC_MAX_STEPS];
+	int ret;
+
+	if (memchr(buf, '\0', len))
+		return -EINVAL;
+	if (sysfs_streq(buf, "calibrate")) {
+		ret = mctc_calibrate(mctc, ch);
+		if (ret)
+			return ret;
+		return len;
+	}
+
+	ret = mctc_parse_table(ps, mctc->steps, buf, len);
+	if (ret)
+		return ret;
+	guard(spinlock_irqsave)(&mctc->lock);
+	if (mctc->calibrating & BIT(ch))
+		return -EBUSY;
+	memcpy(chan->ps, ps, mctc->steps * sizeof(*ps));
+	return len;
+}
+
+static int mctc_cal_init(struct mctc *mctc, resource_size_t size)
+{
+	struct device *dev = mctc->dev;
+	struct attribute **attrs;
+	unsigned int ch, k, steps;
+
+	if (size < MCTC_CAL + sizeof(u32))
+		return 0;
+	steps = FIELD_GET(MCTC_CAL_STEPS, mctc_read(mctc, MCTC_CAL));
+	if (!steps)
+		return 0;
+	if (!is_power_of_2(steps) || steps > MCTC_MAX_STEPS ||
+	    size < MCTC_CAL_COUNT(steps) ||
+	    (u64)mctc->freq * MCTC_PERIOD_PS != (u64)steps * PSEC_PER_SEC)
+		return dev_err_probe(dev, -EINVAL, "invalid CAL geometry (%u steps)\n", steps);
+
+	mctc->channels = devm_kcalloc(dev, mctc->nch, sizeof(*mctc->channels), GFP_KERNEL);
+	attrs = devm_kcalloc(dev, mctc->nch + 1, sizeof(*attrs), GFP_KERNEL);
+	if (!mctc->channels || !attrs)
+		return -ENOMEM;
+
+	for (ch = 0; ch < mctc->nch; ch++) {
+		struct mctc_channel *chan = &mctc->channels[ch];
+		struct device_attribute *attr = &chan->attr;
+
+		for (k = 0; k < steps; k++)
+			chan->ps[k] = DIV_ROUND_CLOSEST((2 * k + 1) * MCTC_PERIOD_PS, 2 * steps);
+		sysfs_attr_init(&attr->attr);
+		attr->attr.name = devm_kasprintf(dev, GFP_KERNEL, "channel%u", ch);
+		if (!attr->attr.name)
+			return -ENOMEM;
+		attr->attr.mode = 0644;
+		attr->show = calibration_show;
+		attr->store = calibration_store;
+		attrs[ch] = &attr->attr;
+	}
+	mctc->steps = steps;
+	mctc->cal_group.name = "calibration";
+	mctc->cal_group.attrs = attrs;
+	return 0;
+}
+
 static int mctc_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1623,6 +1860,9 @@ static int mctc_probe(struct platform_device *pdev)
 	if (!freq)
 		return dev_err_probe(dev, -ENODEV, "FREQ is 0\n");
 	mctc->freq = freq;
+	ret = mctc_cal_init(mctc, resource_size(res));
+	if (ret)
+		return ret;
 
 	/*
 	 * The periodic output, if there is one. An older design's, which was
@@ -1729,6 +1969,8 @@ static int mctc_probe(struct platform_device *pdev)
 	if (mctc->has_pout)
 		dev_info(dev, "one periodic output\n");
 	platform_set_drvdata(pdev, mctc);
+	if (mctc->steps)
+		return devm_device_add_group(dev, &mctc->cal_group);
 
 	return 0;
 }
