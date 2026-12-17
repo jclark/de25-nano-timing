@@ -1,80 +1,71 @@
 # Calibration
 
-The task: think through all the internal offsets and delays between a signal and the time
-it is given; for each, how large it is, whether it matters, and whether and how to
-compensate for it (in the FPGA, in the driver, or not at all); then decide which need
-work, in what order.
+| What is being calibrated? | What is measured? | Status |
+|---|---|---|
+| [Bins within one channel](#bin-calibration) | Four bin centres in picoseconds within a 2500 ps counter period | Implemented |
+| [Skew between inputs](#skew-calibration) | The relative delay of each input in picoseconds against a reference input | Planned |
 
-## The delays
+## Bin calibration
 
-| Delay | Size | Varies with | Matters for | Now |
-|---|---|---|---|---|
-| Offsets between channels: the routes from the pins to the samplers | up to about 0.9 ns, from the timing model | every compile; the chip's speed | comparing inputs on different channels | not corrected |
-| Unequal quarter steps within a channel: the four sampling instants not a quarter period apart | 70 to 210 ps on most channels, about 350 ps on one, from the timing model | every compile; the chip's speed | timestamps on one channel, below a clock period | calibrated at load and on request |
-| From an edge at the samplers to its timestamp | 16 to 17 quarters (10.0 to 10.6 ns), the same on every channel | nothing (it is in the logic) | the absolute time of every input | a constant in the driver (17 units) |
-| Between the hub's two captures (the system counter and the FPGA's counter) | unknown | unknown | the cross-timestamp between the FPGA PHC and the system clock | not corrected |
-| EMAC0's PHC's PPS to channel 20, inside the FPGA | unknown | every compile | comparing EMAC0's PHC with the FPGA PHC | not corrected |
-
-The ones that change with every compile cannot be taken from the timing model: its fast
-and slow corners differ by about a factor of two, so a correction from it would still
-leave tens of picoseconds. They have to be measured on the board.
-
-With temperature they move little. By the timing model (one compile, its 0 and 100 degree
-corners of the same chip speed) the offsets between channels change by 0.4 ps a degree
-(median) and up to 1.1 ps, the places of the steps within a channel by 0.3 ps a degree
-(median) and up to 0.7 ps: the routes from the pins are 3 to 4 ns long and change by about
-a tenth over the 100 degrees, and the differences between them change in proportion. Over
-the 10 degrees of a room that is a few picoseconds, and over the 30 or so from a cold
-start to a warm chip 20 to 30 ps at the worst, against an error from the steps' size of
-180 ps rms. So a calibration made once, on a board that has warmed up, is enough; to be
-confirmed on a board.
-
-These are separate pieces of work. The first two rows are both per channel, but they are
-different things, measured in different ways, and neither needs the other.
-
-## The steps within a channel
-
-The four sampling instants of a channel are not a quarter period apart. This is what
-"calibration" means below; it says nothing about how one channel stands against another.
-
-[Calibration](../install.md#calibrating-an-input) runs once on all channels at driver load.
+The driver [calibrates all channels](../install.md#bin-calibration) once at load.
 An idle channel can be recalibrated before a sensitive measurement.
-The FPGA switches a ring oscillator onto a disabled channel's samplers and measures the
-widths by code density. The driver keeps the step centres in picoseconds, with equal
-steps as a fallback if measurement fails. The [registers and arithmetic](../how-it-works.md#accuracy-and-calibration)
-are described with the design.
+The FPGA switches a ring oscillator onto the channel and counts rising edges
+in each bin. The driver derives the centres from the measured widths and
+stores the same four values it exposes in `bin_centers/channelN`.
+See [how it works](../how-it-works.md#bin-calibration) and the
+[reason for calibrating once](../NOTES.md#temperature-sensitivity-of-bin-centres).
 
-The timing model above suggests little benefit from periodic recalibration.
-To check that a table measured at boot remains useful, compare it with repeated measurements
-as the board warms up. Record the FPGA temperatures and the TMP117 where available.
-Compare changes in each step centre with the scatter of repeated bursts at steady temperature.
+An independent check of the bin widths could use a PPS source whose phase
+drifts relative to the counter. Collect a few thousand edges per input and
+compare the distribution across bins with the oscillator's distribution.
+A PPS locked to the counter may always land in the same bin. This check needs
+access to the bin numbers before rounding to nanoseconds.
 
-A PPS on the input is not a way to calibrate: a few thousand edges take about an hour, in
-which the widths move with temperature; only a channel with a PPS on it is calibrated; and
-it does not work at all when the PPS and the counter's reference come from one source (a
-GPSDO's PPS and 10 MHz), since every edge then lands in the same quarter. It serves once,
-as a check of the ring oscillator's result: a PPS unrelated to the counter's reference, on
-one channel for an hour, should give the same widths.
+## Skew calibration
 
-The driver takes the number of steps from the hardware. A finer
-measurement ([subnanosecond.md](subnanosecond.md)) would be calibrated the same way with
-more steps.
+The goal is for two inputs receiving the same edge to report the same time
+on average. Choose one input as the reference. A positive skew means that an
+input reports the edge later than the reference. This measures relative delay.
+The absolute delay shared by the inputs cancels.
 
-## The offsets between channels
+Bin calibration cannot measure skew. The oscillator bypasses the path from
+the pin to the input switch. Keep skew separate from the bin centres so that
+recalibrating the bins leaves the skew correction intact.
 
-The routes from the pins to the samplers differ, so one edge on two channels gets two
-times. Nothing of the above measures this (the ring oscillator enters after the pin's
-route), and its result is not part of the table above: it is one value for each channel.
+### Applying the correction
 
-- It needs one signal on several channels at once.
-- How it is measured, and how the values reach the driver, are to be decided.
+Use the calibrated bin centre to timestamp each edge. Subtract the input's
+skew in the driver while the timestamp still has fractional precision, then
+round once to whole nanoseconds for Linux PTP. The existing PTP interface
+can deliver the corrected timestamp. Measuring skew also needs the fractional
+values, since rounding two timestamps before subtracting loses information.
 
-This waits on the PPS inputs being tested (TODO.md).
+### Measuring skew
 
-## The delay from an edge to its timestamp
+Two possible ways to deliver a common edge are worth comparing.
 
-Not a constant in the driver, which conflicts
-with the driver depending only on the register interface (PLAN.md, the register
-interface). Either the FPGA subtracts it before a timestamp goes into the FIFO, so that a
-timestamp is of the edge at the samplers, or the interface reports it and the driver
-subtracts it. To be decided with the register interface.
+- Split one PPS with an SMA T and equal-length cables to the reference input
+  and the input under test. Average the differences of paired timestamps.
+  Swapping the cables can reveal a mismatch.
+- Use the Ethernet PHC's PPS output on JP1 pin 6. Channel 20 captures the
+  same edge internally. Move one cable to each input in turn and average its
+  paired differences from channel 20. Subtract the corresponding mean for the
+  reference input. Repeat the reference measurement at the end to check for
+  drift. The MCTC's own periodic output is on JP2 pin 6.
+
+In either case, check that the edges cover the sampling phases. Include the
+timing board in the signal path if the correction is to include its traces.
+Check whether the measured skew can be reused across boards or FPGA builds.
+The choice of measurement method and the interface for collecting differences
+and supplying corrections to the driver remain open. The method should work
+with an unmodified Linux PTP core.
+
+## Other delays
+
+- The driver subtracts 17 timestamp units to locate the start of the bin.
+  The [register interface](register-interface.md) should either specify the
+  correction or provide timestamps with the pipeline delay already removed.
+- The delay between the timestamp hub's two captures affects cross-timestamps
+  against the system clock. It needs a separate measurement.
+- The internal path from the Ethernet PHC to channel 20 affects comparison
+  of the two PHCs. Its delay cancels in the single-cable method if stable.

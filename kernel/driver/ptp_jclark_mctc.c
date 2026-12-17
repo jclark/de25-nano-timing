@@ -112,8 +112,8 @@
 #define MCTC_CAL_START		BIT(8)
 #define MCTC_CAL_BUSY		BIT(9)
 #define MCTC_CAL_DONE		BIT(10)
-#define MCTC_CAL_STEPS		GENMASK(19, 16)
-#define MCTC_MAX_STEPS		8
+#define MCTC_CAL_BINS		GENMASK(19, 16)
+#define MCTC_BINS		4
 #define MCTC_PERIOD_PS		2500
 #define MCTC_MIN_EDGES		4096
 
@@ -234,7 +234,7 @@ struct mctc_hub {
 
 struct mctc_channel {
 	struct device_attribute attr;
-	u16 ps[MCTC_MAX_STEPS];	/* step centres from the start of the period */
+	u16 bin_center_ps[MCTC_BINS];	/* bin centers from the start of the period */
 };
 
 struct mctc {
@@ -251,7 +251,7 @@ struct mctc {
 	/*
 	 * lock protects the anchor and rate, the counter snapshot (NOW_LO then
 	 * NOW_HI), the channel enables, the missed-edge bookkeeping, since[],
-	 * ready, calibration and the periodic output. The interrupt handler takes it.
+	 * ready, bin calibration and the periodic output. The interrupt handler takes it.
 	 */
 	spinlock_t lock;
 	u64 anchor_cyc;
@@ -286,10 +286,9 @@ struct mctc {
 	u64 pout_skipped;	/* edges skipped, not yet logged */
 	int pout_err;		/* why the output was turned off, not yet logged */
 
-	unsigned int steps;	/* zero on cores without CAL */
-	u32 calibrating;	/* mask, at most one channel */
-	struct mctc_channel *channels;
-	struct attribute_group cal_group;
+	u32 calibrating_bins;	/* mask, at most one channel */
+	struct mctc_channel *channels;	/* NULL on cores without CAL */
+	struct attribute_group bin_centers_group;
 
 	struct delayed_work check;	/* the counter's clock, once a second */
 	struct mctc_hub *hub;
@@ -416,29 +415,29 @@ static u64 mctc_cyc2ns(struct mctc *mctc, u64 cyc)
 
 /*
  * cyc is already corrected for MCTC_EVT_DELAY. Its low bits name the
- * interval starting at that sample, including step 3 after a borrow.
+ * interval starting at that sample, including bin 3 after a borrow.
  * Keep the fraction discarded by cyc2ns (signed, since an event may
- * precede the anchor), apply the same rate to the step centre and round
+ * precede the anchor), apply the same rate to the bin center and round
  * just once to the nanoseconds that PTP accepts.
  */
 static u64 mctc_event_ns(struct mctc *mctc, unsigned int ch, u64 cyc)
 {
-	unsigned int step;
+	unsigned int bin;
 	u64 ns, offset;
 	s64 frac;
 
-	if (!mctc->steps)
+	if (!mctc->channels)
 		return mctc_cyc2ns(mctc, cyc);
 
-	step = cyc & (mctc->steps - 1);
-	cyc -= step;
+	bin = cyc & (MCTC_BINS - 1);
+	cyc -= bin;
 	ns = mctc_cyc2ns(mctc, cyc);
 	if (cyc >= mctc->anchor_cyc)
 		frac = lower_32_bits((cyc - mctc->anchor_cyc) * mctc->mult);
 	else
 		frac = -(s64)lower_32_bits((mctc->anchor_cyc - cyc) * mctc->mult);
 
-	offset = mctc->channels[ch].ps[step] * mctc->mult * mctc->steps;
+	offset = mctc->channels[ch].bin_center_ps[bin] * mctc->mult * MCTC_BINS;
 	frac += div_u64(offset, MCTC_PERIOD_PS);
 	return ns + ((frac + (1LL << (MCTC_SHIFT - 1))) >> MCTC_SHIFT);
 }
@@ -964,7 +963,7 @@ static int mctc_enable(struct ptp_clock_info *info,
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return -EIO;
 	}
-	if (on && (mctc->calibrating & BIT(ch))) {
+	if (on && (mctc->calibrating_bins & BIT(ch))) {
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return -EBUSY;
 	}
@@ -1636,15 +1635,15 @@ static void mctc_check_stop(void *data)
 }
 
 /*
- * Each count measures a width. Calculate the centres from the cumulative
+ * Each count measures a bin width. Calculate the centers from the cumulative
  * counts, keeping the half bin until the final rounding to picoseconds.
  */
-static int mctc_centres(u16 *ps, const u32 *counts, unsigned int steps)
+static int mctc_bin_centers(u16 *ps, const u32 *counts)
 {
 	unsigned int k;
 	u32 total = 0, sum = 0;
 
-	for (k = 0; k < steps; k++) {
+	for (k = 0; k < MCTC_BINS; k++) {
 		if (!counts[k] || counts[k] > GENMASK(18, 0))
 			return -EIO;
 		total += counts[k];
@@ -1652,7 +1651,7 @@ static int mctc_centres(u16 *ps, const u32 *counts, unsigned int steps)
 	if (total < MCTC_MIN_EDGES)
 		return -EIO;
 
-	for (k = 0; k < steps; k++) {
+	for (k = 0; k < MCTC_BINS; k++) {
 		u64 num = (u64)(2 * sum + counts[k]) * MCTC_PERIOD_PS;
 
 		ps[k] = DIV_ROUND_CLOSEST_ULL(num, 2 * total);
@@ -1664,10 +1663,10 @@ static int mctc_centres(u16 *ps, const u32 *counts, unsigned int steps)
 }
 
 /* At probe all channels are disabled and the PHC is not yet registered. */
-static int mctc_calibrate(struct mctc *mctc, unsigned int ch, bool probing)
+static int mctc_calibrate_bins(struct mctc *mctc, unsigned int ch, bool probing)
 {
-	u32 counts[MCTC_MAX_STEPS], st;
-	u16 ps[MCTC_MAX_STEPS];
+	u32 counts[MCTC_BINS], st;
+	u16 ps[MCTC_BINS];
 	unsigned int k;
 	int ret;
 
@@ -1675,14 +1674,14 @@ static int mctc_calibrate(struct mctc *mctc, unsigned int ch, bool probing)
 	scoped_guard(spinlock_irqsave, &mctc->lock) {
 		if ((!probing && !mctc->ready) || mctc_failed(mctc))
 			return -EIO;
-		if (mctc->calibrating || (mctc->enabled & BIT(ch)) ||
+		if (mctc->calibrating_bins || (mctc->enabled & BIT(ch)) ||
 		    (mctc_read(mctc, MCTC_CAL) & MCTC_CAL_BUSY))
 			return -EBUSY;
 		writel(MCTC_CAL_START | ch, mctc->base + MCTC_CAL);
 		st = mctc_read(mctc, MCTC_CAL);
 		if (!(st & MCTC_CAL_BUSY) || FIELD_GET(MCTC_CAL_CHAN, st) != ch)
 			return -EIO;
-		mctc->calibrating = BIT(ch);
+		mctc->calibrating_bins = BIT(ch);
 	}
 
 	/* The burst lasts about 656 us. Leave interrupts and other inputs live. */
@@ -1691,29 +1690,29 @@ static int mctc_calibrate(struct mctc *mctc, unsigned int ch, bool probing)
 	if (!ret && (!(st & MCTC_CAL_DONE) || FIELD_GET(MCTC_CAL_CHAN, st) != ch))
 		ret = -EIO;
 	if (!ret) {
-		for (k = 0; k < mctc->steps; k++)
+		for (k = 0; k < MCTC_BINS; k++)
 			counts[k] = mctc_read(mctc, MCTC_CAL_COUNT(k));
-		ret = mctc_centres(ps, counts, mctc->steps);
+		ret = mctc_bin_centers(ps, counts);
 	}
 
 	guard(spinlock_irqsave)(&mctc->lock);
-	mctc->calibrating = 0;
+	mctc->calibrating_bins = 0;
 	if ((!probing && !mctc->ready) || mctc_failed(mctc))
 		return -EIO;
 	if (!ret)
-		memcpy(mctc->channels[ch].ps, ps, mctc->steps * sizeof(*ps));
+		memcpy(mctc->channels[ch].bin_center_ps, ps, sizeof(ps));
 	return ret;
 }
 
 /* Exactly one increasing row of unsigned decimal picoseconds. */
-static int mctc_parse_table(u16 *ps, unsigned int steps, const char *buf, size_t len)
+static int mctc_parse_bin_centers(u16 *ps, const char *buf, size_t len)
 {
 	const char *end = buf + len;
 	unsigned int k;
 
 	if (len && end[-1] == '\n')
 		end--;
-	for (k = 0; k < steps; k++) {
+	for (k = 0; k < MCTC_BINS; k++) {
 		unsigned int v = 0;
 
 		if (k)
@@ -1733,7 +1732,8 @@ static int mctc_parse_table(u16 *ps, unsigned int steps, const char *buf, size_t
 	return buf == end ? 0 : -EINVAL;
 }
 
-static ssize_t calibration_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t bin_centers_show(struct device *dev, struct device_attribute *attr,
+				char *buf)
 {
 	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
 	struct mctc *mctc = dev_get_drvdata(dev);
@@ -1741,55 +1741,55 @@ static ssize_t calibration_show(struct device *dev, struct device_attribute *att
 	int len = 0;
 
 	guard(spinlock_irqsave)(&mctc->lock);
-	for (k = 0; k < mctc->steps; k++)
-		len += sysfs_emit_at(buf, len, "%u%c", chan->ps[k],
-				     k + 1 == mctc->steps ? '\n' : ' ');
+	for (k = 0; k < MCTC_BINS; k++)
+		len += sysfs_emit_at(buf, len, "%u%c", chan->bin_center_ps[k],
+				     k + 1 == MCTC_BINS ? '\n' : ' ');
 	return len;
 }
 
-static ssize_t calibration_store(struct device *dev, struct device_attribute *attr,
+static ssize_t bin_centers_store(struct device *dev, struct device_attribute *attr,
 				 const char *buf, size_t len)
 {
 	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
 	struct mctc *mctc = dev_get_drvdata(dev);
 	unsigned int ch = chan - mctc->channels;
-	u16 ps[MCTC_MAX_STEPS];
+	u16 ps[MCTC_BINS];
 	int ret;
 
 	if (memchr(buf, '\0', len))
 		return -EINVAL;
 	if (sysfs_streq(buf, "calibrate")) {
-		ret = mctc_calibrate(mctc, ch, false);
+		ret = mctc_calibrate_bins(mctc, ch, false);
 		if (ret)
 			return ret;
 		return len;
 	}
 
-	ret = mctc_parse_table(ps, mctc->steps, buf, len);
+	ret = mctc_parse_bin_centers(ps, buf, len);
 	if (ret)
 		return ret;
 	guard(spinlock_irqsave)(&mctc->lock);
-	if (mctc->calibrating & BIT(ch))
+	if (mctc->calibrating_bins & BIT(ch))
 		return -EBUSY;
-	memcpy(chan->ps, ps, mctc->steps * sizeof(*ps));
+	memcpy(chan->bin_center_ps, ps, sizeof(ps));
 	return len;
 }
 
-static int mctc_cal_init(struct mctc *mctc, resource_size_t size)
+static int mctc_bins_init(struct mctc *mctc, resource_size_t size)
 {
 	struct device *dev = mctc->dev;
 	struct attribute **attrs;
-	unsigned int ch, k, steps;
+	unsigned int ch, k, nbins;
 
 	if (size < MCTC_CAL + sizeof(u32))
 		return 0;
-	steps = FIELD_GET(MCTC_CAL_STEPS, mctc_read(mctc, MCTC_CAL));
-	if (!steps)
+	nbins = FIELD_GET(MCTC_CAL_BINS, mctc_read(mctc, MCTC_CAL));
+	if (!nbins)
 		return 0;
-	if (!is_power_of_2(steps) || steps > MCTC_MAX_STEPS ||
-	    size < MCTC_CAL_COUNT(steps) ||
-	    (u64)mctc->freq * MCTC_PERIOD_PS != (u64)steps * PSEC_PER_SEC)
-		return dev_err_probe(dev, -EINVAL, "invalid CAL geometry (%u steps)\n", steps);
+	/* The event delay and periodic output grid assume four bins per clock. */
+	if (nbins != MCTC_BINS || size < MCTC_CAL_COUNT(MCTC_BINS) ||
+	    (u64)mctc->freq * MCTC_PERIOD_PS != MCTC_BINS * PSEC_PER_SEC)
+		return dev_err_probe(dev, -EINVAL, "invalid CAL geometry (%u bins)\n", nbins);
 
 	mctc->channels = devm_kcalloc(dev, mctc->nch, sizeof(*mctc->channels), GFP_KERNEL);
 	attrs = devm_kcalloc(dev, mctc->nch + 1, sizeof(*attrs), GFP_KERNEL);
@@ -1800,20 +1800,20 @@ static int mctc_cal_init(struct mctc *mctc, resource_size_t size)
 		struct mctc_channel *chan = &mctc->channels[ch];
 		struct device_attribute *attr = &chan->attr;
 
-		for (k = 0; k < steps; k++)
-			chan->ps[k] = DIV_ROUND_CLOSEST((2 * k + 1) * MCTC_PERIOD_PS, 2 * steps);
+		for (k = 0; k < MCTC_BINS; k++)
+			chan->bin_center_ps[k] =
+				DIV_ROUND_CLOSEST((2 * k + 1) * MCTC_PERIOD_PS, 2 * MCTC_BINS);
 		sysfs_attr_init(&attr->attr);
 		attr->attr.name = devm_kasprintf(dev, GFP_KERNEL, "channel%u", ch);
 		if (!attr->attr.name)
 			return -ENOMEM;
 		attr->attr.mode = 0644;
-		attr->show = calibration_show;
-		attr->store = calibration_store;
+		attr->show = bin_centers_show;
+		attr->store = bin_centers_store;
 		attrs[ch] = &attr->attr;
 	}
-	mctc->steps = steps;
-	mctc->cal_group.name = "calibration";
-	mctc->cal_group.attrs = attrs;
+	mctc->bin_centers_group.name = "bin_centers";
+	mctc->bin_centers_group.attrs = attrs;
 	return 0;
 }
 
@@ -1861,7 +1861,7 @@ static int mctc_probe(struct platform_device *pdev)
 	if (!freq)
 		return dev_err_probe(dev, -ENODEV, "FREQ is 0\n");
 	mctc->freq = freq;
-	ret = mctc_cal_init(mctc, resource_size(res));
+	ret = mctc_bins_init(mctc, resource_size(res));
 	if (ret)
 		return ret;
 
@@ -1909,15 +1909,15 @@ static int mctc_probe(struct platform_device *pdev)
 	mctc_write(mctc, MCTC_CLEAR, MCTC_CLEAR_ALL);
 
 	/* One burst per channel before anyone can enable timestamping. */
-	if (mctc->steps) {
+	if (mctc->channels) {
 		unsigned int ch;
 
 		for (ch = 0; ch < mctc->nch; ch++) {
-			ret = mctc_calibrate(mctc, ch, true);
+			ret = mctc_calibrate_bins(mctc, ch, true);
 			if (mctc->bad)
 				return -EIO;
 			if (ret)
-				dev_warn(dev, "channel %u calibration failed (%d), using equal steps\n",
+				dev_warn(dev, "channel %u bin calibration failed (%d), using equal bins\n",
 					 ch, ret);
 		}
 	}
@@ -1984,8 +1984,8 @@ static int mctc_probe(struct platform_device *pdev)
 	if (mctc->has_pout)
 		dev_info(dev, "one periodic output\n");
 	platform_set_drvdata(pdev, mctc);
-	if (mctc->steps)
-		return devm_device_add_group(dev, &mctc->cal_group);
+	if (mctc->channels)
+		return devm_device_add_group(dev, &mctc->bin_centers_group);
 
 	return 0;
 }

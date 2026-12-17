@@ -6,11 +6,12 @@ doing are in [TODO.md](TODO.md).
 
 1. **The 10 MHz inputs**: support in the FPGA design and the driver for the timing
    board's 10 MHz inputs ([plan/10mhz.md](plan/10mhz.md)).
-2. **Calibration**: the internal offsets and delays, which matter, and how to compensate
-   for them ([plan/calibration.md](plan/calibration.md)).
-3. **Sub-nanosecond timing**: Linux's PTP core, the driver, and a TDC in the FPGA design
-   ([plan/subnanosecond.md](plan/subnanosecond.md)). After calibration, which a TDC
-   cannot work without.
+2. [Bin calibration](plan/calibration.md#bin-calibration) *(done)* measures where the
+   four bins fall within a counter period on each channel.
+   [Skew calibration](plan/calibration.md#skew-calibration) remains to be done.
+   It will correct the relative delays between inputs before rounding.
+3. [Sub-nanosecond timing](plan/subnanosecond.md) would preserve the fractional
+   part of a calibrated timestamp through to user space.
 4. **Producing correct Verilog with AI** *(done)*: writing the design's SystemVerilog and
    verifying that it is correct, not its synthesis
    ([plan/archive/correct-verilog.md](plan/archive/correct-verilog.md)).

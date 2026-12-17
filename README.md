@@ -18,7 +18,8 @@ The `timing` core provides:
 - Hardware cross-timestamping against the Linux system clock (`PTP_SYS_OFFSET_PRECISE`), which works even while the timestamping inputs are enabled.
 - Three additional serial ports on the GPIO headers for GNSS receivers, in addition to the single serial port provided by the base design.
 
-The main use case is connecting PPS outputs from several GNSS receivers or other clocks and comparing them with each other and with the system clock to about a nanosecond.
+The main use case is connecting PPS outputs from several GNSS receivers or other clocks and comparing them with each other and with the system clock.
+The nominal input resolution is 625 ps. [Skew between inputs](how-it-works.md#skew-calibration) can exceed a nanosecond.
 Used this way, the board works as a multi-channel time interval counter.
 
 The design is built on de25-nano-debian's base FPGA design and keeps everything the base design provides: Ethernet with its PHC, HDMI, the fan controller, and the header UART and I2C interfaces.
@@ -34,8 +35,9 @@ This is a working prototype, not a release.
 | FPGA design | Builds on de25-nano-debian v0.3.1 or later (its `main` branch) with Quartus 26.3, with timing met. It runs on the base HPS image using `de25-fpga select timing` without reflashing. |
 | Driver (`ptp_jclark_mctc`) | Tested on a board with external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, and chrony using `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Built out of tree and packaged for one kernel release at a time. |
 | Remaining hardware tests | See [TODO.md](TODO.md) for the inputs, periodic output and serial ports. |
-| Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, calibration control and periodic output, and Lean 4 proofs (`fpga/lean/`). |
-| Calibration | The driver measures the unequal steps on all 21 channels once at load. You can [recalibrate an idle channel](install.md#calibrating-an-input) before a measurement. Absolute accuracy and drift during warm-up still need measurement. Fixed offsets between channels remain uncorrected (see [Accuracy and calibration](how-it-works.md#accuracy-and-calibration)). |
+| Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, bin calibration control and periodic output, and Lean 4 proofs (`fpga/lean/`). |
+| Bin calibration | The driver measures bin centres on all 21 channels once at load. You can [recalibrate an idle channel](install.md#bin-calibration) before a measurement. |
+| Skew calibration | The driver leaves [relative delays between inputs](how-it-works.md#skew-calibration) uncorrected. See the [skew calibration plan](plan/calibration.md#skew-calibration). |
 | Interfaces | The register map, device tree binding and names may still change. |
 
 ## Documentation
