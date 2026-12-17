@@ -87,7 +87,7 @@ module pout_fv (
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(lock),
+        .clk_f(clk_f), .clk_r0(clk_f), .clk_r90(clk_f), .clk_r135(clk_f), .pll_locked(lock),
         .tin(tin), .cnt_out(), .pout(pout), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(c_done), .clk_cur(3'd0),
         .clk_fail(1'b0), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1));
@@ -111,9 +111,9 @@ module pout_fv (
         end
 
     // ------------------------------------------------------------ G1, H1, H2, E2, L1
-    wire [61:0] w_clk = (dut.pw_s[63:2] < 62'd4) ? 62'd4 : dut.pw_s[63:2];
+    wire [60:0] w_clk = (dut.pw_s[63:3] < 61'd4) ? 61'd4 : dut.pw_s[63:3];
     always_comb begin
-        G1_ahead: assert (dut.cnt_p == dut.cnt_f[61:0] + 62'd3);
+        G1_ahead: assert (dut.cnt_p == dut.cnt_f[60:0] + 61'd3);
         if (dut.p_idle) begin
             H1_handshake: assert (!dut.parm_m1 && !dut.parm_f && !dut.pack_m1 && !dut.pack_m2
                                   && !dut.pack_s);
@@ -121,7 +121,7 @@ module pout_fv (
                                 && dut.pfr_s == dut.pfr_d);
         end
         if (dut.parm_s || dut.parm_m1 || dut.parm_f)
-            H2_end: assert (dut.pf_s == dut.pt_s[63:2] + w_clk);
+            H2_end: assert (dut.pf_s == dut.pt_s[63:3] + w_clk);
         E2_equal: assert (dut.pout_r == dut.plv_f && pout == dut.pout_r);
         if (!lock) L1_unlocked: assert (!pout && !dut.pen_m1 && !dut.pen_f);
     end
@@ -178,11 +178,11 @@ module pout_fv (
         pout_d <= dut.pout_r;
         pen_d  <= dut.pen_f;
         if (dut.fire)
-            R1_at_target: assert (dut.cnt_f[61:0] + 62'd1 == dut.pt_s[63:2]);
+            R1_at_target: assert (dut.cnt_f[60:0] + 61'd1 == dut.pt_s[63:3]);
         if (dut.pout_r && !pout_d) R1_rise: assert (fire_d);
-        if (dut.pout_r) F1_ahead: assert (dut.cnt_f[61:0] < dut.pf_f);
+        if (dut.pout_r) F1_ahead: assert (dut.cnt_f[60:0] < dut.pf_f);
         if (fpast && pout_d && !dut.pout_r && pen_d && !unl && lock)
-            F2_at_end: assert (dut.cnt_f[61:0] == dut.pf_f);
+            F2_at_end: assert (dut.cnt_f[60:0] == dut.pf_f);
         if (fpast && !pen_d) E1_disabled: assert (!dut.pout_r);
     end
 
@@ -207,7 +207,7 @@ module pout_fv (
     always_ff @(posedge clk_f) begin
         if (dut.parm_f) had_arm_f <= 1'b1;
         C_pulse: cover (fpast && pout_d && !dut.pout_r && pen_d && lock && !unl
-                        && dut.pw_s[63:2] == 62'd6);
+                        && dut.pw_s[63:3] == 61'd6);
         C_merge: cover (dut.fire && dut.pout_r);
     end
     always_ff @(posedge clk_s) begin

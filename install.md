@@ -23,10 +23,13 @@ The `jclark-mctc-modules` package holds the `ptp_jclark_mctc` kernel module, bui
 Linux loads it at boot whenever the `timing` core is active.
 When you install a newer kernel, install the `jclark-mctc-modules` package built for that kernel at the same time.
 
-The two packages must match: core 0.10 or later goes with module 0.7 or later, and core 0.9 or earlier with module 0.6 or earlier.
+**Core 0.14 requires module 0.11 or later.** Older modules subtract the wrong capture delay and use the wrong grid for the periodic output.
+Module 0.11 also supports the four-step core 0.13.
+
+For older releases, core 0.10 through 0.13 goes with module 0.7 or later, and core 0.9 or earlier with module 0.6 or earlier.
 From core 0.10 the periodic output has an interrupt of its own instead of an internal channel, so a newer module does not use an older core's periodic output, and an older module does not run a newer core's correctly.
 Falling-edge timestamps need core 0.11 and module 0.8 together; with either one older, the channels timestamp rising edges only.
-Calibration needs core 0.13 and module 0.9 or later together.
+Calibration first appeared in core 0.13 and module 0.9.
 Module 0.9 calibrates on request. From 0.10 the driver also calibrates once at load.
 
 After rebooting, check that everything came up:
@@ -38,7 +41,7 @@ After rebooting, check that everything came up:
 ```
 ptp-jclark-mctc 20011000.mctc: counter clock on reference 2 (oscillator input); 10 MHz inputs present 0x2
 ptp-jclark-mctc 20011000.mctc: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
-ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x100000), rising and falling edges, FIFO 64, 1600000000 Hz
+ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x100000), rising and falling edges, FIFO 64, 3200000000 Hz
 ptp-jclark-mctc 20011000.mctc: one periodic output
 ```
 
@@ -147,8 +150,8 @@ The channel must be idle for the burst. If it is timestamping either edge or ano
 No cable or signal is needed. The write waits for the burst to finish.
 Other inputs, including the source of the counter clock, keep working.
 
-The numbers are the centres of the four steps, in picoseconds from the start of the clock period.
-If the initial measurement fails for a channel, the driver logs a warning and uses `313 938 1563 2188` for that channel, corresponding to four equal steps.
+The numbers are the centres of the eight steps, in picoseconds from the start of the clock period.
+If the initial measurement fails for a channel, the driver logs a warning and uses `156 469 781 1094 1406 1719 2031 2344` for that channel, corresponding to eight equal steps.
 The driver keeps tables in memory until it is unloaded. Reloading it measures all channels again.
 To restore a saved table for the same channel, board and FPGA image:
 
@@ -156,7 +159,7 @@ To restore a saved table for the same channel, board and FPGA image:
 sudo tee "$table" < channel8.ps >/dev/null
 ```
 
-Supply one line of four strictly increasing decimal integers from 0 through 2499 separated by spaces or tabs.
+Supply one line of eight (four on core 0.13) strictly increasing decimal integers from 0 through 2499 separated by spaces or tabs.
 A table can be replaced while the channel is in use. Each event uses the table in effect when the driver processes it.
 An invalid write or failed measurement leaves the table unchanged.
 [Calibration](how-it-works.md#accuracy-and-calibration) corrects the spacing within a period. Delays between channels remain.
@@ -271,4 +274,4 @@ All inputs have internal pull-ups, and timestamp rising edges unless a program a
 ### Kernel log messages about missed edges
 
 Edges are arriving faster than they can be read from the FIFO.
-See [Timestamps and 625 ps resolution](how-it-works.md#timestamps-and-625-ps-resolution) for the rate limits.
+See [Timestamp resolution](how-it-works.md#timestamp-resolution) for the rate limits.

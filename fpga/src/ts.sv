@@ -2,23 +2,17 @@
 // inputs against a free-running 64-bit counter on a fast clock, and hands them to Linux through
 // a FIFO behind Avalon-MM registers on the system clock.
 //
-// Fast side (clk_f, 400 MHz from its own PLL): the counter; per channel a four-phase sampler,
+// Fast side (clk_f, 400 MHz from its own PLL): the counter; per channel an eight-sample capture,
 // edge detect and a timestamp register. A captured timestamp is held until the system
 // side has taken it (toggle handshake); an edge that arrives while its channel is still held is
 // counted as missed. The counter also goes out (cnt_out) to the SMTG hubs.
 //
-// Four-phase capture: each input is sampled four times a period, at 0, 90, 180 and 270 degrees,
-// by four flip-flops (in ts_capv, two instances: u_cap_a for the channels not in CAP_B, u_cap_b
-// for those in it, so that the .qsf can give each group a placement region near its pins) on two
-// sampler clocks (clk_a0, clk_a90: copies of clk_f and clk_f90 from the same PLL with nothing else
-// on them), both edges of each. The samples are moved into clk_f's domain with no hop shorter
-// than 180 degrees (270 -> 90 -> 0, 180 -> 0, 90 -> 0), go through two more stages, and the
-// four of one period give the edge's quarter: q = number of 0 samples. An edge is a period whose
-// last (270 degree) sample is 1 after one whose last sample was 0, so a sample that resolved the
-// wrong way near the edge can move the timestamp by a quarter but never makes two edges.
-// Timestamps, NOW and cnt_out are all in quarter periods (625 ps): 4 x counter + quarter.
-// A falling edge is the same with every sample inverted: a period whose last sample is 0 after
-// one whose last sample was 1, its quarter the number of 1 samples. Channel n timestamps rising
+// Eight samples per 400 MHz period. Each channel has four physical samplers on both edges
+// of two 800 MHz clocks in quadrature. A third phase helps align the samples,
+// then clk_f takes two consecutive groups of four. A transition changes the last sample
+// from one period to the next. Count samples at the old level to find its position.
+// Timestamps, NOW and cnt_out are in eighths of a counter period (312.5 ps).
+// Channel n timestamps rising
 // edges while ENABLE[n] is set and falling edges while FALLING[n] is set (both: every edge), and
 // EVT[8] says which an event is. The channel holds one timestamp at a time, of either edge: an
 // edge that follows another before the system side has taken the first (a few system clocks) is
@@ -46,8 +40,8 @@
 // Periodic output (HAS_PEROUT): one output, pout, driven from a register on clk_f. The
 // driver writes a target (PEROUT_T, timestamp units) and a width (PEROUT_W) and arms it; armed
 // and enabled, pout rises on the clock edge that loads the target's value into the counter
-// (target / 4: the low two bits are ignored, so the edge is on a grid of 4 units), once per
-// arming, and falls target + width later (width / 4 counter clocks, 4 at least). The
+// (target / 8: the low three bits are ignored, so the edge is on a grid of 8 units), once per
+// arming, and falls target + width later (width / 8 counter clocks, 4 at least). The
 // comparisons are pipelined, against a second counter that runs 3 ahead, so they cost no delay.
 // The fall uses a copy of target + width taken at the rise, so the next target can be written
 // while pout is high. When it fires the output disarms itself (FIRED, COUNT). Writing ARM 0
@@ -64,8 +58,8 @@
 // Calibration: one disabled channel at a time. Substitute a gated ring oscillator at the
 // common input of its four samplers, count rising edges by step before the divider, then
 // restore the input. Other channels, the reference clock and the FIFO are undisturbed.
-// CAL_COUNT indexes the step AFTER subtracting the pipeline delay of 17: a first high at
-// phase 1 ends step 0, and a first high at phase 0 ends step 3 of the preceding period.
+// CAL_COUNT indexes the step AFTER subtracting the pipeline delay of 33: a first high at
+// phase 1 ends step 0, and a first high at phase 0 ends step 7 of the preceding period.
 //
 // NOW_LO never holds the bus for long: if the counter side has not answered a snapshot within
 // NOW_TO system clocks (a stopped counter clock, or a switch under way), the read returns all
@@ -75,7 +69,7 @@
 //   0x00 ID        ro  0x4D435443 ("MCTC")
 //   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth, [19:16] NREF, [20] 1: falling edges can
 //                      be timestamped (FALLING, EVT[8]); other bits 0
-//   0x08 FREQ      ro  timestamp units per second: 4 x the counter clock (1600000000), whatever
+//   0x08 FREQ      ro  timestamp units per second: 8 x the counter clock (3200000000), whatever
 //                      the reference
 //   0x0C STATUS    ro  [0] counter PLL locked, [1] counter clock switch under way, [2] the last
 //                      switch failed (the reference was not present or the PLL did not lock;
@@ -129,20 +123,20 @@
 //   0xD4 CAL       rw  write [8] START with [4:0] channel (both bytes enabled). Ignored if
 //                      BUSY, invalid, enabled, switching clocks or unlocked. Read [4:0] channel,
 //                      [9] BUSY (its enables are held off), [10] DONE (counts valid until next
-//                      start or reset), [19:16] number of steps (4). Loss of lock or a clock
+//                      start or reset), [19:16] number of steps (8). Loss of lock or a clock
 //                      switch aborts a burst without DONE.
-//   0xD8+4k CAL_COUNT[k] ro  rising edges in step k of the last completed burst, k = 0..3
+//   0xD8+4k CAL_COUNT[k] ro  rising edges in step k of the last completed burst, k = 0..7
 //   other offsets read 0.
-// A timestamp is 16 to 17 quarters (10.0 to 10.6 ns) later than the edge's (rising or falling)
-// arrival at the samplers, on the counter's own scale (value 4k from the clock edge that loads k, as NOW and the
-// hubs see it): a constant delay, the same on every channel. (The bench's form: 20 + the number
-// of sampling instants, every quarter period from the first clock edge, before the edge.)
+// A timestamp is 32 to 33 eighths (10.0 to 10.3125 ns) later than the edge's (rising or falling)
+// arrival at the samplers, on the counter's own scale (value 8k from the clock edge that loads k, as NOW and the
+// hubs see it): a constant delay, the same on every channel. (The bench's form: 40 + the number
+// of sampling instants, every eighth period from the first clock edge, before the edge.)
 /* verilator lint_off UNUSEDSIGNAL */  // address[1:0], most write data bits, now_s[31:0]
 /* verilator lint_off SYNCASYNCNET */  // pll_locked: synchronised for STATUS, and the output's clear
 module ts #(
     parameter int NCH = 17,
     parameter int FIFO_AW = 6,
-    parameter int FREQ_HZ = 1_600_000_000,   // timestamp units per second: 4 x clk_f
+    parameter int unsigned FREQ_HZ = 32'd3_200_000_000, // timestamp units per second: 8 x clk_f
     parameter logic [31:0] INTERNAL = 32'h0001_0000,
     parameter logic [31:0] CAP_B = 32'h0000_0000, // channels sampled by u_cap_b, the rest by u_cap_a
     parameter int NREF = 0,                  // references besides 0 (0: no clock control)
@@ -167,12 +161,12 @@ module ts #(
     output logic            avs_waitrequest,
     // Fast side
     input  logic            clk_f,            // counter clock, 0 degrees
-    input  logic            clk_f90,          // same clock, 90 degrees
-    input  logic            clk_a0,           // samplers only: 0 and (falling edge) 180 degrees
-    input  logic            clk_a90,          // samplers only: 90 and (falling edge) 270 degrees
+    input  logic            clk_r0,           // 800 MHz sampling and alignment
+    input  logic            clk_r90,          // 800 MHz, 90 degrees
+    input  logic            clk_r135,         // alignment only, 135 degrees
     input  logic            pll_locked,
     input  logic [NCH-1:0]  tin,
-    output logic [63:0]     cnt_out,          // the counter x 4, on clk_f, for the SMTG hubs
+    output logic [63:0]     cnt_out,          // the counter x 8, on clk_f, for the SMTG hubs
     output logic            pout,             // the periodic output, from a register on clk_f
     output logic            irq,              // on clk_s: enabled, and the FIFO not empty or the output's PEND
     // Clock controller (tsclk), on its own clock: outputs on clk_s, inputs synchronised here
@@ -201,7 +195,7 @@ module ts #(
     // The periodic output's: the target and target + width are read by the fast side only
     // while armed, and change only while it is not.
     logic [63:0] pt_s = '0, pw_s = '0;    // PEROUT_T, PEROUT_W
-    logic [61:0] pf_s = '0;               // target + width, in counter clocks
+    logic [60:0] pf_s = '0;               // target + width, in counter clocks
     logic        parm_s = 1'b0;           // armed, to the fast side: up until acknowledged
     logic        pen_s = 1'b0;            // EN
 
@@ -209,15 +203,15 @@ module ts #(
     logic [63:0] cnt_f = '0;
     always_ff @(posedge clk_f) cnt_f <= cnt_f + 64'd1;
     // A copy of the counter for the hubs (always equal to cnt_f), so that the path into the HPS
-    // starts on registers of its own; in timestamp units (quarter periods).
-    logic [61:0] cnt_hub = '0;
-    always_ff @(posedge clk_f) cnt_hub <= cnt_f[61:0] + 62'd1;
-    assign cnt_out = {cnt_hub, 2'b00};
+    // starts on registers of its own; in timestamp units (eighth periods).
+    logic [60:0] cnt_hub = '0;
+    always_ff @(posedge clk_f) cnt_hub <= cnt_f[60:0] + 61'd1;
+    assign cnt_out = {cnt_hub, 3'b000};
 
     // Calibration. Keep the switch as one cell per channel: the route AFTER the
     // switch, including where it branches to the four samplers, must be common to
     // real and calibration edges. The oscillator is data, never a clock.
-    localparam int STEPS = 4;
+    localparam int STEPS = 8;
     initial assert ((PRESCALE >> 21) == 0) else $fatal(1, "DIV would overlap CAL");
     logic [NCH-1:0] cal_mux_s = '0;
     logic cal_run_s = 1'b0;
@@ -242,7 +236,7 @@ module ts #(
         assign sample_in[i] = cal_mux_s[i] ? cal_ring : tin[i];
     end
 
-    // Four-phase sampling (see the header). a*: one sample per phase, on the sampler clocks.
+    // Sampling at 800 MHz (see the header). a*: one sample per phase, on the sampler clocks.
     localparam logic [NCH-1:0] IN_B = NCH'(CAP_B);
     localparam int NB = $countones(IN_B);
     localparam int NA = NCH - NB;
@@ -261,10 +255,10 @@ module ts #(
         for (int i = 0; i < NCH; i++)
             if (IN_B[i]) db[gpos(i)] = sample_in[i]; else da[gpos(i)] = sample_in[i];
     end
-    ts_capv #(.N(NA)) u_cap_a (.s0(clk_a0), .s90(clk_a90), .d(da),
+    ts_capv #(.N(NA)) u_cap_a (.s0(clk_r0), .s90(clk_r90), .d(da),
                                 .q0(qa0), .q1(qa1), .q2(qa2), .q3(qa3));
     if (NB > 0) begin : g_b
-        ts_capv #(.N(NB)) u_cap_b (.s0(clk_a0), .s90(clk_a90), .d(db),
+        ts_capv #(.N(NB)) u_cap_b (.s0(clk_r0), .s90(clk_r90), .d(db),
                                     .q0(qb0), .q1(qb1), .q2(qb2), .q3(qb3));
     end else begin : g_nob
         assign {qb0, qb1, qb2, qb3} = '0;
@@ -278,28 +272,63 @@ module ts #(
                 a0[i] = qa0[gpos(i)]; a1[i] = qa1[gpos(i)];
                 a2[i] = qa2[gpos(i)]; a3[i] = qa3[gpos(i)];
             end
-    // Into clk_f's domain, all four samples of one period arriving on the same clock.
-    logic [NCH-1:0] b3 = '0;
-    always_ff @(posedge clk_f90) b3 <= a3;                    // 270 -> 90: 180 degrees
-    logic [NCH-1:0] a0d = '0, a0dd = '0, b1 = '0, b1d = '0, b2 = '0, b2d = '0, c3 = '0;
-    always_ff @(posedge clk_f) begin
-        a0d <= a0; a0dd <= a0d;                               //   0 -> 0: 360 degrees
-        b1 <= a1;  b1d <= b1;                                 //  90 -> 0: 270 degrees
-        b2 <= a2;  b2d <= b2;                                 // 180 -> 0: 180 degrees
-        c3 <= b3;                                             //  90 -> 0: 270 degrees
+    // Give each sampler a full 800 MHz cycle before changing phase.
+    // The 135 degree clock splits the 180 to 90 degree transfer into
+    // two 315 degree hops (1093.75 ps each). Times below are in
+    // ps from the rising edge which captured a0.
+    (* preserve, dont_retime *) logic [NCH-1:0] d0, d1, d2, d3, m2, m3, n3, x2, x3;
+    (* preserve, dont_retime *) logic [NCH-1:0] b0, b1, b2, b3, b0d, b1d, b2d, b0dd, b1dd, b0ddd, b1ddd;
+    always_ff @(posedge clk_r0)  d0 <= a0;
+    always_ff @(posedge clk_r90) d1 <= a1;
+    always_ff @(negedge clk_r0)  d2 <= a2;
+    always_ff @(negedge clk_r90) d3 <= a3;
+    always_ff @(negedge clk_r0) m3 <= d3;     // 2187.5 -> 3125
+    always_ff @(posedge clk_r135) begin
+        x2 <= d2;                             // 1875 -> 2968.75
+        x3 <= m3;                             // 3125 -> 4218.75
     end
-    // v1, v2: the samples of one period in time order (bit 0 = 0 degrees), two more stages.
-    logic [3:0]     v1 [NCH], v2 [NCH];
-    logic [NCH-1:0] last_f = '0;          // the 270 degree sample of the period before v2's
+    always_ff @(posedge clk_r90) begin
+        m2 <= x2;                             // 2968.75 -> 4062.5
+        n3 <= x3;                             // 4218.75 -> 5312.5
+    end
+    always_ff @(posedge clk_r0) begin
+        b0 <= d0; b0d <= b0; b0dd <= b0d; b0ddd <= b0dd;
+        b1 <= d1; b1d <= b1; b1dd <= b1d; b1ddd <= b1dd;
+        b2 <= m2; b2d <= b2;
+        b3 <= n3;
+    end
+
+    // The groups reach b* at 6250 and 7500 ps. Both are buffered at
+    // 8750 ps for clk_f to take at 10000 ps. Delay the counter by the
+    // same extra period to keep the timestamp correction at 33 units.
+    (* preserve, dont_retime *) logic [3:0] early [NCH], late [NCH];
+    always_ff @(posedge clk_r0)
+        for (int i = 0; i < NCH; i++) begin
+            late[i] <= {b3[i], b2d[i], b1ddd[i], b0ddd[i]};
+            early[i] <= late[i];
+        end
+    logic [60:0] event_cnt = '0;
+    always_ff @(posedge clk_f) event_cnt <= cnt_f[60:0];
+
+    // Count each half separately. The sum modulo 8 gives the falling
+    // position, and its negation the rising position (8 ones means 0).
+    function automatic logic [2:0] ones(input logic [3:0] x);
+        return 3'(x[0]) + 3'(x[1]) + 3'(x[2]) + 3'(x[3]);
+    endfunction
+    logic [7:0] v1 [NCH];
+    logic [2:0] lo [NCH], hi [NCH], pos [NCH];
+    logic [NCH-1:0] end_f = '0, last_f = '0;
     always_ff @(posedge clk_f)
         for (int i = 0; i < NCH; i++) begin
-            v1[i] <= {c3[i], b2d[i], b1d[i], a0dd[i]};
-            v2[i] <= v1[i];
-            last_f[i] <= v2[i][3];
+            v1[i] <= {late[i], early[i]};
+            lo[i] <= ones(v1[i][3:0]);
+            hi[i] <= ones(v1[i][7:4]);
+            end_f[i] <= v1[i][7];
+            last_f[i] <= end_f[i];
         end
-    function automatic logic [1:0] quarter(input logic [3:0] x);   // x[3] = 1: 4 - popcount
-        return 2'(3'd4 - (3'(x[0]) + 3'(x[1]) + 3'(x[2]) + 3'(x[3])));
-    endfunction
+    always_comb
+        for (int i = 0; i < NCH; i++)
+            pos[i] = last_f[i] ? lo[i] + hi[i] : -(lo[i] + hi[i]);
 
     // Tap the same samples and edge detector as the timestamp path. Pipeline
     // channel selection and decoding so that neither limits the counter clock.
@@ -318,8 +347,8 @@ module ts #(
         cal_ack_f <= cal_gate_f;
         for (int k = 0; k < STEPS; k++) begin
             for (int i = 0; i < NCH; i++)
-                cal_hit[k][i] <= cal_sel_f[i] && !last_f[i] && v2[i][3]
-                                  && quarter(v2[i]) == 2'(k + 1);
+                cal_hit[k][i] <= cal_sel_f[i] && !last_f[i] && end_f[i]
+                                  && pos[i] == 3'(k + 1);
             cal_inc[k] <= |cal_hit[k];
             if (cal_gate_f && !cal_ack_f)
                 cal_count_f[k] <= 19'(cal_inc[k]);
@@ -351,13 +380,12 @@ module ts #(
         snap_m1 <= snap_req_s; snap_f <= snap_m1;
 
         // An edge: the period's last sample differs from the one before's, which says which
-        // edge it is (0: rising, 1: falling). A falling edge's quarter is that of the samples
-        // inverted.
+        // edge it is (0: rising, 1: falling).
         for (int i = 0; i < NCH; i++) begin
-            if (v2[i][3] != last_f[i] && (last_f[i] ? fall_f[i] : en_f[i])) begin
+            if (end_f[i] != last_f[i] && (last_f[i] ? fall_f[i] : en_f[i])) begin
                 if (!PRE[i] || pre_f[i] == '0) begin
                     if (req_f[i] == ack_f[i]) begin
-                        ts_f[i]  <= {cnt_f[61:0], quarter(last_f[i] ? ~v2[i] : v2[i])};
+                        ts_f[i]  <= {event_cnt, pos[i]};
                         edg_f[i] <= last_f[i];
                         req_f[i] <= ~req_f[i];
                     end else begin
@@ -373,7 +401,7 @@ module ts #(
         // The snapshot: the acknowledgement follows the request's level, so the two can be
         // out of step only while a snapshot is in flight.
         if (snap_f != snap_ack_f) begin
-            now_f      <= {cnt_f[61:0], 2'b00};
+            now_f      <= {cnt_f[60:0], 3'b000};
             snap_ack_f <= snap_f;
         end
     end
@@ -381,23 +409,23 @@ module ts #(
     // The periodic output. cnt_p is always cnt_f + 3: a comparison takes two clocks (eight
     // parts, then all of them) and the output register one, so the output changes on the clock
     // edge that loads the compared value into cnt_f.
-    logic [61:0] cnt_p = 62'd3;
-    always_ff @(posedge clk_f) cnt_p <= cnt_p + 62'd1;
-    function automatic logic [7:0] eq8(input logic [61:0] a, input logic [61:0] b);
+    logic [60:0] cnt_p = 61'd3;
+    always_ff @(posedge clk_f) cnt_p <= cnt_p + 61'd1;
+    function automatic logic [7:0] eq8(input logic [60:0] a, input logic [60:0] b);
         logic [63:0] x;
-        x = {2'b00, a ^ b};
+        x = {3'b000, a ^ b};
         for (int j = 0; j < 8; j++) eq8[j] = (x[8*j +: 8] == 8'd0);
     endfunction
     logic        parm_m1 = 1'b0, parm_f = 1'b0, pen_m1 = 1'b0, pen_f = 1'b0;
     logic [7:0]  eqr = '0, eqf = '0;
     logic        rise_hit = 1'b0, fall_hit = 1'b0;
-    logic [61:0] pf_f = '0;               // when the pulse under way ends
+    logic [60:0] pf_f = '0;               // when the pulse under way ends
     logic        pdone_f = 1'b0;          // this arming has fired
     logic        pfire_f = 1'b0;          // toggles when a pulse begins
     wire         fire = rise_hit && parm_f && pen_f && !pdone_f;
     always_ff @(posedge clk_f) begin
         parm_m1 <= parm_s; parm_f <= parm_m1;
-        eqr      <= eq8(cnt_p, pt_s[63:2]);
+        eqr      <= eq8(cnt_p, pt_s[63:3]);
         rise_hit <= &eqr;
         // A pulse that begins drops any fall still in the pipeline: it was the pulse before's.
         eqf      <= fire ? 8'd0 : eq8(cnt_p, pf_f);
@@ -514,7 +542,7 @@ module ts #(
     logic        pie = 1'b0;              // PEROUT IE
     logic        ppend = 1'b0;            // PEROUT PEND
     wire         p_idle = !parm_p && !parm_s && !pack_d;
-    wire [61:0]  pw_clk = (pw_s[63:2] < 62'd4) ? 62'd4 : pw_s[63:2];
+    wire [60:0]  pw_clk = (pw_s[63:3] < 61'd4) ? 61'd4 : pw_s[63:3];
 
     wire [5:0] reg_i = avs_address[7:2];
     localparam logic [5:0] R_ID = 6'h00, R_INFO = 6'h01, R_FREQ = 6'h02, R_STATUS = 6'h03,
@@ -642,7 +670,7 @@ module ts #(
         // target and target + width have been still for a clock or more by then.
         if (!parm_s)                    parm_s <= parm_p;
         else if (!parm_p && pack_d)     parm_s <= 1'b0;
-        pf_s   <= pt_s[63:2] + pw_clk;
+        pf_s   <= pt_s[63:3] + pw_clk;
         // A write with [6] set clears PEND and does nothing else: the
         // driver can clear it without knowing whether the output is still armed.
         if (HAS_PEROUT && avs_write && reg_i == R_PEROUT && avs_byteenable[0]) begin

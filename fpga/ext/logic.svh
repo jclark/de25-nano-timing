@@ -8,7 +8,7 @@
 wire         ts_irq, uart1_irq, uart2_irq, uart3_irq;
 assign fpga2hps_interrupts = {28'b0, uart3_irq, uart2_irq, uart1_irq, ts_irq};
 
-wire         ts_clk, ts_clk90, ts_sclk0, ts_sclk90, ts_pll_locked;
+wire         ts_clk, ts_rclk0, ts_rclk90, ts_rclk135, ts_pll_locked;
 wire         ts_ref, ts_pll_rst;
 wire [2:0]   ts_clk_sel, ts_clk_cur;
 wire         ts_clk_req, ts_clk_done, ts_clk_fail, ts_clk_lost;
@@ -52,11 +52,11 @@ tsclk #(.NREF(4)) u_tsclk (
     // references 1-4 (JP1 pins 1, 3, JP2 pins 1, 3), each with a divider (timestamps every Nth
     // edge). Channel 20 is internal: the MAC's PPS output, on its way to JP1 pin 6. The
     // timestamper's own periodic output goes to JP2 pin 6; it is not a channel.
-    // Four-phase capture: timestamps in quarter periods of the 400 MHz counter clock (FREQ
-    // 1.6 GHz).
+    // Eight samples per period: timestamps in eighths of the 400 MHz counter clock (FREQ
+    // 3.2 GHz).
     assign jp1_gnd = '0;
     assign jp2_gnd = '0;
-    ts #(.NCH(21), .FREQ_HZ(1_600_000_000), .INTERNAL(32'h0010_0000),
+    ts #(.NCH(21), .INTERNAL(32'h0010_0000),
          .CAP_B(32'h000c_ff00),           // JP2's channels sampled apart: placement regions in assignments.qsf
          .NREF(4), .REF_INFO(32'h9352_9150), // references 1-4: channels 16-19; external, oscillator, external, oscillator
          .PRESCALE(32'h000f_0000), .HAS_PEROUT(1'b1)) u_ts (
@@ -71,9 +71,9 @@ tsclk #(.NREF(4)) u_tsclk (
         .avs_readdatavalid (ts_csr_readdatavalid),
         .avs_waitrequest   (ts_csr_waitrequest),
         .clk_f             (ts_clk),
-        .clk_f90           (ts_clk90),
-        .clk_a0            (ts_sclk0),
-        .clk_a90           (ts_sclk90),
+        .clk_r0            (ts_rclk0),
+        .clk_r90           (ts_rclk90),
+        .clk_r135          (ts_rclk135),
         .pll_locked        (ts_pll_locked),
         .tin               ({jp1_6_ptp_pps,
                              jp2_3_10m, jp2_1_10m, jp1_3_10m, jp1_1_10m,

@@ -2,10 +2,9 @@
 #  - passes up fabric_subsys's ts_csr (the timestamper's registers);
 #  - the timestamper's clocks: a PLL with a 10 MHz reference from the fabric (src/tsclk.sv's
 #    clock mux: the board's 50 MHz divided by 5, or a 10 MHz input on header pin 1 or 3), with
-#    four 400 MHz outputs: 0 the counter and the timestamper's fast-side logic (ts_clk); 1 the
-#    same at 90 degrees, for one hop of the four-phase samples (ts_clk90); 2 and 3 the samplers
-#    only, at 0 and 90 degrees (ts_sclk0, ts_sclk90: nothing else on them, so that their trees
-#    reach the samplers alike; NOTES.md, "Four-phase capture", variant D). Its reset is
+#    one 400 MHz output for the counter and two 800 MHz outputs at 0
+#    and 90 degrees for sampling and alignment, plus a 135 degree
+#    output for alignment only. Its reset is
 #    exported: tsclk holds it while the mux changes.
 # Header pins 1 and 3 reach a PLL only through the fabric's clock network (pin 3 has no route
 # to any PLL; pin 1's PLLs are the base's system PLL on JP1 and one on JP2): the PLL is
@@ -32,8 +31,8 @@ setp gui_reference_clock_frequency 10.0
 setp gui_operation_mode direct
 setp gui_use_locked true
 setp gui_number_of_clocks 4
-foreach {i ps} {0 0.0 1 625.0 2 0.0 3 625.0} {
-    setp gui_output_clock_frequency$i 400.0
+foreach {i mhz ps} {0 400.0 0.0 1 800.0 0.0 2 800.0 312.5 3 800.0 468.75} {
+    setp gui_output_clock_frequency$i $mhz
     setp gui_ps_units$i ps
     setp gui_phase_shift$i $ps
 }
@@ -47,12 +46,12 @@ add_interface ts_pll_reset reset sink
 set_interface_property ts_pll_reset EXPORT_OF ts_pll.reset
 add_interface ts_clk clock source
 set_interface_property ts_clk EXPORT_OF ts_pll.outclk0
-add_interface ts_clk90 clock source
-set_interface_property ts_clk90 EXPORT_OF ts_pll.outclk1
-add_interface ts_sclk0 clock source
-set_interface_property ts_sclk0 EXPORT_OF ts_pll.outclk2
-add_interface ts_sclk90 clock source
-set_interface_property ts_sclk90 EXPORT_OF ts_pll.outclk3
+add_interface ts_rclk0 clock source
+set_interface_property ts_rclk0 EXPORT_OF ts_pll.outclk1
+add_interface ts_rclk90 clock source
+set_interface_property ts_rclk90 EXPORT_OF ts_pll.outclk2
+add_interface ts_rclk135 clock source
+set_interface_property ts_rclk135 EXPORT_OF ts_pll.outclk3
 add_interface ts_pll_locked conduit end
 set_interface_property ts_pll_locked EXPORT_OF ts_pll.locked
 

@@ -105,7 +105,7 @@ module ts10m_fv (
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(!c_rst_eff),
+        .clk_f(clk_f), .clk_r0(clk_f), .clk_r90(clk_f), .clk_r135(clk_f), .pll_locked(!c_rst_eff),
         .tin(tin), .cnt_out(), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(x_done), .clk_cur(x_cur),
         .clk_fail(x_fail), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1));
@@ -173,7 +173,7 @@ module ts10m_fv (
         now_ret <= rd_now && !waitrequest;     // readdatavalid of a NOW_LO read follows
         if (rd_now && !waitrequest) begin
             if (!dut.now_to)
-                F1_fresh: assert (dut.now_f >= {cnt_start[61:0], 2'b00} && dut.now_f <= {dut.cnt_f[61:0], 2'b00});
+                F1_fresh: assert (dut.now_f >= {cnt_start[60:0], 3'b000} && dut.now_f <= {dut.cnt_f[60:0], 3'b000});
         end
         F2_bounded: assert (32'(now_wait) <= NOW_TO + 2);
         if (now_ret && readdatavalid && readdata == 32'hffff_ffff) F1_none: assert (dut.now_s == '1);
@@ -191,7 +191,7 @@ module ts10m_fv (
     logic [5:0]       edges = '0;          // channel 1's edges seen since it was enabled
     logic [DIV_W-1:0] n1 = '0;             // its divider when enabled
     logic             en1_d = 1'b0, d1_off = 1'b0;   // d1_off: the divider changed meanwhile
-    wire edge1 = dut.v2[1][3] && !dut.last_f[1];
+    wire edge1 = dut.end_f[1] && !dut.last_f[1];
     always_ff @(posedge clk_f) begin
         en1_d <= dut.en_f[1];
         if (dut.en_f[1] && !en1_d) begin n1 <= dut.div_s[1]; d1_off <= 1'b0; end

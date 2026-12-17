@@ -46,9 +46,14 @@ The `.deb` package is created only if no check fails:
 | `sdc` | The Design Assistant flags any clock rule (`CLK-*`) |
 | `ring` | Synthesis reports any combinational loop other than the 63 cells of the calibration oscillator, or fails to retain that loop |
 | `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
-| `spread` | (Warning only) A channel's four sampling instants spread over more than 450 ps at some timing corner |
+| `spread` | (Warning only) A channel's four sampling offsets span more than 450 ps at some timing corner |
+| `order` | Missing phase data, or (warning only) adjacent sampling instants cross, including at the group boundary |
 
 `fpga/check.py` also prints per-clock setup and hold slack and Design Assistant rule counts for comparing builds.
+With `--window6`, `sample_gaps_ps` in the JSON gives the estimated spacing after each of the four physical samplers, repeated twice per counter period.
+A negative gap triggers the `order` warning. It means two sampling instants have exchanged places in the timing model.
+The detector counts samples at each level, so an exchange inside the window leaves the count unchanged.
+An exchange at its end can leave one fewer usable step. Check the [calibration](how-it-works.md#accuracy-and-calibration) on the board for the affected channels.
 You can run it by itself on an existing build tree.
 
 Results go in `fpga/out/`:
@@ -72,7 +77,7 @@ Bump it whenever a changed core image leaves the build machine.
 | Path | Role |
 |---|---|
 | `fpga/core.conf` | Core name (`timing`) |
-| `fpga/src/ts.sv` | Counter, four-phase samplers, FIFO, registers and periodic output |
+| `fpga/src/ts.sv` | Counter, eight-phase capture, FIFO, registers and periodic output |
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
 | `fpga/ext/ports.svh`, `fpga/ext/logic.svh`, `fpga/ext/connections.svh` | Additions to the base top-level module via its three hooks |
 | `fpga/platform-designer.txt`, `fpga/tcl/` | Platform Designer scripts for the MCTC PLL, register bridge and three UARTs |
@@ -84,7 +89,7 @@ Bump it whenever a changed core image leaves the build machine.
 
 ### Simulation
 
-Two Verilator 5 testbenches run without Quartus or a board.
+Two standalone Verilator 5 testbenches run without Quartus or a board.
 Both exit non-zero on failure.
 
 To test the timestamper and periodic output (`ts.sv`):
@@ -93,8 +98,8 @@ To test the timestamper and periodic output (`ts.sv`):
 fpga/sim/run-ts.sh
 ```
 
-This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each timestamp to the quarter period and which edge it is marked as, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
-The calibration test supplies edges in known, unequal proportions in the four steps, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
+This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each timestamp to the eighth of a period and which edge it is marked as, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
+The calibration test supplies edges in known, unequal proportions in the eight steps, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
 It tests the digital logic with simulated oscillator edges. The routed ring needs a board to measure its frequency and phase distribution.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
 Before that, it checks that both edges of 1 us pulses are timestamped.
@@ -112,7 +117,7 @@ A stand-in PLL model locks only on a 10 MHz signal with the right period and dut
 
 ### Formal verification
 
-The formal checks use SymbiYosys (`sby`) with the `slang` plugin and Bitwuzla from OSS CAD Suite:
+The formal checks use SymbiYosys (`sby`) with the `slang` plugin, ABC and Bitwuzla from OSS CAD Suite:
 
 ```
 cd fpga/formal && sby -f cal.sby && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
@@ -130,7 +135,7 @@ cd fpga/formal && sby -f cal.sby && sby -f tsclk.sby && sby -f ts10m.sby && sby 
   Its `cover` task shows a full pulse, two consecutive pulses, cancellation and other cases can happen.
 
 The other three harnesses use scaled-down parameters.
-`tsclk.sby` and `pout.sby` take a few minutes each; `ts10m.sby` takes longer.
+Allow several minutes for each of `tsclk.sby`, `ts10m.sby` and `pout.sby`.
 Each harness header lists what it assumes and what it proves.
 
 ### Lean proofs
@@ -144,12 +149,20 @@ fpga/lean/check.sh
 This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain`) with no external packages, and runs in a few seconds.
 It fails on any error, warning or unfinished proof.
 
-- `TsSpec/Edge.lean` proves that for every input, the four samples in a period produce one timestamp per rising edge accurate to the quarter period, and are off by at most one quarter (never dropping or duplicating an edge) when the sample closest to the edge goes the wrong way; and, for one period, the same for a falling edge.
+- `TsSpec/Edge.lean` proves that transitions at least eight samples apart give one edge at the first sample of the new level. With ten samples between transitions, a single wrong sample next to a rise can shift the timestamp by at most one step. The separate `crossed_samples` proof shows which calibration step disappears when a neighbour crosses the final sample of a period.
 - `TsSpec/Window.lean` proves the band of frequencies `tsclk` accepts as 10 MHz and that its edge counter cannot overflow.
 - `TsSpec/Target.lean` proves the driver's conversion of a periodic output edge time into a hardware target: the result lies on the 2.5 ns grid, is within half a grid step of the exact count, and never moves earlier for a later time.
 
-These proofs check the algorithms as written in Lean, following `src/ts.sv`, `src/tsclk.sv` and the driver.
-Nothing connects the Lean definitions to the SystemVerilog or C code mechanically.
+These proofs check the algorithms as written in Lean. To compare the edge model with `src/ts.sv` using Verilator 5, run
+
+```
+fpga/lean/check-edge.sh
+```
+
+`EdgeVectors.lean` generates all 512 combinations of the previous level and eight samples.
+`tb_edge.sv` drives them through the sampler pipeline and compares the two endpoint levels, decoded position and rising-edge calibration bin.
+This checks the digital decoder for all binary input patterns. The test bypasses oscillator selection and the bus.
+The frequency-window and output-target proofs rely on manual correspondence to the RTL and C.
 
 ## Kernel module
 

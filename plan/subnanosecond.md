@@ -1,8 +1,8 @@
 # Sub-nanosecond timing
 
 The task: timestamps finer than a nanosecond, from the FPGA design through the driver to
-user space. Four-phase capture already has 625 ps steps, but they reach user space rounded
-to whole nanoseconds; a TDC would make that loss worse.
+user space. The FPGA now samples eight times per 2.5 ns period. Linux PTP still delivers
+whole nanoseconds, so the final rounding can cost more than the sampling error.
 
 The driver part needs the PTP core part, and a TDC is of use only once both are done.
 
@@ -26,8 +26,9 @@ remembered but not yet found.
 
 ## The driver
 
-Fill in the fraction: from four-phase capture's quarter period (625 ps), and later from
-the TDC.
+Pass on the fraction already calculated when the driver applies the calibrated
+step centre and clock rate. Keep rounding to the nearest nanosecond for callers
+that request whole nanoseconds.
 
 ## Sampler clocks at 800 MHz
 
@@ -35,8 +36,8 @@ A step between four-phase capture and a TDC: run the sampler clocks at 800 MHz, 
 312.5 ps steps (eight samples per counter period, 3,200,000,000 units per second). The
 PLL's VCO already runs at 3200 MHz, so the steps are exact.
 
-The form that fits this design is the present one at twice the rate: two sampler clocks,
-0 and 90 degrees of 800 MHz, both edges of each. Four clocks with rising edges only would
+The design samples on both edges of two 800 MHz clocks, at 0 and 90 degrees.
+A third clock at 135 degrees aligns the streams. Four clocks with rising edges only would
 need four LABs for a channel's samplers (a LAB takes two clocks), and four clocks measured
 worse than two with both edges at 400 MHz (NOTES.md, variants R and D). Steps of 156.25 ps
 (four clocks, both edges) are below what routing skew allows; that is the TDC's ground.
@@ -49,10 +50,10 @@ samplers in the design's placement region) shows from the timing model that it c
 and what it gains:
 
 - The clock network's shortest period is 1.176 ns (850 MHz); 800 MHz has 0.074 ns in hand.
-- Hops of 180 degrees of 800 MHz (625 ps), the present scheme at twice the rate, fail by
+- Hops of 180 degrees of 800 MHz (625 ps), the four-step scheme at twice the rate, fail by
   0.1 to 0.25 ns. With one more stage and no hop shorter than 270 degrees (937.5 ps), the
   hops meet timing in two fitter seeds of three and miss by about 0.02 ns in the third:
-  the real design will need the stages after the samplers placed with care.
+  see [the alignment stages](../NOTES.md#eight-samples-per-counter-period) for the solution.
 - The counter's side at 400 MHz, taking two 800 MHz periods on each of its clocks, meets
   timing.
 - The sampling instants are as uneven as at 400 MHz (up to about 400 ps from their exact
@@ -62,11 +63,38 @@ and what it gains:
   120 ps on the median channel and 150 to 170 ps on the worst (90 ps if the steps were
   equal); the 400 MHz design's is about 200 ps and 210 ps (180 ps).
 
-So this comes after calibration, whose table then has eight values per channel, and it
-then about halves the error on most channels.
+The [eight-step design](../how-it-works.md#timestamp-resolution) uses the same
+calibration interface with eight centres per channel. Check the fitted sample order
+at every timing corner, then compare repeated histograms with the four-step design.
+In particular, check for empty bins and how much the centres move as the chip warms up.
+The figures above are estimates for the trial layout.
 
-The edge detector, its proofs (`Edge.lean`), `FREQ` and the driver's pipeline delay change
-with it.
+### Keeping timing stable across builds
+
+The reserved regions in `fpga/assignments.qsf` constrain the input samplers.
+The 800 MHz registers that align their outputs can still move when an unrelated
+part of the base design changes. The tightest transfers have no combinational
+logic between registers. Both the data route and the relative arrival times of
+the two clocks matter.
+
+1. Compare clean builds across several fitter seeds, with and without HDLCD in
+   the base. Use the same seeds for each comparison. Check setup and hold at
+   every corner, including the handoff to 400 MHz.
+2. Use the register locations in the timing reports to try
+   [specific placement assignments](https://docs.altera.com/r/docs/683641/25.3.1/quartus-prime-pro-edition-user-guide/location-assignment-optimization-guidelines)
+   for the alignment stages. Start with the transfers from 180° to 135°
+   (`d2` to `x2` and `m3` to `x3`) across all channels. Check the paths on
+   either side too, since moving a register changes both paths.
+3. If the same placements still give variable timing, investigate
+   [reusing a fitted partition](https://docs.altera.com/r/docs/683247/25.1.1/quartus-prime-pro-edition-user-guide-block-based-design/design-block-reuse-flows).
+   Determine which data routes and clock trees Quartus can preserve and which
+   connections cross the partition boundary.
+
+Check calibration reuse separately. Compare `window6.txt` across builds for
+changes in sample spacing and in each channel's phase 0 relative to channel 0.
+The internal calibration measures only the spacing. Confirm the
+[offsets between channels](calibration.md#the-offsets-between-channels) with
+external measurements before reusing an offset table across FPGA images.
 
 ## A TDC in the FPGA design
 

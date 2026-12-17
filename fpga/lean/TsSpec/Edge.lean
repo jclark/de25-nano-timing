@@ -1,30 +1,14 @@
 /-!
-# Samples to edge and quarter (`src/ts.sv`, each channel on the fast side)
+# Eight samples per counter clock (`src/ts.sv`)
 
-A channel's input is sampled four times a counter period, at instants a quarter period
-apart: instant `k` is quarter `k mod 4` of period `k / 4`. The fast side sees the four
-samples of period `p` together, with the last sample of the period before (`last_f`, 0 from
-configuration), and finds:
+The edge detector compares the last samples of consecutive periods. It
+counts ones in two groups of four. For a rise the position is the negated
+sum modulo eight, for a fall it is the sum modulo eight.
 
-* an edge in period `p` when the period's last sample is 1 and the one before the period
-  was 0;
-* its quarter: the number of 0 samples in the period (`4 - popcount`, in two bits).
-
-The timestamp is `4 × counter + quarter`. The counter runs a fixed number of periods `D`
-behind the period sampled (the pipeline), so the timestamp is `4 × (p + D) + quarter`: what
-is proved here about `4 × p + quarter` holds for the timestamp with the constant `4 × D`
-added (`stamp_delay`).
-
-Proved, for every input:
-* `rising_gives_edge`, `edge_from_rising`: when the input's transitions are at least four
-  instants apart, there is exactly one edge for each rising transition, in the period of
-  the transition, and its stamp is the instant of the first 1 sample: exact, to the quarter;
-* `window_fall`: a falling edge, found with the samples inverted (the period's last sample
-  0, the one before the period 1; quarter: the number of 1 samples), is likewise one edge
-  for one fall within a period's window, at the place of the first 0 sample;
-* `glitch`: one sample that resolved the wrong way next to a transition moves that
-  transition by one instant (so the stamp by one quarter) and makes no other edge, given
-  transitions six instants apart (so that the moved ones are still four apart).
+With transitions at least eight instants apart, each transition gives one
+edge at the first sample of the new level. A single wrong sample beside a
+transition can move it by one instant if transitions are ten instants apart.
+These are statements about the sampled stream, independent of bin widths.
 -/
 
 namespace TsSpec.Edge
@@ -45,133 +29,138 @@ def rising (s : Samples) (e : Nat) : Prop := s e = true ∧ prev s e = false
 def apart (s : Samples) (m : Nat) : Prop :=
   ∀ a b, a < b → b < a + m → trans s a → ¬ trans s b
 
-/-- The quarter of four samples: `4 - popcount`, in two bits (`ts.sv`'s `quarter`). -/
-def quarter (v0 v1 v2 v3 : Bool) : Nat :=
-  (4 - (v0.toNat + v1.toNat + v2.toNat + v3.toNat)) % 4
-
-/-- `ts.sv`'s edge in period `p`: the last sample 1, the one before the period 0. -/
-def edge (s : Samples) (p : Nat) : Prop := s (4 * p + 3) = true ∧ prev s (4 * p) = false
-
-/-- What `ts.sv` records for period `p`, without the pipeline's delay. -/
-def stamp (s : Samples) (p : Nat) : Nat :=
-  4 * p + quarter (s (4 * p)) (s (4 * p + 1)) (s (4 * p + 2)) (s (4 * p + 3))
-
-/-- The timestamp with the pipeline's delay of `D` periods: the same constant on every
-    channel and for every edge. -/
-theorem stamp_delay (s : Samples) (p D : Nat) :
-    4 * (p + D) + quarter (s (4 * p)) (s (4 * p + 1)) (s (4 * p + 2)) (s (4 * p + 3))
-      = stamp s p + 4 * D := by
-  unfold stamp; omega
-
-/-! ## One period: five samples with at most one change among them -/
-
-/-- At most one change in `w0 w1 w2 w3 w4`. -/
-def oneChange (w0 w1 w2 w3 w4 : Bool) : Prop :=
-  ((w0 ≠ w1) → w1 = w2 ∧ w2 = w3 ∧ w3 = w4) ∧
-  ((w1 ≠ w2) → w2 = w3 ∧ w3 = w4) ∧
-  ((w2 ≠ w3) → w3 = w4)
-
-instance (w0 w1 w2 w3 w4 : Bool) : Decidable (oneChange w0 w1 w2 w3 w4) := by
-  unfold oneChange; infer_instance
-
-/-- With at most one change, the period has an edge exactly when the change is a rise, and
-    the quarter is then the place of the first 1. -/
-theorem window (w0 w1 w2 w3 w4 : Bool) (h : oneChange w0 w1 w2 w3 w4) :
-    ((w4 = true ∧ w0 = false) ↔
-      ((w1 = true ∧ w0 = false) ∨ (w2 = true ∧ w1 = false) ∨
-       (w3 = true ∧ w2 = false) ∨ (w4 = true ∧ w3 = false))) ∧
-    (w1 = true ∧ w0 = false → quarter w1 w2 w3 w4 = 0) ∧
-    (w2 = true ∧ w1 = false → quarter w1 w2 w3 w4 = 1) ∧
-    (w3 = true ∧ w2 = false → quarter w1 w2 w3 w4 = 2) ∧
-    (w4 = true ∧ w3 = false → quarter w1 w2 w3 w4 = 3) := by
-  revert h
-  cases w0 <;> cases w1 <;> cases w2 <;> cases w3 <;> cases w4 <;> unfold oneChange quarter <;> decide
-
-/-- The same for a falling edge, which `ts.sv` finds with the samples inverted: with at most
-    one change, the period's last sample is 0 after a 1 exactly when the change is a fall,
-    and the quarter of the inverted samples is then the place of the first 0. -/
-theorem window_fall (w0 w1 w2 w3 w4 : Bool) (h : oneChange w0 w1 w2 w3 w4) :
-    ((w4 = false ∧ w0 = true) ↔
-      ((w1 = false ∧ w0 = true) ∨ (w2 = false ∧ w1 = true) ∨
-       (w3 = false ∧ w2 = true) ∨ (w4 = false ∧ w3 = true))) ∧
-    (w1 = false ∧ w0 = true → quarter (!w1) (!w2) (!w3) (!w4) = 0) ∧
-    (w2 = false ∧ w1 = true → quarter (!w1) (!w2) (!w3) (!w4) = 1) ∧
-    (w3 = false ∧ w2 = true → quarter (!w1) (!w2) (!w3) (!w4) = 2) ∧
-    (w4 = false ∧ w3 = true → quarter (!w1) (!w2) (!w3) (!w4) = 3) := by
-  revert h
-  cases w0 <;> cases w1 <;> cases w2 <;> cases w3 <;> cases w4 <;> unfold oneChange quarter <;> decide
-
-/-! ## From the window to the stream -/
-
 theorem prev_succ (s : Samples) (k : Nat) : prev s (k + 1) = s k := by
   simp [prev]
 
-/-- Transitions four apart leave at most one change in a period's window. -/
-theorem oneChange_of_apart (s : Samples) (h : apart s 4) (p : Nat) :
-    oneChange (prev s (4 * p)) (s (4 * p)) (s (4 * p + 1)) (s (4 * p + 2)) (s (4 * p + 3)) := by
-  have t : ∀ j, j < 4 → prev s (4 * p + j) ≠ s (4 * p + j) → ∀ i, j < i → i < 4 →
-      prev s (4 * p + i) = s (4 * p + i) := by
-    intro j hj hc i hi hi4
-    have := h (4 * p + j) (4 * p + i) (by omega) (by omega) hc
-    simp only [trans, ne_eq, Decidable.not_not] at this
-    exact this
-  have p1 : prev s (4 * p + 1) = s (4 * p) := prev_succ s _
-  have p2 : prev s (4 * p + 2) = s (4 * p + 1) := prev_succ s _
-  have p3 : prev s (4 * p + 3) = s (4 * p + 2) := prev_succ s _
-  have t0 := t 0 (by omega); have t1 := t 1 (by omega); have t2 := t 2 (by omega)
-  simp only [Nat.add_zero] at t0
-  refine ⟨fun hc => ⟨?_, ?_, ?_⟩, fun hc => ⟨?_, ?_⟩, fun hc => ?_⟩
-  · have := t0 hc 1 (by omega) (by omega); rw [p1] at this; exact this
-  · have := t0 hc 2 (by omega) (by omega); rw [p2] at this; exact this
-  · have := t0 hc 3 (by omega) (by omega); rw [p3] at this; exact this
-  · have := t1 (by rw [p1]; exact hc) 2 (by omega) (by omega); rw [p2] at this; exact this
-  · have := t1 (by rw [p1]; exact hc) 3 (by omega) (by omega); rw [p3] at this; exact this
-  · have := t2 (by rw [p2]; exact hc) 3 (by omega) (by omega); rw [p3] at this; exact this
+def ones (s : Samples) (a : Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => ones s a n + (s (a + n)).toNat
 
-/-- Every rising transition gives an edge in its own period, stamped with its instant. -/
-theorem rising_gives_edge (s : Samples) (h : apart s 4) (e : Nat) (he : rising s e) :
-    edge s (e / 4) ∧ stamp s (e / 4) = e := by
-  have w := window _ _ _ _ _ (oneChange_of_apart s h (e / 4))
-  obtain ⟨hiff, q0, q1, q2, q3⟩ := w
-  have pe : prev s e = false := he.2
-  have se : s e = true := he.1
-  have hp := Nat.div_add_mod e 4
-  have hm := Nat.mod_lt e (show 4 > 0 by omega)
-  have p1 : prev s (4 * (e / 4) + 1) = s (4 * (e / 4)) := prev_succ s _
-  have p2 : prev s (4 * (e / 4) + 2) = s (4 * (e / 4) + 1) := prev_succ s _
-  have p3 : prev s (4 * (e / 4) + 3) = s (4 * (e / 4) + 2) := prev_succ s _
-  unfold edge stamp
-  rcases (show e % 4 = 0 ∨ e % 4 = 1 ∨ e % 4 = 2 ∨ e % 4 = 3 by omega) with r | r | r | r
-  · have ee : e = 4 * (e / 4) := by omega
-    rw [ee] at pe se
-    exact ⟨hiff.mpr (Or.inl ⟨se, pe⟩), by rw [q0 ⟨se, pe⟩]; omega⟩
-  · have ee : e = 4 * (e / 4) + 1 := by omega
-    rw [ee, p1] at pe; rw [ee] at se
-    exact ⟨hiff.mpr (Or.inr (Or.inl ⟨se, pe⟩)), by rw [q1 ⟨se, pe⟩]; omega⟩
-  · have ee : e = 4 * (e / 4) + 2 := by omega
-    rw [ee, p2] at pe; rw [ee] at se
-    exact ⟨hiff.mpr (Or.inr (Or.inr (Or.inl ⟨se, pe⟩))), by rw [q2 ⟨se, pe⟩]; omega⟩
-  · have ee : e = 4 * (e / 4) + 3 := by omega
-    rw [ee, p3] at pe; rw [ee] at se
-    exact ⟨hiff.mpr (Or.inr (Or.inr (Or.inr ⟨se, pe⟩))), by rw [q3 ⟨se, pe⟩]; omega⟩
+def position (s : Samples) (a : Nat) : Nat :=
+  let n := ones s a 4 + ones s (a + 4) 4
+  (if prev s a then n else 8 - n) % 8
 
-/-- Every edge comes from a rising transition in its period. -/
-theorem edge_from_rising (s : Samples) (h : apart s 4) (p : Nat) (hp : edge s p) :
-    ∃ e, rising s e ∧ e / 4 = p := by
-  have w := window _ _ _ _ _ (oneChange_of_apart s h p)
-  have p1 : prev s (4 * p + 1) = s (4 * p) := prev_succ s _
-  have p2 : prev s (4 * p + 2) = s (4 * p + 1) := prev_succ s _
-  have p3 : prev s (4 * p + 3) = s (4 * p + 2) := prev_succ s _
-  rcases w.1.mp ⟨hp.1, hp.2⟩ with r | r | r | r
-  · exact ⟨4 * p, ⟨r.1, r.2⟩, by omega⟩
-  · exact ⟨4 * p + 1, ⟨r.1, by rw [p1]; exact r.2⟩, by omega⟩
-  · exact ⟨4 * p + 2, ⟨r.1, by rw [p2]; exact r.2⟩, by omega⟩
-  · exact ⟨4 * p + 3, ⟨r.1, by rw [p3]; exact r.2⟩, by omega⟩
+def edge (s : Samples) (p : Nat) : Prop := s (8 * p + 7) = true ∧ prev s (8 * p) = false
+
+def stamp (s : Samples) (p : Nat) : Nat := 8 * p + position s (8 * p)
+
+theorem stamp_delay (s : Samples) (p D : Nat) :
+    8 * (p + D) + position s (8 * p) = stamp s p + 8 * D := by
+  unfold stamp; omega
+
+/-- The histogram and the driver both select the interval before the detected sample. -/
+def step (s : Samples) (a : Nat) : Nat := (position s a + 7) % 8
+
+/-- For an isolated edge, if sample 6 comes after sample 7, both see
+    the new level. If sample 0 comes before the previous sample 7, it
+    still sees the old level. These cases exclude steps 6 and 7
+    respectively, for either polarity and arbitrary interior samples. -/
+theorem crossed_samples (s : Samples) (a : Nat) (h : s (a + 7) ≠ prev s a) :
+    (s (a + 6) = s (a + 7) → step s a ≠ 6) ∧
+    (s a = prev s a → step s a ≠ 7) := by
+  have bound (i : Nat) : (s (a + i)).toNat ≤ 1 := by cases s (a + i) <;> decide
+  have b0 : (s a).toNat ≤ 1 := bound 0
+  have b1 := bound 1
+  have b2 := bound 2
+  have b3 := bound 3
+  have b4 := bound 4
+  have b5 := bound 5
+  have b6 := bound 6
+  unfold step position
+  cases hp : prev s a <;> cases hl : s (a + 7) <;> simp [hp, hl] at h
+  all_goals
+    constructor <;> intro he <;> simp [ones, Nat.add_assoc, he, hl] <;> omega
+
+/-- No change at instants in [a,b) means the levels before a and b agree. -/
+theorem stable (s : Samples) (a b : Nat) (hab : a ≤ b)
+    (h : ∀ i, a ≤ i → i < b → ¬ trans s i) : prev s a = prev s b := by
+  induction b with
+  | zero => have : a = 0 := by omega
+            rw [this]
+  | succ b ih =>
+    by_cases he : a = b + 1
+    · rw [he]
+    have ab : a ≤ b := by omega
+    rw [ih ab (fun i hi hi' => h i hi (by omega)), prev_succ]
+    exact Decidable.byContradiction (h b ab (by omega))
+
+/-- An isolated transition splits the window into the old and new levels. -/
+theorem window (s : Samples) (h : apart s 8) (a e : Nat)
+    (ha : a ≤ e) (hb : e < a + 8) (he : trans s e) :
+    prev s a = prev s e ∧ s (a + 7) = s e ∧ position s a = e - a := by
+  have left := stable s a e ha (fun i hi hi' hi'' => h i e hi' (by omega) hi'' he)
+  have right : ∀ i, e ≤ i → i < a + 8 → s i = s e := by
+    intro i hi hi'
+    have heq := stable s (e + 1) (i + 1) (by omega)
+      (fun j hj hj' => h e j (by omega) (by omega) he)
+    rw [prev_succ, prev_succ] at heq
+    exact heq.symm
+  refine ⟨left, right _ (by omega) (by omega), ?_⟩
+  have sample : ∀ i, a ≤ i → i < a + 8 → s i = if i < e then prev s e else s e := by
+    intro i hi hi'
+    split
+    · have heq := stable s (i + 1) e (by omega)
+        (fun j hj hj' hj'' => h j e hj' (by omega) hj'' he)
+      rwa [prev_succ] at heq
+    · exact right i (by omega) hi'
+  have pattern : ∀ j, j < 8 →
+      s (a + j) = if j < e - a then prev s e else s e := by
+    intro j hj
+    rw [sample _ (by omega) (by omega)]
+    split <;> split <;> first | rfl | omega
+  unfold position
+  rw [left]
+  have eq : ones s a 4 + ones s (a + 4) 4 =
+      (e - a) * (prev s e).toNat + (8 - (e - a)) * (s e).toNat := by
+    have h0 := pattern 0 (by decide)
+    have h1 := pattern 1 (by decide)
+    have h2 := pattern 2 (by decide)
+    have h3 := pattern 3 (by decide)
+    have h4 := pattern 4 (by decide)
+    have h5 := pattern 5 (by decide)
+    have h6 := pattern 6 (by decide)
+    have h7 := pattern 7 (by decide)
+    simp only [ones, Nat.add_assoc, h0, h1, h2, h3, h4, h5, h6, h7]
+    have : e - a < 8 := by omega
+    generalize e - a = k at *
+    rcases (show k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 by omega)
+      with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> omega
+  rw [eq]
+  unfold trans at he
+  cases h₀ : prev s e <;> cases h₁ : s e <;> simp [h₀, h₁] at he ⊢ <;> omega
+
+theorem rising_gives_edge (s : Samples) (h : apart s 8) (e : Nat) (he : rising s e) :
+    edge s (e / 8) ∧ stamp s (e / 8) = e := by
+  have ht : trans s e := by simp [trans, he.1, he.2]
+  obtain ⟨l, r, v⟩ := window s h (8 * (e / 8)) e (by omega) (by omega) ht
+  exact ⟨⟨r.trans he.1, l.trans he.2⟩, by unfold stamp; rw [v]; omega⟩
+
+theorem window_fall (s : Samples) (h : apart s 8) (e : Nat)
+    (he : s e = false ∧ prev s e = true) :
+    s (8 * (e / 8) + 7) = false ∧ prev s (8 * (e / 8)) = true ∧ stamp s (e / 8) = e := by
+  have ht : trans s e := by simp [trans, he.1, he.2]
+  obtain ⟨l, r, v⟩ := window s h (8 * (e / 8)) e (by omega) (by omega) ht
+  exact ⟨r.trans he.1, l.trans he.2, by unfold stamp; rw [v]; omega⟩
+
+theorem transition_of_change (s : Samples) (p : Nat) (hp : prev s (8*p) ≠ s (8*p + 7)) :
+    ∃ e, trans s e ∧ e / 8 = p := by
+  apply Classical.byContradiction
+  intro no
+  have h := stable s (8*p) (8*p + 7 + 1) (by omega)
+    (fun i hi hi' ht => no ⟨i, ht, by omega⟩)
+  rw [prev_succ] at h
+  exact hp h
+
+theorem edge_from_rising (s : Samples) (h : apart s 8) (p : Nat) (hp : edge s p) :
+    ∃ e, rising s e ∧ e / 8 = p := by
+  obtain ⟨e, ht, he⟩ := transition_of_change s p (by simp [hp.1, hp.2])
+  obtain ⟨l, r, _⟩ := window s h (8*p) e (by omega) (by omega) ht
+  exact ⟨e, ⟨r.symm.trans hp.1, l.symm.trans hp.2⟩, he⟩
 
 /-- No two rising transitions in one period, so edges and rising transitions correspond one
     to one. -/
-theorem one_rising_per_period (s : Samples) (h : apart s 4) (e f : Nat)
-    (he : rising s e) (hf : rising s f) (hef : e / 4 = f / 4) : e = f := by
+theorem one_rising_per_period (s : Samples) (h : apart s 8) (e f : Nat)
+    (he : rising s e) (hf : rising s f) (hef : e / 8 = f / 8) : e = f := by
   have a := rising_gives_edge s h e he
   have b := rising_gives_edge s h f hf
   rw [hef] at a; omega
@@ -180,10 +169,10 @@ theorem one_rising_per_period (s : Samples) (h : apart s 4) (e f : Nat)
 
 `t` is the input as it was, `s` as it was sampled. A sample is wrong only next to a
 transition of `t` (the sampler whose instant was closest to the edge), never two in a row,
-and `t`'s transitions are six instants apart (3.75 ns), after two instants of 0. -/
+and `t`'s transitions are ten instants apart (3.125 ns nominal), after two instants of 0. -/
 
 structure Glitched (t s : Samples) : Prop where
-  apart6 : apart t 6
+  apart10 : apart t 10
   start  : ∀ c, trans t c → 2 ≤ c
   near   : ∀ k, s k ≠ t k → trans t k ∨ trans t (k + 1)
   single : ∀ k, s k ≠ t k → s (k + 1) = t (k + 1)
@@ -203,11 +192,11 @@ theorem local4 (t0 t1 t2 t3 s0 s1 s2 s3 : Bool)
 variable {t s : Samples}
 
 theorem no_trans_near (g : Glitched t s) (c : Nat) (hc : trans t c) (a : Nat)
-    (hne : a ≠ c) (h1 : c < a + 6) (h2 : a < c + 6) : ¬ trans t a := by
+    (hne : a ≠ c) (h1 : c < a + 10) (h2 : a < c + 10) : ¬ trans t a := by
   intro ha
   rcases Nat.lt_or_gt_of_ne hne with h | h
-  · exact g.apart6 a c h (by omega) ha hc
-  · exact g.apart6 c a h (by omega) hc ha
+  · exact g.apart10 a c h (by omega) ha hc
+  · exact g.apart10 c a h (by omega) hc ha
 
 /-- Around a transition `c = d + 2` of `t`: the facts `local4` needs, from the stream. -/
 theorem around (g : Glitched t s) (d : Nat) (hc : trans t (d + 2)) :
@@ -260,9 +249,9 @@ theorem s_trans_near (g : Glitched t s) (a : Nat) (ha : trans s a) :
       · exact ⟨k, h, by omega, by omega⟩
       · exact ⟨k + 1, h, by omega, by omega⟩
 
-/-- The samples' transitions are four instants apart, so `rising_gives_edge` and
+/-- The samples' transitions are eight instants apart, so `rising_gives_edge` and
     `edge_from_rising` hold for them. -/
-theorem glitch_apart (g : Glitched t s) : apart s 4 := by
+theorem glitch_apart (g : Glitched t s) : apart s 8 := by
   intro a b hab hb ta tb
   obtain ⟨c, tc, c1, c2⟩ := s_trans_near g a ta
   obtain ⟨c', tc', c1', c2'⟩ := s_trans_near g b tb
@@ -319,18 +308,18 @@ theorem glitch_rising' (g : Glitched t s) (e' : Nat) (he' : rising s e') :
   rw [up] at this; simpa using this
 
 /-- What a wrong sample does to the timestamps: each rising transition of the input gives
-    one edge, stamped within a quarter of its instant, and every edge is one of these. -/
+    one edge, stamped within one instant of its instant, and every edge is one of these. -/
 theorem glitch (g : Glitched t s) :
     (∀ e, rising t e → ∃ p, edge s p ∧ stamp s p ≤ e + 1 ∧ e ≤ stamp s p + 1) ∧
     (∀ p, edge s p → ∃ e, rising t e ∧ stamp s p ≤ e + 1 ∧ e ≤ stamp s p + 1) := by
-  have a4 := glitch_apart g
+  have a8 := glitch_apart g
   refine ⟨fun e he => ?_, fun p hp => ?_⟩
   · obtain ⟨e', he', h1, h2⟩ := glitch_rising g e he
-    obtain ⟨ed, st⟩ := rising_gives_edge s a4 e' he'
-    exact ⟨e' / 4, ed, by omega, by omega⟩
-  · obtain ⟨e', he', hp'⟩ := edge_from_rising s a4 p hp
+    obtain ⟨ed, st⟩ := rising_gives_edge s a8 e' he'
+    exact ⟨e' / 8, ed, by omega, by omega⟩
+  · obtain ⟨e', he', hp'⟩ := edge_from_rising s a8 p hp
     obtain ⟨e, he, h1, h2⟩ := glitch_rising' g e' he'
-    have st := (rising_gives_edge s a4 e' he').2
+    have st := (rising_gives_edge s a8 e' he').2
     rw [hp'] at st
     exact ⟨e, he, by omega, by omega⟩
 

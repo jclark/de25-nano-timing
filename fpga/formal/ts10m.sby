@@ -14,7 +14,8 @@ cover: mode cover
 cover: depth 70
 
 [engines]
-smtbmc bitwuzla
+bmc: abc bmc3
+cover: smtbmc bitwuzla
 
 [script]
 plugin -i slang

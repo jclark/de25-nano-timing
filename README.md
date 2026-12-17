@@ -7,7 +7,8 @@ You do not need any external hardware to run it: all signals go to the board's t
 The `timing` core provides:
 
 - 16 timestamping inputs on the two 40-pin GPIO headers.
-  An edge on any input (rising, falling or both, chosen for each input) is timestamped against a single free-running counter in units of 625 ps.
+  An edge on any input (rising, falling or both, chosen for each input) is timestamped against a single free-running counter in nominal units of 312.5 ps.
+  The driver calibrates each input at load and delivers external timestamps to Linux PTP rounded to whole nanoseconds.
 - A periodic output on JP2 pin 6, for a PPS signal or any period of 1 ms or more, with configurable pulse width.
   The periodic output of the Ethernet PHC (the PTP hardware clock of the board's Ethernet port, `EMAC0`'s PHC) on JP1 pin 6 is also timestamped inside the FPGA, on an internal channel.
 - Four 10 MHz inputs on pins 1 and 3 of each header.
@@ -51,7 +52,7 @@ This is a working prototype, not a release.
 | Path | Description |
 |---|---|
 | `fpga/` | FPGA design directory, built through de25-nano-debian's hooks for derived designs |
-| `fpga/src/ts.sv` | Counter, four-phase samplers, FIFO, periodic output and registers |
+| `fpga/src/ts.sv` | Counter, eight-phase capture, FIFO, periodic output and registers |
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
 | `fpga/sim/` | Verilator simulation testbenches |
 | `fpga/formal/` | SymbiYosys formal verification harnesses |

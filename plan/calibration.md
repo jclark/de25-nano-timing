@@ -10,8 +10,8 @@ work, in what order.
 | Delay | Size | Varies with | Matters for | Now |
 |---|---|---|---|---|
 | Offsets between channels: the routes from the pins to the samplers | up to about 0.9 ns, from the timing model | every compile; the chip's speed | comparing inputs on different channels | not corrected |
-| Unequal quarter steps within a channel: the four sampling instants not a quarter period apart | 70 to 210 ps on most channels, about 350 ps on one, from the timing model | every compile; the chip's speed | timestamps on one channel, below a clock period | calibrated at load and on request |
-| From an edge at the samplers to its timestamp | 16 to 17 quarters (10.0 to 10.6 ns), the same on every channel | nothing (it is in the logic) | the absolute time of every input | a constant in the driver (17 units) |
+| Unequal steps within a channel | Nominal spacing 312.5 ps, with routing skew of the same order | every compile; the chip's speed | timestamps on one channel, below a clock period | calibrated at load and on request |
+| From an edge at the samplers to its timestamp | Four counter clocks plus up to one step | step width | the absolute time of every input | driver subtracts four clocks and one step (33 units, or 17 with four steps) |
 | Between the hub's two captures (the system counter and the FPGA's counter) | unknown | unknown | the cross-timestamp between the FPGA PHC and the system clock | not corrected |
 | EMAC0's PHC's PPS to channel 20, inside the FPGA | unknown | every compile | comparing EMAC0's PHC with the FPGA PHC | not corrected |
 
@@ -19,7 +19,7 @@ The ones that change with every compile cannot be taken from the timing model: i
 and slow corners differ by about a factor of two, so a correction from it would still
 leave tens of picoseconds. They have to be measured on the board.
 
-With temperature they move little. By the timing model (one compile, its 0 and 100 degree
+The original temperature estimate was for four-step capture. By the timing model (one compile, its 0 and 100 degree
 corners of the same chip speed) the offsets between channels change by 0.4 ps a degree
 (median) and up to 1.1 ps, the places of the steps within a channel by 0.3 ps a degree
 (median) and up to 0.7 ps: the routes from the pins are 3 to 4 ns long and change by about
@@ -34,8 +34,9 @@ different things, measured in different ways, and neither needs the other.
 
 ## The steps within a channel
 
-The four sampling instants of a channel are not a quarter period apart. This is what
-"calibration" means below; it says nothing about how one channel stands against another.
+Calibration measures the unequal intervals between the sampling instants on one channel.
+The eight intervals each have a nominal width of 312.5 ps. The four physical samplers
+take two groups of samples per counter period.
 
 [Calibration](../install.md#calibrating-an-input) runs once on all channels at driver load.
 An idle channel can be recalibrated before a sensitive measurement.
@@ -52,7 +53,7 @@ Compare changes in each step centre with the scatter of repeated bursts at stead
 A PPS on the input is not a way to calibrate: a few thousand edges take about an hour, in
 which the widths move with temperature; only a channel with a PPS on it is calibrated; and
 it does not work at all when the PPS and the counter's reference come from one source (a
-GPSDO's PPS and 10 MHz), since every edge then lands in the same quarter. It serves once,
+GPSDO's PPS and 10 MHz), since every edge then lands in the same step. It serves once,
 as a check of the ring oscillator's result: a PPS unrelated to the counter's reference, on
 one channel for an hour, should give the same widths.
 
@@ -73,8 +74,7 @@ This waits on the PPS inputs being tested (TODO.md).
 
 ## The delay from an edge to its timestamp
 
-Not a constant in the driver, which conflicts
-with the driver depending only on the register interface (PLAN.md, the register
-interface). Either the FPGA subtracts it before a timestamp goes into the FIFO, so that a
-timestamp is of the edge at the samplers, or the interface reports it and the driver
-subtracts it. To be decided with the register interface.
+The driver assumes four clocks of pipeline delay on both the four-step and
+eight-step designs. To make this independent of the implementation, either subtract
+the delay in the FPGA before writing the FIFO or report it through the
+[register interface](register-interface.md).

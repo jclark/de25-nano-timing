@@ -8,17 +8,25 @@ design. This would also make the driver fit to be upstreamed.
 
 The register map is defined only in the header of `fpga/src/ts.sv` (and copied into
 `how-it-works.md`). The driver already reads from the hardware the number of channels,
-the FIFO depth, the counter rate and which channels are internal. Built into it still:
+the FIFO depth, the counter rate and which channels are internal. On cores with
+calibration it also reads the number of steps per counter clock. The driver still assumes
 
-- the fixed delay from an edge to its timestamp (17 units, `MCTC_EVT_DELAY`);
+- a capture delay of four counter clocks, with one extra step subtracted to select
+  the preceding interval (33 units with eight steps, 17 with four)
 - the cross-timestamp through the Agilex 5 timestamp hubs, read over an Ethernet MAC's
   MDIO.
+
+For calibration, specify that `CAL_COUNT[k]` counts edges in interval `k` of the
+corrected timestamp, in time order. A count may be zero. The driver can calculate
+centres from these counts without knowing how many physical samplers there are,
+which clocks drive them or which codes can disappear. Any check that depends on
+the sampler layout belongs with the FPGA design.
 
 ## What the interface has
 
 - An identifier and a version.
 - A description of the hardware, so that nothing is a constant in the driver: the
-  number of channels, the counter rate, the step (four-phase capture or a TDC), the fixed
+  number of channels, the counter rate, the step (four- or eight-phase capture or a TDC), the fixed
   delay, and which optional parts are there.
 - The parts that depend on one SoC, such as the cross-timestamp through the Agilex 5
   timestamp hubs, kept apart from the core interface; the device tree binding kept apart
@@ -43,7 +51,7 @@ not a build dependency; see [archive/correct-verilog.md](archive/correct-verilog
   together with an abstract driver model. Prove end-to-end protocol properties: untorn
   `NOW_LO`/`NOW_HI` snapshots under locking, in-order event delivery and conservation
   across `EVT` reads, atomic `CLEAR` and `MISSED` wrap-around accounting, consistent
-  `EVT_DELAY` handling, and Q64.32 counts-to-time / `adjfine` re-anchoring (including
+  capture delay correction, and Q64.32 counts-to-time / `adjfine` re-anchoring (including
   events captured before a re-anchor).
 - **RTL against the specification**: SymbiYosys (`yosys-slang`) proves the same
   invariants directly on the SystemVerilog; the executable Lean model can also generate

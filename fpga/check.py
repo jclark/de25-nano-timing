@@ -22,6 +22,7 @@ check failed. What is checked:
   regions    the samplers' placement regions in assignments.qsf are the fitter's, and (with
              --window6) every sampler is inside its region
   spread     (with --window6) the four sampling instants of each channel within SPREAD_WARN ps
+  order      warn if adjacent sampling instants cross in the timing model
 """
 import json, os, re, sys
 
@@ -33,7 +34,8 @@ SPREAD_WARN = 450   # ps; past compiles gave 180 to 443 at the worst corner
 CLOCKS = {
     'ts_clk50': (20.0, 0.0),
     **{'ts_ref%d' % i: (100.0, 0.0) for i in range(1, 5)},
-    **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i: (2.5, 0.625 * (i % 2)) for i in range(4)},
+    **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i: clock
+       for i, clock in enumerate([(2.5, 0.0), (1.25, 0.0), (1.25, 0.3125), (1.25, 0.46875)])},
 }
 # What names this design's logic (in the fitter's ignored assignments), and its constraint
 # files (the Design Assistant gives each ignored constraint's file).
@@ -96,6 +98,16 @@ def table(text, title):
         return None
     return [[c.strip() for c in l.strip().strip(';').split(';')] for l in m.group(2).splitlines()]
 
+def sample_gaps(report):
+    """Gaps in phase order, in ps. The four offsets repeat after 1250 ps."""
+    gaps = {}
+    for corner, rows in re.findall(r'^== (\S+)(.*?)(?=^== |\Z)', report, re.M | re.S):
+        for row in re.finditer(r'^\s*ch(\d+)\s+([+-]\d+)\s+([+-]\d+)\s+([+-]\d+)\s+spread', rows, re.M):
+            ch, *offsets = map(int, row.groups())
+            d = [0, *offsets, 0]
+            gaps.setdefault(corner, {})[ch] = [312.5 + b - a for a, b in zip(d, d[1:])]
+    return gaps
+
 def main(argv):
     design, window6, json_out = DESIGN, None, None
     args = list(argv)
@@ -127,8 +139,10 @@ def main(argv):
     sta = read(rpt + 'sta.rpt')
     rows = table(sta, 'Clocks') or []
     have = {r[0]: (float(r[2]), float(r[4])) for r in rows if len(r) > 4}
+    # STA truncates phase to whole ps (312.5 -> 312, 468.75 -> 468).
     bad = ['%s %s' % (c, 'missing' if c not in have else 'period %.3f rise %.3f' % have[c])
-           for c, want in CLOCKS.items() if have.get(c) != want]
+           for c, want in CLOCKS.items() if c not in have or have[c][0] != want[0]
+           or have[c][1] != int(1000 * want[1]) / 1000]
     check('clocks', not bad, ', '.join(bad) if bad else '%d clocks as expected' % len(CLOCKS))
 
     # Warnings.
@@ -236,6 +250,19 @@ def main(argv):
               ('over %d ps: ' % SPREAD_WARN + ', '.join(over)) if over else
               'worst %d ps (ch%d), %d channels' % (spread[worst_ch], worst_ch, len(spread))
               if spread else 'no spread table in %s' % window6, warn=bool(spread))
+
+        # Spread alone cannot tell us whether the last sample of a
+        # period is still last. Check the wrap to the next group too.
+        gaps = sample_gaps(w6)
+        data['sample_gaps_ps'] = gaps
+        complete = gaps and all(set(rows) == set(range(20)) for rows in gaps.values())
+        if complete:
+            shortest = min((gap, ch, k, corner) for corner, rows in gaps.items()
+                           for ch, values in rows.items() for k, gap in enumerate(values))
+            check('order', shortest[0] > 0,
+                  'minimum gap %.1f ps (ch%d after phase %d, %s)' % shortest, warn=True)
+        else:
+            check('order', False, 'missing sampling offsets in %s' % window6)
 
     for r in results:
         print('%-4s  %-17s  %s' % (r['status'], r['check'], r['detail']))

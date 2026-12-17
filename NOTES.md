@@ -39,6 +39,23 @@ The calibration switch must feed all four samples through one common output. If 
 The oscillator loop consists of a gated inverter and 62 delay cells, long enough to aim for several sampling periods per half cycle. The system clock limits how long it runs, independently of PLL lock.
 The timing constraints cut the loop at the gate. The build checks that synthesis retained every cell and introduced no other loop.
 
+## Eight samples per counter period
+
+Doubling the sampler clocks to 800 MHz lets the same four samplers cover the 2.5 ns counter period in two passes.
+At 800 MHz the next 90° edge after a 180° edge is only 937.5 ps away.
+This transfer between registers was the limiting setup path across multiple placements.
+An intermediate register clocked at 135° gives each transfer 1093.75 ps.
+The 135° clock serves only to align the streams. Delaying the counter alongside them keeps the capture delay at four counter periods.
+The driver subtracts 32 units for these periods and one more to select the interval preceding the detected sample.
+
+With nominal spacing down to 312.5 ps, routing skew can reverse adjacent sampling instants.
+For a single transition, counting samples at the old level gives its rank among the sampling instants even if interior samples arrive out of order.
+The final sample has a second role, deciding which period contains the transition.
+If it crosses a neighbour, one code can disappear and the neighbouring code covers a wider interval.
+For this layout the two passes give a useful check on a histogram with a missing code.
+Steps 0 and 1 should repeat as 4 and 5, and the combined width of 2 and 3 should match that of 6 and 7.
+Other implementations of the same registers can have entirely different patterns.
+
 ## How the timestamp hub's fabric counter input works
 
 The SoC's timestamp hubs (SMTG) are described in Altera's HPS manual, but the fabric counter input is not documented in the HPS component user guide.

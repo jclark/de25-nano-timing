@@ -151,7 +151,7 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_32_uart3_tx
 set_location_assignment PIN_CH4 -to jp2_34_uart3_rx
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_34_uart3_rx
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_34_uart3_rx
-# Four-phase samplers: each header's group in a reserved region of two LABs (one per sampler
+# Four physical samplers per channel: each header's group in a reserved region of two LABs (one per sampler
 # clock) where that header's inputs enter the fabric (test-fourphase/place17.sh: unconstrained,
 # the fitter puts a header's samplers at X117-X120, Y49 for JP1 and Y9 for JP2). JP1's group also
 # samples channels 16-17 (JP1's 10 MHz pins) and 20, the MAC's PPS output; JP2's, 18-19 (JP2's

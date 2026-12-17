@@ -4,10 +4,10 @@
 
 ```mermaid
 flowchart LR
-  pins(["16 header pins, 4 10 MHz inputs<br/>and the Ethernet PHC output"]) --> s["Four-phase samplers<br/>(4 per channel)"]
+  pins(["16 header pins, 4 10 MHz inputs<br/>and the Ethernet PHC output"]) --> s["Eight samples per period<br/>(4 samplers per channel)"]
   refs(["10 MHz reference:<br/>header pin or 50 MHz / 5"]) --> pll
-  pll["PLL<br/>400 MHz"] --> s
-  pll --> c["64-bit counter"]
+  pll["PLL"] -->|800 MHz| s
+  pll -->|400 MHz| c["64-bit counter"]
   ring["Gated ring oscillator"] -->|During calibration| s
   s --> bins["Step counts"]
   bins --> r
@@ -36,34 +36,32 @@ Setting or adjusting the clock changes only those three numbers and nothing in t
 
 The RTL source is `fpga/src/ts.sv`; its header comment is the reference for what follows.
 
-## Timestamps and 625 ps resolution
+## Timestamp resolution
 
-Each input is sampled four times per 2.5 ns clock cycle by four flip-flops clocked a quarter period apart.
-Which of the four flip-flops first sees the input high gives the quarter of the cycle in which the edge arrived.
-A timestamp is encoded as:
+The counter runs at 400 MHz. Four flip-flops sample each input on both edges of two 800 MHz clocks, 90 degrees apart.
+Each sample passes through a second register on the same clock edge before the four streams are aligned.
+An extra 135° clock splits the transfer from 180° to 90° into two longer transfers.
+The counter value follows the samples through an extra 400 MHz register to preserve the timestamp scale.
+The 400 MHz logic takes two successive groups together, giving eight samples per 2.5 ns period.
 
-    4 * counter + quarter
+The detector compares the last sample with the last sample of the preceding period.
+If they differ, the number of samples at the old level gives the position of the edge.
+The hardware counts ones in each group of four, adds the two counts and, for a rise, negates the sum modulo eight.
+The timestamp is `8 × counter + position`, in nominal units of 312.5 ps (3,200,000,000 units per second).
+Counter snapshots from `NOW` and values sent to the SoC timestamp hub use the same units with the low three bits zero.
 
-Timestamps therefore count quarter periods: 625 ps units, or 1,600,000,000 units per second (1.6 GHz).
-Counter snapshots read from `NOW` and counter values sent to the SoC timestamp hub use the same units, with their low two bits zero.
+The proofs in `fpga/lean/TsSpec/Edge.lean` concern the order of samples.
+For transitions at least eight samples apart, with the samples in time order, the detector gives one edge at the first sample of the new level.
+With transitions ten samples apart, a single wrong sample next to a transition can move a rising timestamp by at most one step.
+The actual duration of a step depends on clock and input routing.
 
-A sample taken just as the input changes may resolve either way.
-The edge detector is arranged so that this moves a timestamp by at most one quarter period and never produces two edges or drops one.
-This is proved for all inputs in `fpga/lean/TsSpec/Edge.lean`:
+A pulse shorter than one 2.5 ns period can fall between the final samples of consecutive periods and be missed altogether.
+A channel timestamping both edges needs time to hand off the first timestamp before the second edge arrives.
 
-- When input transitions are at least four quarters (2.5 ns) apart, each rising edge gives one timestamp, exact to the quarter period.
-- When input transitions are at least six quarters (3.75 ns) apart and the sample nearest an edge goes the wrong way, there is still one timestamp, shifted by at most one quarter period.
-
-A falling edge is found the same way with the samples inverted, and gets the same resolution and the same delay; `Edge.lean` proves the one-period case for it.
-
-Because edge detection looks at the last of a period's four samples, a pulse shorter than one 2.5 ns period can be missed altogether.
-A channel holds one timestamp at a time, of either edge, until the system side has taken it, which takes a few 10 ns system clock cycles (longer if many channels have timestamps waiting at once).
-An edge that arrives in that time is counted as missed, so on a channel that timestamps both edges a pulse must be longer than that for both of its edges to be timestamped; a pulse of 1 us is.
-
-Every timestamp is 16 to 17 units (10.0 to 10.6 ns) later than the edge's arrival at the samplers.
-The driver subtracts 17 to identify the last sampling instant before the edge.
-The low two bits **after** this subtraction select the step in the calibration table.
-For example, if the first high sample is at 0 degrees, the rising edge belongs to step 3 of the preceding period.
+The capture pipeline adds four counter periods (32 units) to the position of the first sample at the new level.
+The driver subtracts 33 to find the interval just before that sample.
+The low three bits **after** subtraction select the calibration step.
+For example, a first high sample at position 0 puts the rising edge in step 7 of the preceding period.
 
 Each channel holds one timestamp until logic in the 100 MHz system clock domain moves it into the FIFO, which takes a few system clock cycles.
 An edge that arrives while its channel is still held, or while the FIFO is full, is counted as missed and not timestamped.
@@ -72,18 +70,15 @@ The inputs are meant for PPS signals and other slow signals: a few thousand edge
 
 ## Accuracy and calibration
 
-From the timing model of one compile (not measured on a board):
-
-- Between channels, there are fixed offsets of up to about 0.9 ns, mostly from the different lengths of the routes from the pins to the samplers.
-- Within a channel, the four sampling instants deviate from exact quarter-period spacing by 70 to 210 ps on most channels, and by about 350 ps on one channel.
-  This means the four 625 ps steps within a cycle are not equal in width.
-- Both change with every compile of the design, and both scale with chip speed across temperature, voltage and chip-to-chip variation.
+Input routing adds a fixed delay between each pin and its samplers.
+Differences in routing and clock arrival times also make the eight steps within a period unequal.
+Both effects depend on placement, voltage, temperature and chip variation.
 
 The driver uses one table per channel to correct the unequal steps.
 It leaves the fixed offsets between channels unchanged.
 The table gives the centre of each step in whole picoseconds from the start of the 2500 ps period.
 Once the counter clock has locked, the driver measures each channel in turn before registering the PTP clock.
-If a burst fails, the driver warns and keeps the centres of four equal steps (`313 938 1563 2188`) for that channel.
+If a burst fails, the driver warns and keeps the centres of eight equal steps (`156 469 781 1094 1406 1719 2031 2344`) for that channel.
 Loss of the counter clock still prevents registration.
 After that first pass the driver measures a channel only on request.
 
@@ -97,9 +92,14 @@ The edges of the oscillator drift through the phases of the counter clock.
 Assuming that they sample all phases uniformly, the number of rising edges in each step is proportional to its width (code density).
 The FPGA counts them for 65536 system clocks (655.36 µs), before the channel divider, without using the event FIFO.
 It allows time for the samplers to settle at each change of input and stops the oscillator even if the counter clock stops.
-The driver rejects a failed burst, fewer than 4096 edges in total, an empty step or centres that cannot be represented in order.
+The driver rejects a failed burst, fewer than 4096 edges in total or centres that cannot be represented in strictly increasing order.
 A failure leaves the old table in place.
 For a step containing `n` of `N` edges, with `s` edges in all preceding steps, its centre is `2500 × (s + n/2) / N` ps, rounded once.
+
+The hardware presents the counts in timestamp order. A zero count gives a step of zero measured width, wherever it occurs.
+The same formula puts its centre on the boundary. The final centre is capped at 2499 ps so it stays within the period.
+If two centres coincide after rounding, the driver rejects the table.
+In this FPGA design, routing skew can put the last sample on the other side of a neighbouring sample and leave step 6 or 7 empty.
 
 For both rising and falling events the driver replaces the nominal position within the period with this centre.
 It applies the clock's current rate to the whole interval, including the fraction, then rounds to the nearest nanosecond for Linux PTP.
@@ -115,7 +115,7 @@ Reference 0 is the onboard 50 MHz oscillator divided by 5, which is always there
 
 None of these pins reaches the counter PLL directly: pin 3 has no route to any PLL, and JP1 pin 1 reaches only the base design's system PLL.
 The counter PLL therefore takes its reference through a clock multiplexer in the FPGA fabric over ordinary routing.
-This adds some jitter, likely tens of picoseconds (not measured), which is small compared to the 625 ps timestamp resolution.
+This adds some jitter, likely tens of picoseconds (not measured), which is small compared to the nominal 312.5 ps step.
 
 The clock controller (`tsclk`) runs on the onboard 50 MHz clock and is held in reset by the base system reset until the device has started.
 It counts rising edges on each 10 MHz input over 10 ms windows and marks an input present when the last two counts were within 0.24% of 10 MHz.
@@ -159,7 +159,7 @@ Every access must be a single 32-bit read or write, because reading `EVT` pops a
 |---|---|---|---|
 | `0x00` | `ID` | ro | `0x4D435443` (`"MCTC"`) |
 | `0x04` | `INFO` | ro | `[7:0]` number of channels (`21`), `[15:8]` log2 of FIFO depth (`6`), `[19:16]` number of 10 MHz references (`4`), `[20]` `1` if falling edges can be timestamped (`FALLING` and `EVT[8]` exist); other bits 0 |
-| `0x08` | `FREQ` | ro | Timestamp units per second (`1600000000`), regardless of reference |
+| `0x08` | `FREQ` | ro | Timestamp units per second (`3200000000`), regardless of reference |
 | `0x0C` | `STATUS` | ro | `[0]` counter PLL locked, `[1]` clock switch in progress, `[2]` last switch failed, `[3]` counter PLL lost lock since last switch, `[6:4]` active counter reference, `[7]` a `NOW_LO` read failed since last `CLEAR`, `[15:8]` FIFO level, `[16]` reference measurement complete; `[2]` and `[6:4]` reflect the last completed switch |
 | `0x10` | `CTRL` | rw | `[0]` interrupt enable (`0` after reset) |
 | `0x14` | `CLEAR` | wo | Writing `1` to `[0]` empties the FIFO, zeroes all missed counts and clears `STATUS[7]`; an event entering the FIFO on the same cycle is also discarded and not counted as missed; reads `0` |
@@ -183,8 +183,8 @@ Every access must be a single 32-bit read or write, because reading `EVT` pops a
 | `0x78` | `PEROUT_W_LO` | rw | Pulse width in timestamp units, bits `31:0`; same write rule |
 | `0x7C` | `PEROUT_W_HI` | rw | Pulse width, bits `63:32`; same write rule |
 | `0x80 + 4n` | `DIV[n]` | rw | Channel `n` divider for `0 ≤ n < 21`, `N - 1` (every Nth edge), 24 bits; writes ignored while enabled; `9999999` after reset; `0` on channels without a divider |
-| `0xD4` | `CAL` | rw | Write `[8]` START with channel in `[4:0]` (both low bytes enabled). Read `[4:0]` selected channel, `[9]` BUSY, `[10]` DONE, `[19:16]` steps per period (4) |
-| `0xD8 + 4k` | `CAL_COUNT[k]` | ro | Rising edges in step `k` (0–3) of the last completed burst, valid while DONE is set |
+| `0xD4` | `CAL` | rw | Write `[8]` START with channel in `[4:0]` (both low bytes enabled). Read `[4:0]` selected channel, `[9]` BUSY, `[10]` DONE, `[19:16]` steps per period (8) |
+| `0xD8 + 4k` | `CAL_COUNT[k]` | ro | `[18:0]` rising edges in step `k` (0–7) of the last completed burst, valid while DONE is set. Zero is a valid count |
 
 `CAL` accepts START only for an existing, disabled channel while idle, with the PLL locked and no clock switch in progress.
 An accepted start clears DONE and sets BUSY. The selected channel's rising and falling enables stay clear until BUSY clears.
@@ -242,7 +242,8 @@ In that last 100 us, the edge fires as armed and is off by at most the rate chan
 
 The periodic output has the following limits and properties:
 
-- The output changes only on the 400 MHz counter clock, so edges lie on a 2.5 ns (4-unit) grid.
+- The output changes only on the 400 MHz counter clock, so edges lie on a 2.5 ns (8-unit) grid.
+  Hardware ignores the low three bits of both target and width and enforces a minimum width of four counter clocks.
   The driver rounds to the nearest grid point, within 1.25 ns of the requested time.
   Comparisons are pipelined against a second counter running three clocks ahead, so the output register changes on the exact clock edge that loads the target into the main counter.
 - Periods start at 1 ms, and both the pulse width and the gap after it must be at least 100 ns.
@@ -302,7 +303,7 @@ The hub's own fixed delay between its two captures (at most a few counts) has no
 The driver has no programmable pins: the channel number in an `extts` request is the MCTC channel, and periodic output 0 is JP2 pin 6.
 
 It reads the channel count, internal channel mask and tick frequency from `INFO`, `INTERNAL` and `FREQ`.
-The 17-unit capture delay is a constant in the driver.
+The driver uses the step count in `CAL` for the capture delay and output grid. Four-step cores use a 17-unit correction, eight-step cores use 33. Cores predating `CAL` have four steps.
 
 Before registering the PTP clock, the driver waits for the initial 10 MHz presence measurement to finish and selects the counter reference according to the `clock` module parameter.
 With the default `clock=-1`, it picks the first present oscillator input or falls back to reference 0.

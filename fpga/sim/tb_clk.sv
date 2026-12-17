@@ -15,8 +15,8 @@
 //    0), reference 0 itself refusing (fails without a loop), a reference lost while in use
 //    (STATUS[3]; the clock stops; NOW_LO gives up with all ones and STATUS[7]; CLEAR clears
 //    it), calibration with the reference still in use and with its lock lost,
-//    DIV ignored while enabled, and every Nth edge timestamped (1600 units apart).
-`timescale 1ps/1ps
+//    DIV ignored while enabled, and every Nth edge timestamped (3200 units apart).
+`timescale 1ps/1fs
 
 module refgen #(parameter time OFS = 333) (output logic o);
     time period = 100000, high = 50000;
@@ -60,9 +60,11 @@ module tb_clk;
     localparam int GL = 12;               // gate: 2^12 clocks
     localparam int GATE_PS = (1 << GL) * 2 * T50;
 
-    logic clk_free = 0, clk_free90 = 0, clk_s = 0, clk50 = 0, rst_s_n = 0, rst_n = 0;
+    logic clk_free = 0, fast0 = 0, fast90 = 0, fast135 = 0, clk_s = 0, clk50 = 0, rst_s_n = 0, rst_n = 0;
     always #TF2 clk_free = ~clk_free;
-    initial begin #(TF2 / 2); forever #TF2 clk_free90 = ~clk_free90; end
+    initial begin #(TF2 / 2); forever #(TF2 / 2) fast0 = ~fast0; end
+    initial begin #(TF2 / 2 + 312.5); forever #(TF2 / 2) fast90 = ~fast90; end
+    initial begin #(TF2 / 2 + 468.75); forever #(TF2 / 2) fast135 = ~fast135; end
     always #TS2 clk_s = ~clk_s;
     always #T50 clk50 = ~clk50;
 
@@ -82,7 +84,9 @@ module tb_clk;
     logic ts_refuse = 0, ts_chatter = 0;
     pll_model p_ts (.clk(clk50), .refin(ts_ref), .rst(ts_rst), .refuse(ts_refuse), .chatter(ts_chatter), .locked(ts_lk));
     wire clk_f   = clk_free   & ts_lk;     // no lock, no clock
-    wire clk_f90 = clk_free90 & ts_lk;
+    wire clk_r0  = fast0 & ts_lk;
+    wire clk_r90 = fast90 & ts_lk;
+    wire clk_r135 = fast135 & ts_lk;
 
     logic [2:0] clk_sel, ts_cur;
     logic clk_req, clk_done, clk_fail, clk_lost, ref_valid;
@@ -105,7 +109,7 @@ module tb_clk;
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(ts_lk),
+        .clk_f(clk_f), .clk_r0, .clk_r90, .clk_r135, .pll_locked(ts_lk),
         .tin(tin), .cnt_out(), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(clk_done), .clk_cur(ts_cur),
         .clk_fail(clk_fail), .clk_lost(clk_lost), .ref_ok({3'd0, ref_ok}), .ref_valid(ref_valid));
@@ -201,20 +205,20 @@ module tb_clk;
 
         // The reference in use lost: STATUS[3]; with the clock stopped NOW gives up.
         wr(8'hd4, 257);
-        rd(8'hd4, d); check(d == 32'h40201, "calibration on a reference channel");
+        rd(8'hd4, d); check(d == 32'h80201, "calibration on a reference channel");
         r1.high = 30000;                   // duty 30%: the PLL loses its lock
         #(2_000_000);
         rd(8'h0c, st); check(st[3] && !st[0], $sformatf("lock lost on 1: STATUS[3] (%h)", st));
         rd(8'h20, d); check(d == 32'hffff_ffff, $sformatf("NOW with the clock stopped: all ones (%h)", d));
-        rd(8'hd4, d); check(d == 32'h40001, "lost lock aborts calibration");
+        rd(8'hd4, d); check(d == 32'h80001, "lost lock aborts calibration");
         wr(8'hd4, 256);
-        rd(8'hd4, d); check(d == 32'h40001, "no calibration without lock");
+        rd(8'hd4, d); check(d == 32'h80001, "no calibration without lock");
         r1.high = 50000;
         switch_to(1, st);
         check(st[6:4] == 1 && !st[2] && !st[3], $sformatf("switch to 1 again clears STATUS[3] (%h)", st));
 
-        // A free-running oscillator of period 25025 ps advances by 25 ps
-        // each cycle, visiting all four bins 25 times each per 100 rises.
+        // A free-running oscillator of period 25012.5 ps advances by 12.5 ps
+        // each cycle, visiting all eight bins 25 times each per 200 rises.
         // Channel 1 is still the PLL reference. Its divider must not be
         // applied to the counts or the reference disconnected from the PLL.
         wr(8'hd4, 257);
@@ -223,18 +227,18 @@ module tb_clk;
             force dut.cal_ring = 1'b1;
             #12500;
             force dut.cal_ring = 1'b0;
-            #12525;
+            #12512.5;
         end
         release dut.cal_ring;
-        rd(8'hd4, d); check(d == 32'h40401, "reference calibration completed");
+        rd(8'hd4, d); check(d == 32'h80401, "reference calibration completed");
         rd(8'h0c, st); check(st[0] && !st[3] && st[6:4] == 1, "reference still locked");
         n = 0;
-        for (int k = 0; k < 4; k++) begin
+        for (int k = 0; k < 8; k++) begin
             rd(8'hd8 + 8'(4*k), d);
-            check(d >= 6520 && d <= 6575, $sformatf("step %0d: %0d rises", k, d));
+            check(d >= 3250 && d <= 3300, $sformatf("step %0d: %0d rises", k, d));
             n += d;
         end
-        check(n == 26188 || n == 26189, $sformatf("655.36 us: %0d rises", n));
+        check(n == 26201 || n == 26202, $sformatf("655.36 us: %0d rises", n));
         rd(8'h28, d); check(d == 0, "no event during calibration");
 
         // DIV: ignored while enabled.
@@ -245,7 +249,7 @@ module tb_clk;
         wr(8'h84, 3);
         rd(8'h84, d); check(d == 9, $sformatf("DIV[1] ignored while enabled (%0d)", d));
 
-        // Every 10th edge of reference 1: 1 us = 1600 units apart.
+        // Every 10th edge of reference 1: 1 us = 3200 units apart.
         n = 0; prev = 0;
         while (n < 10) begin
             rd(8'h28, d);
@@ -253,11 +257,11 @@ module tb_clk;
                 rd(8'h2c, lo); rd(8'h30, hi);
                 t = {hi, lo};
                 if (d[7:0] != 1) begin errors++; $display("FAIL: event on channel %0d", d[7:0]); end
-                if (n > 0 && t - prev != 1600) begin errors++; $display("FAIL: divided timestamps %0d apart", t - prev); end
+                if (n > 0 && t - prev != 3200) begin errors++; $display("FAIL: divided timestamps %0d apart", t - prev); end
                 prev = t; n++;
             end
         end
-        check(1, "10 divided timestamps (failures above if not 1600 apart)");
+        check(1, "10 divided timestamps (failures above if not 3200 apart)");
         rd(8'h40, d); check(d[15:8] == 0, $sformatf("no missed edges on channel 1 (%h)", d));
 
         if (errors != 0) $fatal(1, "FAILED: %0d", errors);

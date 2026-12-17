@@ -160,28 +160,16 @@
 #define MCTC_MAX_CHANNELS	32
 
 /*
- * The counter counts quarter periods of a 400 MHz clock (FREQ reads
- * 1600000000). An event's timestamp is 16 to 17 counts after the edge reached
- * the channel's samplers: the last sampling instant before the edge, plus 17.
- * Take the 17 off.
- */
-#define MCTC_EVT_DELAY		17
-
-/*
- * The periodic output changes on the counter's clock, once in 4 counts: the
- * hardware ignores the low two bits of a target and of a width, and a pulse
- * (or a gap) is 4 clocks (MCTC_PEROUT_HW_MIN counts) at least. The driver
- * refuses a period below 1 ms (it arms each edge from the interrupt of the
- * one before) and a pulse or a gap below 100 ns or below MCTC_PEROUT_MIN_CYC
- * counts (twice the hardware's, so that rounding to the grid and the clock's
- * rate adjustment cannot take either below the hardware's), and arms no new
+ * The periodic output changes on the 400 MHz counter clock. A target
+ * and a width are multiples of one clock. A pulse or gap
+ * must last at least four clocks. The driver refuses a period below 1 ms
+ * (it arms each edge from the interrupt of the one before) and a pulse
+ * or gap below 100 ns or eight clocks. That leaves room for rounding to
+ * the grid and for clock rate adjustment. The driver arms no new
  * edge less than 100 us ahead: one nearer is skipped. An edge that was due,
  * and is still 20 us or more ahead, is armed (again). A period above
  * 1,000,000 s is refused too, so that the edge arithmetic has room.
  */
-#define MCTC_PEROUT_GRID		4
-#define MCTC_PEROUT_HW_MIN	(4 * MCTC_PEROUT_GRID)
-#define MCTC_PEROUT_MIN_CYC	(2 * MCTC_PEROUT_HW_MIN)
 #define MCTC_PEROUT_MIN_PERIOD	NSEC_PER_MSEC
 #define MCTC_PEROUT_MAX_PERIOD	(1000000ULL * NSEC_PER_SEC)
 #define MCTC_PEROUT_MIN_WIDTH	100
@@ -189,8 +177,8 @@
 #define MCTC_PEROUT_REARM	(20 * NSEC_PER_USEC)
 
 /*
- * Nanoseconds = counts * mult >> MCTC_SHIFT. At 1.6 GHz, mult is 0.625 << 32,
- * and one step of mult is 0.37 ppb.
+ * Nanoseconds = counts * mult >> MCTC_SHIFT. At 3.2 GHz, mult is 0.3125 << 32,
+ * and one step of mult is 0.75 ppb (0.37 ppb at 1.6 GHz).
  */
 #define MCTC_SHIFT		32
 
@@ -286,7 +274,7 @@ struct mctc {
 	u64 pout_skipped;	/* edges skipped, not yet logged */
 	int pout_err;		/* why the output was turned off, not yet logged */
 
-	unsigned int steps;	/* zero on cores without CAL */
+	unsigned int steps;	/* timestamp units per counter clock */
 	u32 calibrating;	/* mask, at most one channel */
 	struct mctc_channel *channels;
 	struct attribute_group cal_group;
@@ -403,7 +391,7 @@ static u64 mctc_now(struct mctc *mctc, struct ptp_system_timestamp *sts)
 	return now;
 }
 
-/* Called with mctc->lock held. The counter does not wrap (365 years). */
+/* Called with mctc->lock held. Wrap takes over 182 years at 3.2 GHz. */
 static u64 mctc_cyc2ns(struct mctc *mctc, u64 cyc)
 {
 	if (cyc >= mctc->anchor_cyc)
@@ -415,8 +403,8 @@ static u64 mctc_cyc2ns(struct mctc *mctc, u64 cyc)
 }
 
 /*
- * cyc is already corrected for MCTC_EVT_DELAY. Its low bits name the
- * interval starting at that sample, including step 3 after a borrow.
+ * cyc already excludes the pipeline delay. Its low bits name the
+ * interval starting at that sample, including the last step after a borrow.
  * Keep the fraction discarded by cyc2ns (signed, since an event may
  * precede the anchor), apply the same rate to the step centre and round
  * just once to the nanoseconds that PTP accepts.
@@ -427,7 +415,7 @@ static u64 mctc_event_ns(struct mctc *mctc, unsigned int ch, u64 cyc)
 	u64 ns, offset;
 	s64 frac;
 
-	if (!mctc->steps)
+	if (!mctc->channels)
 		return mctc_cyc2ns(mctc, cyc);
 
 	step = cyc & (mctc->steps - 1);
@@ -445,7 +433,7 @@ static u64 mctc_event_ns(struct mctc *mctc, unsigned int ch, u64 cyc)
 
 /*
  * Called with mctc->lock held. The count at which the clock reads ns, to the
- * nearest multiple of MCTC_PEROUT_GRID: within half the grid of the exact
+ * nearest counter clock: within half the grid of the exact
  * count, and never earlier for a later time (the count is monotonic in ns,
  * and so is rounding it; the design's repository has a proof). The
  * anchor's count is a counter snapshot, itself a multiple of the grid. False if
@@ -462,10 +450,11 @@ static bool mctc_ns2cyc(struct mctc *mctc, u64 ns, u64 *cyc)
 		return false;
 	c = mul_u64_u64_div_u64(ns - mctc->anchor_ns, 1ULL << MCTC_SHIFT,
 				mctc->mult);
-	if (c >= U64_MAX - mctc->anchor_cyc - MCTC_PEROUT_GRID)
+	if (mctc->anchor_cyc > U64_MAX - mctc->steps ||
+	    c >= U64_MAX - mctc->anchor_cyc - mctc->steps)
 		return false;
-	*cyc = (mctc->anchor_cyc + c + MCTC_PEROUT_GRID / 2) &
-	       ~(u64)(MCTC_PEROUT_GRID - 1);
+	*cyc = (mctc->anchor_cyc + c + mctc->steps / 2) &
+	       ~(u64)(mctc->steps - 1);
 	return true;
 }
 
@@ -508,7 +497,7 @@ static u64 mctc_ns2cnt(struct mctc *mctc, u64 ns)
 {
 	u64 c = mul_u64_u64_div_u64(ns, 1ULL << MCTC_SHIFT, mctc->mult);
 
-	return (c + MCTC_PEROUT_GRID / 2) & ~(u64)(MCTC_PEROUT_GRID - 1);
+	return (c + mctc->steps / 2) & ~(u64)(mctc->steps - 1);
 }
 
 /*
@@ -567,10 +556,10 @@ static int mctc_pout_arm(struct mctc *mctc, u64 now, bool restart)
 	if (retry && due < min_ns && due >= now_ns + MCTC_PEROUT_REARM)
 		min_ns = due;
 	/* After the last pulse and a gap; the pulse is shorter than a period. */
-	low = mctc->pout_fall + MCTC_PEROUT_HW_MIN;
+	low = mctc->pout_fall + 4 * mctc->steps;
 	/* (A grid step less in ns: the count, rounded, decides below.) */
-	if (low > now + MCTC_PEROUT_GRID)
-		min_ns = max(min_ns, mctc_cyc2ns(mctc, low - MCTC_PEROUT_GRID));
+	if (low > now + mctc->steps)
+		min_ns = max(min_ns, mctc_cyc2ns(mctc, low - mctc->steps));
 	next = mctc_pout_edge(mctc, min_ns);
 	if (!mctc_ns2cyc(mctc, next, &cyc))
 		return -ERANGE;
@@ -584,7 +573,7 @@ static int mctc_pout_arm(struct mctc *mctc, u64 now, bool restart)
 		return -ERANGE;
 
 	mctc->pout_wcyc = max_t(u64, mctc_ns2cnt(mctc, mctc->pout_width),
-				MCTC_PEROUT_HW_MIN);
+				4 * mctc->steps);
 	mctc_write(mctc, MCTC_PEROUT_T_LO, lower_32_bits(cyc));
 	mctc_write(mctc, MCTC_PEROUT_T_HI, upper_32_bits(cyc));
 	mctc_write(mctc, MCTC_PEROUT_W_LO, lower_32_bits(mctc->pout_wcyc));
@@ -857,16 +846,16 @@ static int mctc_pout_enable(struct mctc *mctc, struct ptp_perout_request *rq,
 			return -ERANGE;
 		/*
 		 * The pulse and the gap in counts at the nominal rate, at least
-		 * MCTC_PEROUT_MIN_CYC as the hardware will have them: the width
+		 * eight clocks as the hardware will have them: the width
 		 * rounded to the grid, and the gap after the shortest spacing
 		 * of two targets, each rounded to the grid.
 		 */
 		wcyc = mul_u64_u32_div(width, mctc->freq, NSEC_PER_SEC);
 		pcyc = mul_u64_u32_div(period, mctc->freq, NSEC_PER_SEC);
-		wcyc = (wcyc + MCTC_PEROUT_GRID / 2) & ~(u64)(MCTC_PEROUT_GRID - 1);
-		pcyc &= ~(u64)(MCTC_PEROUT_GRID - 1);
-		if (wcyc < MCTC_PEROUT_MIN_CYC || pcyc < wcyc ||
-		    pcyc - wcyc < MCTC_PEROUT_MIN_CYC)
+		wcyc = (wcyc + mctc->steps / 2) & ~(u64)(mctc->steps - 1);
+		pcyc &= ~(u64)(mctc->steps - 1);
+		if (wcyc < 8 * mctc->steps || pcyc < wcyc ||
+		    pcyc - wcyc < 8 * mctc->steps)
 			return -ERANGE;
 		if (rq->flags & PTP_PEROUT_PHASE) {
 			if (!mctc_req_ns(&rq->phase, &phase) || phase >= period)
@@ -1087,7 +1076,11 @@ static irqreturn_t mctc_irq(int irq, void *data)
 		if (ch >= mctc->nch || !(mctc->enabled & BIT(ch)) || mctc->bad)
 			continue;
 
-		cyc = ((u64)hi << 32 | lo) - MCTC_EVT_DELAY;
+		/*
+		 * Remove four clocks of pipeline delay, then go one sample
+		 * back to the start of the interval (33 or 17 counts in all).
+		 */
+		cyc = ((u64)hi << 32 | lo) - (4 * mctc->steps + 1);
 		if (cyc < mctc->since[ch])
 			continue;
 		event.index = ch;
@@ -1636,8 +1629,9 @@ static void mctc_check_stop(void *data)
 }
 
 /*
- * Each count measures a width. Calculate the centres from the cumulative
- * counts, keeping the half bin until the final rounding to picoseconds.
+ * CAL_COUNT lists interval widths in timestamp order. A zero count
+ * puts the centre on the boundary, wherever that code occurs. Keep the
+ * half interval until the final rounding to picoseconds.
  */
 static int mctc_centres(u16 *ps, const u32 *counts, unsigned int steps)
 {
@@ -1645,7 +1639,7 @@ static int mctc_centres(u16 *ps, const u32 *counts, unsigned int steps)
 	u32 total = 0, sum = 0;
 
 	for (k = 0; k < steps; k++) {
-		if (!counts[k] || counts[k] > GENMASK(18, 0))
+		if (counts[k] > GENMASK(18, 0))
 			return -EIO;
 		total += counts[k];
 	}
@@ -1656,6 +1650,9 @@ static int mctc_centres(u16 *ps, const u32 *counts, unsigned int steps)
 		u64 num = (u64)(2 * sum + counts[k]) * MCTC_PERIOD_PS;
 
 		ps[k] = DIV_ROUND_CLOSEST_ULL(num, 2 * total);
+		/* A vanishing final step can round to the next period. */
+		if (k == steps - 1 && ps[k] == MCTC_PERIOD_PS)
+			ps[k]--;
 		if (ps[k] >= MCTC_PERIOD_PS || (k && ps[k] <= ps[k - 1]))
 			return -EIO;
 		sum += counts[k];
@@ -1781,12 +1778,14 @@ static int mctc_cal_init(struct mctc *mctc, resource_size_t size)
 	struct attribute **attrs;
 	unsigned int ch, k, steps;
 
+	/* Cores predating CAL always sampled four times per clock. */
+	mctc->steps = 4;
 	if (size < MCTC_CAL + sizeof(u32))
 		return 0;
 	steps = FIELD_GET(MCTC_CAL_STEPS, mctc_read(mctc, MCTC_CAL));
 	if (!steps)
 		return 0;
-	if (!is_power_of_2(steps) || steps > MCTC_MAX_STEPS ||
+	if ((steps != 4 && steps != 8) ||
 	    size < MCTC_CAL_COUNT(steps) ||
 	    (u64)mctc->freq * MCTC_PERIOD_PS != (u64)steps * PSEC_PER_SEC)
 		return dev_err_probe(dev, -EINVAL, "invalid CAL geometry (%u steps)\n", steps);
@@ -1909,7 +1908,7 @@ static int mctc_probe(struct platform_device *pdev)
 	mctc_write(mctc, MCTC_CLEAR, MCTC_CLEAR_ALL);
 
 	/* One burst per channel before anyone can enable timestamping. */
-	if (mctc->steps) {
+	if (mctc->channels) {
 		unsigned int ch;
 
 		for (ch = 0; ch < mctc->nch; ch++) {
@@ -1984,7 +1983,7 @@ static int mctc_probe(struct platform_device *pdev)
 	if (mctc->has_pout)
 		dev_info(dev, "one periodic output\n");
 	platform_set_drvdata(pdev, mctc);
-	if (mctc->steps)
+	if (mctc->channels)
 		return devm_device_add_group(dev, &mctc->cal_group);
 
 	return 0;
