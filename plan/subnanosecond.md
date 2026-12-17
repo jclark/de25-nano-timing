@@ -16,11 +16,20 @@ is a signed correction in units of 2⁻³² ns to add to the rounded timestamp.
 For example, an event at 100.625 ns is reported as 101 ns with a correction
 of −375 ps.
 
-The MCTC driver still needs to advertise `PTP_TIMESTAMP_FRAC` in
-`supported_extts_flags` and set `ptp_clock_event.timestamp_frac` on every
-external timestamp. Compute the correction after bin calibration, any future
-skew correction and the PHC rate adjustment. Readers that ignore the
-fraction continue to see the same rounded nanoseconds.
+The same MCTC driver source must build against kernels with and without
+the patch. Use `#ifdef PTP_TIMESTAMP_FRAC` to detect support in the target
+kernel headers.
+
+- With the flag defined, advertise it in `supported_extts_flags` and set
+  `ptp_clock_event.timestamp_frac` on every external timestamp.
+- Without it, keep reporting whole nanoseconds and omit all references to
+  the new event field.
+
+Share the timestamp calculation between both builds. Apply bin calibration,
+any future skew correction and the PHC rate adjustment before rounding.
+Build against both kernels and check that the same inputs give identical
+whole nanoseconds. On the patched kernel, also check that adding the signed
+fraction recovers the value before rounding.
 
 ## Sampling experiments
 
