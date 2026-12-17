@@ -63,6 +63,7 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/kstrtox.h>
 #include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -114,7 +115,6 @@
 #define MCTC_CAL_DONE		BIT(10)
 #define MCTC_CAL_BINS		GENMASK(19, 16)
 #define MCTC_BINS		4
-#define MCTC_PERIOD_PS		2500
 #define MCTC_MIN_EDGES		4096
 
 #define MCTC_ID_MAGIC		0x4d435443	/* "MCTC" */
@@ -193,6 +193,8 @@
  * and one step of mult is 0.37 ppb.
  */
 #define MCTC_SHIFT		32
+#define MCTC_NS_Q32		(1LL << MCTC_SHIFT)
+#define MCTC_PERIOD_Q32		(5 * MCTC_NS_Q32 / 2)	/* 2.5 ns */
 
 /* XGMAC registers used for the SMTG hub (see dwxgmac2.h, stmmac_mdio.c). */
 #define XGMAC_VERSION		0x110
@@ -234,7 +236,7 @@ struct mctc_hub {
 
 struct mctc_channel {
 	struct device_attribute attr;
-	u16 bin_center_ps[MCTC_BINS];	/* bin centers from the start of the period */
+	s64 bin_center_q32[MCTC_BINS];	/* ns from the start of the period */
 };
 
 struct mctc {
@@ -437,8 +439,8 @@ static u64 mctc_event_ns(struct mctc *mctc, unsigned int ch, u64 cyc)
 	else
 		frac = -(s64)lower_32_bits((mctc->anchor_cyc - cyc) * mctc->mult);
 
-	offset = mctc->channels[ch].bin_center_ps[bin] * mctc->mult * MCTC_BINS;
-	frac += div_u64(offset, MCTC_PERIOD_PS);
+	offset = mctc->channels[ch].bin_center_q32[bin];
+	frac += mul_u64_u64_div_u64(offset, mctc->mult, mctc->base_mult);
 	return ns + ((frac + (1LL << (MCTC_SHIFT - 1))) >> MCTC_SHIFT);
 }
 
@@ -1636,9 +1638,9 @@ static void mctc_check_stop(void *data)
 
 /*
  * Each count measures a bin width. Calculate the centers from the cumulative
- * counts, keeping the half bin until the final rounding to picoseconds.
+ * counts, rounding to the nearest unit of 2^-32 ns.
  */
-static int mctc_bin_centers(u16 *ps, const u32 *counts)
+static int mctc_bin_centers(s64 *centers, const u32 *counts)
 {
 	unsigned int k;
 	u32 total = 0, sum = 0;
@@ -1652,10 +1654,10 @@ static int mctc_bin_centers(u16 *ps, const u32 *counts)
 		return -EIO;
 
 	for (k = 0; k < MCTC_BINS; k++) {
-		u64 num = (u64)(2 * sum + counts[k]) * MCTC_PERIOD_PS;
+		u64 num = (u64)(2 * sum + counts[k]) * MCTC_PERIOD_Q32;
 
-		ps[k] = DIV_ROUND_CLOSEST_ULL(num, 2 * total);
-		if (ps[k] >= MCTC_PERIOD_PS || (k && ps[k] <= ps[k - 1]))
+		centers[k] = DIV_ROUND_CLOSEST_ULL(num, 2 * total);
+		if (centers[k] >= MCTC_PERIOD_Q32 || (k && centers[k] <= centers[k - 1]))
 			return -EIO;
 		sum += counts[k];
 	}
@@ -1666,7 +1668,7 @@ static int mctc_bin_centers(u16 *ps, const u32 *counts)
 static int mctc_calibrate_bins(struct mctc *mctc, unsigned int ch, bool probing)
 {
 	u32 counts[MCTC_BINS], st;
-	u16 ps[MCTC_BINS];
+	s64 centers[MCTC_BINS];
 	unsigned int k;
 	int ret;
 
@@ -1692,7 +1694,7 @@ static int mctc_calibrate_bins(struct mctc *mctc, unsigned int ch, bool probing)
 	if (!ret) {
 		for (k = 0; k < MCTC_BINS; k++)
 			counts[k] = mctc_read(mctc, MCTC_CAL_COUNT(k));
-		ret = mctc_bin_centers(ps, counts);
+		ret = mctc_bin_centers(centers, counts);
 	}
 
 	guard(spinlock_irqsave)(&mctc->lock);
@@ -1700,36 +1702,86 @@ static int mctc_calibrate_bins(struct mctc *mctc, unsigned int ch, bool probing)
 	if ((!probing && !mctc->ready) || mctc_failed(mctc))
 		return -EIO;
 	if (!ret)
-		memcpy(mctc->channels[ch].bin_center_ps, ps, sizeof(ps));
+		memcpy(mctc->channels[ch].bin_center_q32, centers, sizeof(centers));
 	return ret;
 }
 
-/* Exactly one increasing row of unsigned decimal picoseconds. */
-static int mctc_parse_bin_centers(u16 *ps, const char *buf, size_t len)
+/* Ten decimal places suffice to round-trip every Q32 fraction. */
+#define MCTC_DECIMALS		10
+#define MCTC_SCALE		10000000000ULL
+
+static s64 mctc_decimal_to_q32(s64 decimal)
 {
-	const char *end = buf + len;
+	u64 mag = decimal < 0 ? -(u64)decimal : decimal;
+	s64 q32 = mul_u64_add_u64_div_u64(mag, MCTC_NS_Q32, MCTC_SCALE / 2, MCTC_SCALE);
+
+	return decimal < 0 ? -q32 : q32;
+}
+
+/* Parse one signed decimal in ns. Require digits on both sides of the point. */
+static int mctc_parse_ns(const char **pos, s64 *value)
+{
+	const char *start = *pos, *p = start, *frac;
+	char token[24];
+	s64 decimal;
+
+	if (*p == '+' || *p == '-')
+		p++;
+	if (!isdigit(*p))
+		return -EINVAL;
+	while (isdigit(*p))
+		p++;
+	if (*p++ != '.')
+		return -EINVAL;
+	frac = p;
+	while (isdigit(*p))
+		p++;
+	if (p == frac || p - frac > MCTC_DECIMALS || p - start >= sizeof(token))
+		return -EINVAL;
+	memcpy(token, start, p - start);
+	token[p - start] = '\0';
+	if (kstrtodec64(token, MCTC_DECIMALS, &decimal))
+		return -EINVAL;
+	*value = mctc_decimal_to_q32(decimal);
+	*pos = p;
+	return 0;
+}
+
+static int mctc_parse_bin_centers(s64 *centers, const char *buf)
+{
 	unsigned int k;
 
-	if (len && end[-1] == '\n')
-		end--;
 	for (k = 0; k < MCTC_BINS; k++) {
-		unsigned int v = 0;
-
-		if (k)
-			while (buf < end && (*buf == ' ' || *buf == '\t'))
-				buf++;
-		if (buf == end || !isdigit(*buf))
-			return -EINVAL;
-		do {
-			v = v * 10 + *buf++ - '0';
-			if (v >= MCTC_PERIOD_PS)
+		if (k) {
+			if (*buf != ' ' && *buf != '\t')
 				return -EINVAL;
-		} while (buf < end && isdigit(*buf));
-		if (k && v <= ps[k - 1])
+			buf += strspn(buf, " \t");
+		}
+		if (*buf == '-' || mctc_parse_ns(&buf, &centers[k]) ||
+		    centers[k] >= MCTC_PERIOD_Q32 || (k && centers[k] <= centers[k - 1]))
 			return -EINVAL;
-		ps[k] = v;
 	}
-	return buf == end ? 0 : -EINVAL;
+	return sysfs_streq(buf, "") ? 0 : -EINVAL;
+}
+
+static int mctc_emit_ns(char *buf, int at, s64 value)
+{
+	u64 mag = value < 0 ? -(u64)value : value;
+	u64 decimal, ns, frac;
+	int len;
+
+	/* Prefer the shorter spelling when it gives the same binary value. */
+	decimal = mul_u64_add_u64_div_u64(mag, MCTC_SCALE / 10, MCTC_NS_Q32 / 2,
+					   MCTC_NS_Q32) * 10;
+	if (mctc_decimal_to_q32(decimal) != mag)
+		decimal = mul_u64_add_u64_div_u64(mag, MCTC_SCALE, MCTC_NS_Q32 / 2,
+						   MCTC_NS_Q32);
+	ns = div64_u64_rem(decimal, MCTC_SCALE, &frac);
+	len = sysfs_emit_at(buf, at, "%s%llu.%0*llu", value < 0 ? "-" : "",
+			    ns, MCTC_DECIMALS, frac);
+	while (len > 1 && buf[at + len - 1] == '0' && buf[at + len - 2] != '.')
+		len--;
+	return len;
 }
 
 static ssize_t bin_centers_show(struct device *dev, struct device_attribute *attr,
@@ -1737,13 +1789,16 @@ static ssize_t bin_centers_show(struct device *dev, struct device_attribute *att
 {
 	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
 	struct mctc *mctc = dev_get_drvdata(dev);
+	s64 centers[MCTC_BINS];
 	unsigned int k;
 	int len = 0;
 
-	guard(spinlock_irqsave)(&mctc->lock);
-	for (k = 0; k < MCTC_BINS; k++)
-		len += sysfs_emit_at(buf, len, "%u%c", chan->bin_center_ps[k],
-				     k + 1 == MCTC_BINS ? '\n' : ' ');
+	scoped_guard(spinlock_irqsave, &mctc->lock)
+		memcpy(centers, chan->bin_center_q32, sizeof(centers));
+	for (k = 0; k < MCTC_BINS; k++) {
+		len += mctc_emit_ns(buf, len, centers[k]);
+		len += sysfs_emit_at(buf, len, "%c", k + 1 == MCTC_BINS ? '\n' : ' ');
+	}
 	return len;
 }
 
@@ -1753,7 +1808,7 @@ static ssize_t bin_centers_store(struct device *dev, struct device_attribute *at
 	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
 	struct mctc *mctc = dev_get_drvdata(dev);
 	unsigned int ch = chan - mctc->channels;
-	u16 ps[MCTC_BINS];
+	s64 centers[MCTC_BINS];
 	int ret;
 
 	if (memchr(buf, '\0', len))
@@ -1765,13 +1820,13 @@ static ssize_t bin_centers_store(struct device *dev, struct device_attribute *at
 		return len;
 	}
 
-	ret = mctc_parse_bin_centers(ps, buf, len);
+	ret = mctc_parse_bin_centers(centers, buf);
 	if (ret)
 		return ret;
 	guard(spinlock_irqsave)(&mctc->lock);
 	if (mctc->calibrating_bins & BIT(ch))
 		return -EBUSY;
-	memcpy(chan->bin_center_ps, ps, sizeof(ps));
+	memcpy(chan->bin_center_q32, centers, sizeof(centers));
 	return len;
 }
 
@@ -1788,7 +1843,7 @@ static int mctc_bins_init(struct mctc *mctc, resource_size_t size)
 		return 0;
 	/* The event delay and periodic output grid assume four bins per clock. */
 	if (nbins != MCTC_BINS || size < MCTC_CAL_COUNT(MCTC_BINS) ||
-	    (u64)mctc->freq * MCTC_PERIOD_PS != MCTC_BINS * PSEC_PER_SEC)
+	    mctc->freq != MCTC_BINS * 400000000U)
 		return dev_err_probe(dev, -EINVAL, "invalid CAL geometry (%u bins)\n", nbins);
 
 	mctc->channels = devm_kcalloc(dev, mctc->nch, sizeof(*mctc->channels), GFP_KERNEL);
@@ -1801,8 +1856,7 @@ static int mctc_bins_init(struct mctc *mctc, resource_size_t size)
 		struct device_attribute *attr = &chan->attr;
 
 		for (k = 0; k < MCTC_BINS; k++)
-			chan->bin_center_ps[k] =
-				DIV_ROUND_CLOSEST((2 * k + 1) * MCTC_PERIOD_PS, 2 * MCTC_BINS);
+			chan->bin_center_q32[k] = (2 * k + 1) * MCTC_PERIOD_Q32 / (2 * MCTC_BINS);
 		sysfs_attr_init(&attr->attr);
 		attr->attr.name = devm_kasprintf(dev, GFP_KERNEL, "channel%u", ch);
 		if (!attr->attr.name)

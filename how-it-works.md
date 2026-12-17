@@ -81,9 +81,9 @@ A difference in that delay between two inputs contributes to **skew**.
 ### Bin calibration
 
 The driver uses one table per channel to correct for unequal bin widths.
-The table in `bin_centers/channelN` gives the centre of each bin in whole picoseconds from the start of the 2500 ps period.
+The table in `bin_centers/channelN` gives the centre of each bin in decimal nanoseconds from the start of the 2.5 ns period.
 Once the counter clock has locked, the driver measures each channel in turn before registering the PTP clock.
-If a burst fails, the driver warns and keeps the centres of four equal bins (`313 938 1563 2188`) for that channel.
+If a burst fails, the driver warns and keeps the centres of four equal bins (`0.3125 0.9375 1.5625 2.1875`) for that channel.
 Loss of the counter clock still prevents registration.
 After that first pass the driver measures a channel only on request.
 Cores without the bin calibration registers retain their original timestamp conversion.
@@ -102,7 +102,8 @@ The FPGA counts them for 65536 system clocks (655.36 µs), before the channel di
 It allows time for the samplers to settle at each change of input and stops the oscillator even if the counter clock stops.
 The driver rejects a failed burst, fewer than 4096 edges in total, an empty bin or centres that cannot be represented in order.
 A failure leaves the old table in place.
-For a bin containing `n` of `N` edges, with `s` edges in all preceding bins, its centre is `2500 × (s + n/2) / N` ps, rounded once.
+For a bin containing `n` of `N` edges, with `s` edges in all preceding bins, its centre is `2.5 × (s + n/2) / N` ns.
+The driver stores the result as a signed 64-bit integer in units of 2⁻³² ns. Ten decimal places suffice to recover every stored value on writeback.
 
 For both rising and falling events the driver replaces the nominal position within the period with this centre.
 It applies the clock's current rate to the whole interval, including the fraction, then rounds to the nearest nanosecond for Linux PTP.

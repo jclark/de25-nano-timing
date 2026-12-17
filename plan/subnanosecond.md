@@ -1,7 +1,7 @@
 # Sub-nanosecond timing
 
 Four-phase capture has a nominal resolution of 625 ps. The driver already
-uses [calibrated bin centres](calibration.md#bin-calibration) in picoseconds.
+stores [calibrated bin centres](calibration.md#bin-calibration) in units of 2⁻³² ns.
 It rounds each external timestamp to whole nanoseconds for Linux PTP.
 For a time interval counter, we would like to subtract two timestamps before
 rounding. [Skew calibration](calibration.md#skew-calibration) needs the same
@@ -9,9 +9,10 @@ precision internally and should work on a stock kernel.
 
 ## Linux's PTP core
 
-One proposal is to extend the external timestamp interface with a request
-flag. Keep `sec` and `nsec` rounded to the nearest nanosecond and carry a
-**signed correction** in the `reserved` field of `struct ptp_clock_time`.
+The [fractional external timestamp proposal](ptp-extts-frac.md) adds
+`PTP_EXTTS_FRAC` to `PTP_EXTTS_REQUEST2`. A successful request guarantees
+that `reserved` in `struct ptp_clock_time` carries a **signed correction**
+in units of 2⁻³² ns relative to `sec` and `nsec` rounded to the nearest nanosecond.
 A reader that understands the extension adds the correction to the rounded
 timestamp. For example, an event at 100.625 ns would be reported as 101 ns
 with a correction of −375 ps.
@@ -20,8 +21,8 @@ Enabling external timestamps affects the channel. Other readers may receive
 the same events. Truncating to whole nanoseconds would bias those readers
 early by about half a nanosecond for uniformly distributed fractions.
 Rounding preserves their current timestamps, including a carry into the next
-second. The correction's encoding and how the kernel signals its presence
-remain open. The kernel's internal event would also need to carry the correction.
+second. A supporting driver supplies the correction on every external
+timestamp. Existing drivers need no changes.
 
 Background: the uapi header already says the field "is included for sub-nanosecond
 resolution, should the demand for this ever appear". It came with Richard Cochran's first

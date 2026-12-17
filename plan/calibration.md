@@ -2,8 +2,8 @@
 
 | What is being calibrated? | What is measured? | Status |
 |---|---|---|
-| [Bins within one channel](#bin-calibration) | Four bin centres in picoseconds within a 2500 ps counter period | Implemented |
-| [Skew between inputs](#skew-calibration) | The relative delay of each input in picoseconds against a reference input | Planned |
+| [Bins within one channel](#bin-calibration) | Four bin centres within a 2.5 ns counter period | Implemented |
+| [Skew between inputs](#skew-calibration) | Each input's delay in nanoseconds relative to a reference input | Planned |
 
 ## Bin calibration
 
@@ -11,7 +11,8 @@ The driver [calibrates all channels](../install.md#bin-calibration) once at load
 An idle channel can be recalibrated before a sensitive measurement.
 The FPGA switches a ring oscillator onto the channel and counts rising edges
 in each bin. The driver derives the centres from the measured widths and
-stores the same four values it exposes in `bin_centers/channelN`.
+stores the centres in units of 2⁻³² ns. The sysfs file `bin_centers/channelN`
+reads and writes four decimal numbers in nanoseconds.
 See [how it works](../how-it-works.md#bin-calibration) and the
 [reason for calibrating once](../NOTES.md#temperature-sensitivity-of-bin-centres).
 
@@ -34,11 +35,19 @@ recalibrating the bins leaves the skew correction intact.
 
 ### Applying the correction
 
-Use the calibrated bin centre to timestamp each edge. Subtract the input's
-skew in the driver while the timestamp still has fractional precision, then
-round once to whole nanoseconds for Linux PTP. The existing PTP interface
-can deliver the corrected timestamp. Measuring skew also needs the fractional
-values, since rounding two timestamps before subtracting loses information.
+Add a writable `skew/channelN` file for each of the 21 channels on the same
+platform device as `bin_centers/channelN`. Each file holds one signed decimal
+number in nanoseconds, with a decimal point, for example `-1.375`. Reuse the
+bin centre conversion routines and store the result in units of 2⁻³² ns.
+Default to `0.0` at driver load. User space can save and restore the values
+for a particular board, FPGA image and signal path.
+
+Subtract the skew from the bin centre before applying the PHC rate adjustment.
+For example, a skew of `1.375` moves the timestamp 1.375 ns earlier at the
+nominal rate. The corrected offset can fall outside the 2.5 ns period.
+Keep the signed offset through the conversion and round only the final timestamp
+to whole nanoseconds for Linux PTP. Applying the correction works on a stock
+kernel.
 
 ### Measuring skew
 
@@ -56,9 +65,12 @@ Two possible ways to deliver a common edge are worth comparing.
 In either case, check that the edges cover the sampling phases. Include the
 timing board in the signal path if the correction is to include its traces.
 Check whether the measured skew can be reused across boards or FPGA builds.
-The choice of measurement method and the interface for collecting differences
-and supplying corrections to the driver remain open. The method should work
-with an unmodified Linux PTP core.
+Compute paired differences before rounding to whole nanoseconds. SatPulseLab
+could use [fractional external timestamps](ptp-extts-frac.md) and record
+timestamps in JSONL as decimal seconds. Convert the mean difference to
+nanoseconds for sysfs. With the reference skew set to zero, add the measured
+residual to any skew already applied to the input under test.
+How to collect fractional differences on a stock kernel remains open.
 
 ## Other delays
 
