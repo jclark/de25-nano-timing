@@ -4,43 +4,23 @@ Four-phase capture has a nominal resolution of 625 ps. The driver already
 stores [calibrated bin centres](calibration.md#bin-calibration) in units of 2⁻³² ns.
 It rounds each external timestamp to whole nanoseconds for Linux PTP.
 For a time interval counter, we would like to subtract two timestamps before
-rounding. [Skew calibration](calibration.md#skew-calibration) needs the same
-precision internally and should work on a stock kernel.
+rounding. Measuring [input skew](calibration.md#skew-calibration) needs the
+same precision. Applying a known skew correction can work on a stock kernel.
 
-## Linux's PTP core
+## Fractional external timestamps
 
-The [fractional external timestamp proposal](ptp-extts-frac.md) adds
-`PTP_EXTTS_FRAC` to `PTP_EXTTS_REQUEST2`. A successful request guarantees
-that `reserved` in `struct ptp_clock_time` carries a **signed correction**
-in units of 2⁻³² ns relative to `sec` and `nsec` rounded to the nearest nanosecond.
-A reader that understands the extension adds the correction to the rounded
-timestamp. For example, an event at 100.625 ns would be reported as 101 ns
-with a correction of −375 ps.
+The [Linux PTP core patch](https://github.com/jclark/linux/commit/23169f571cbec129255518d07ab93bf2ffd55608)
+on `ptp-extts-frac/v7.4` implements `PTP_TIMESTAMP_FRAC` for
+`PTP_EXTTS_REQUEST2`. If the request succeeds, `ptp_extts_event.t.nsec_frac`
+is a signed correction in units of 2⁻³² ns to add to the rounded timestamp.
+For example, an event at 100.625 ns is reported as 101 ns with a correction
+of −375 ps.
 
-Enabling external timestamps affects the channel. Other readers may receive
-the same events. Truncating to whole nanoseconds would bias those readers
-early by about half a nanosecond for uniformly distributed fractions.
-Rounding preserves their current timestamps, including a carry into the next
-second. A supporting driver supplies the correction on every external
-timestamp. Existing drivers need no changes.
-
-Background: the uapi header already says the field "is included for sub-nanosecond
-resolution, should the demand for this ever appear". It came with Richard Cochran's first
-PHC series (2010), and in 2011 he wrote that people from test and measurement had asked
-him for sub-nanosecond time from the kernel. A later discussion of using it for extts is
-remembered but not yet found.
-
-## The driver
-
-Keep the fractional part through the bin lookup, any future skew correction
-and conversion at the adjusted clock rate. The signed correction is the
-difference between that result and the whole nanosecond delivered to PTP.
-
-If an upstream change is impractical, investigate a separate device for
-fractional events or paired differences. A second free-running PHC reporting
-native ticks would need a way to describe its units and keep applications
-from interpreting those ticks as nanoseconds. These are alternatives under
-discussion. The normal PHC continues to use standard PTP units.
+The MCTC driver still needs to advertise `PTP_TIMESTAMP_FRAC` in
+`supported_extts_flags` and set `ptp_clock_event.timestamp_frac` on every
+external timestamp. Compute the correction after bin calibration, any future
+skew correction and the PHC rate adjustment. Readers that ignore the
+fraction continue to see the same rounded nanoseconds.
 
 ## Sampling experiments
 

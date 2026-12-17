@@ -66,7 +66,7 @@ In either case, check that the edges cover the sampling phases. Include the
 timing board in the signal path if the correction is to include its traces.
 Check whether the measured skew can be reused across boards or FPGA builds.
 Compute paired differences before rounding to whole nanoseconds. SatPulseLab
-could use [fractional external timestamps](ptp-extts-frac.md) and record
+could use [fractional external timestamps](subnanosecond.md#fractional-external-timestamps) and record
 timestamps in JSONL as decimal seconds. Convert the mean difference to
 nanoseconds for sysfs. With the reference skew set to zero, add the measured
 residual to any skew already applied to the input under test.
