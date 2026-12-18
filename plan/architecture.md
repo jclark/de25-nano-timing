@@ -14,7 +14,7 @@ Another FPGA should be able to implement the interface and use the same driver.
 
 ## Start here
 
-Review the [version 1.0 register specification](../interface.md) before
+Review the [version 0.1 register specification](../interface.md) before
 changing the prototype. The [external timestamp design](external-timestamps.md) traces
 an edge through the FPGA and driver, works through four unequal bins and
 eight equal bins, and gives the first [Lean model](../fpga/lean/TsSpec/Event.lean)

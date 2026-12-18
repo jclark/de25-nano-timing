@@ -146,7 +146,7 @@ It fails on any error, warning or unfinished proof.
 
 - `TsSpec/Edge.lean` proves that for every input, the four samples in a period produce one timestamp per rising edge accurate to the quarter period, and are off by at most one quarter (never dropping or duplicating an edge) when the sample closest to the edge goes the wrong way; and, for one period, the same for a falling edge.
 - `TsSpec/Event.lean` models the [proposed event reads](plan/external-timestamps.md#first-proof-and-review). It proves that a single reader retrieves complete entries in FIFO order even with insertions between reads, assuming continued service without CLEAR or reset.
-- `TsSpec/Registers.lean` checks that the [draft v1.0 registers](interface.md#access-and-discovery) occupy distinct aligned words within 256 bytes and proves that encoding and decoding a legal EVT header preserves its channel, edge and bin.
+- `TsSpec/Registers.lean` checks that the [draft v0.1 registers](interface.md#access-and-discovery) occupy distinct aligned words within 256 bytes and proves that encoding and decoding a legal EVT header preserves its channel, edge and bin.
 - `TsSpec/Window.lean` proves the band of frequencies `tsclk` accepts as 10 MHz and that its edge counter cannot overflow.
 - `TsSpec/Target.lean` proves the driver's conversion of a periodic output edge time into a hardware target: the result lies on the 2.5 ns grid, is within half a grid step of the exact count, and never moves earlier for a later time.
 

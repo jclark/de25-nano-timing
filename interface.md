@@ -1,4 +1,4 @@
-# Multi-channel timestamping clock register interface, version 1.0
+# Multi-channel timestamping clock register interface, version 0.1
 
 Draft for implementers. The [current prototype](how-it-works.md#register-map)
 uses a different ID and different units. Neither generation of driver may
@@ -41,7 +41,7 @@ of a register without read side effects, such as STATUS, before relying
 on its completion. Serialise access to each multiword operation and
 each index and its data. One owner controls the device.
 
-Write zero to reserved bits. In 1.0 reserved bits and unused offsets
+Write zero to reserved bits. In 0.1 reserved bits and unused offsets
 read zero and ignore writes. Read-only registers ignore writes.
 Write-only registers read zero. Absent optional blocks read zero and
 ignore writes. A channel mask uses bit n for channel n. Bits for
@@ -72,7 +72,7 @@ nonexistent channels read zero and ignore writes.
 | 6C | PEROUT | RW | Output control and status |
 | 70, 74 | TARGET_LO, TARGET_HI | RW | Output target, low word first |
 | 78, 7C | WIDTH_LO, WIDTH_HI | RW | Pulse width, low word first |
-| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00010000 |
+| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000001 |
 | 84 | IDLE | R | Mask of channels acknowledged disabled |
 | 88 | UNCERTAIN | R | Mask of channels whose missed counts may be incomplete |
 | 8C | CHSEL | RW | 4:0 channel for CHINFO and DIV |
@@ -82,6 +82,7 @@ nonexistent channels read zero and ignore writes.
 | 9C | CALBIN | RW | 15:0 bin for CAL_COUNT |
 | A0 | CAL_COUNT | R | Number of calibration edges in the selected bin |
 
+MCT1 identifies the register family. VERSION gives the interface version.
 Check the mapping covers 256 bytes, then read ID and VERSION in order.
 Reject a short mapping, unknown ID or unsupported major version before
 writing anything. A minor revision may add optional

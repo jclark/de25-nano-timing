@@ -1,7 +1,7 @@
 import TsSpec.Event
 
 /-!
-# Proposed MCTC 1.0 layout (interface.md)
+# Proposed MCTC 0.1 layout (interface.md)
 
 Byte offsets and access modes. The driver must still check the channel
 and bin against the device description before using an event.

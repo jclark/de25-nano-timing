@@ -13,7 +13,7 @@ and calibration data without knowing how a channel samples its input.
 
 ## Where it stands
 
-The [version 1.0 draft](../interface.md) keeps the 256-byte register
+The [version 0.1 draft](../interface.md) keeps the 256-byte register
 space and the three reads per event. Indexed channel and histogram
 access lets a TDC have more bins than would fit in a direct register
 array. A distinct ID prevents a prototype driver from misreading ticks.
