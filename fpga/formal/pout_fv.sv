@@ -143,10 +143,14 @@ module pout_fv (
     // The clock before: a pulse counted, a write of 1 to PEND, and the registers.
     wire  tog_s = (dut.u_perout.pfr_s != dut.u_perout.pfr_d);
     wire  clr_w = write && address == 8'h6c && writedata[6];
+    logic refused_d = 0, fired_d = 0;
     logic locked_d = 0, disable_d = 0;
     logic spast = 1'b0, tog_sd = 1'b0, clr_d = 1'b0, rst_d = 1'b0;
     logic ppend_d = 1'b0, pen_sd = 1'b0, pie_d = 1'b0, parm_pd = 1'b0, irq_w = 1'b0, emp_d = 1'b0;
     always_ff @(posedge clk_s) begin
+        refused_d <= write && address == 8'h6c && !writedata[6] && &writedata[1:0] &&
+                     (!dut.u_perout.p_idle || !dut.lock_m[1] || dut.clk_busy);
+        fired_d <= dut.u_perout.pfired;
         locked_d <= dut.lock_m[1];
         disable_d <= write && address == 8'h6c && !writedata[6] && !writedata[1];
         spast   <= 1'b1;
@@ -157,6 +161,10 @@ module pout_fv (
         emp_d   <= dut.empty;
         irq_w   <= dut.irq_en && (!dut.empty || (dut.u_perout.pie && dut.u_perout.ppend));
         if (spast) begin
+            if (refused_d && rst_d) begin
+                Refused_ie: assert (dut.u_perout.pie == pie_d);
+                Refused_fired: assert (dut.u_perout.pfired == (fired_d || tog_sd));
+            end
             if (dut.u_perout.ppend && !ppend_d) P1_only: assert (tog_sd);
             if (tog_sd && pen_sd && rst_d && locked_d && !busy_d && !disable_d) P2_set: assert (dut.u_perout.ppend);
             if (clr_d && !tog_sd) P3_clear: assert (!dut.u_perout.ppend);

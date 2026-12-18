@@ -36,8 +36,8 @@ def Output.command (p : Output) (w : Word) (ready : Bool) : Output :=
   else
     let en := w.getLsbD 1 && ready
     let q := {p with en, ie := w.getLsbD 5, pend := en && p.pend, level := en && p.level}
-    if en && w.getLsbD 0 then
-      if p.phase == .idle then {q with phase := .armed, fired := false} else q
+    if w.getLsbD 1 && w.getLsbD 0 then
+      if ready && p.phase == .idle then {q with phase := .armed, fired := false} else p
     else {q with phase := if p.phase == .armed then .cancelling else p.phase}
 
 /-- A start crossing back may win the race with cancellation. Once it

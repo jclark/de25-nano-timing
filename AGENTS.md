@@ -8,6 +8,9 @@ must approve (anything that writes the flash, shutting down or restarting the bo
 
 ## Changing the repository
 
+- For new hardware behaviour, implement the Lean model and its properties
+  first. Derive the SystemVerilog from that design, then check the RTL
+  against the model. Keep sampler-specific details behind the sampler interface.
 - No names of private machines, addresses, accounts or passwords, in files or in commit
   messages.
 - Commit messages: a short subject and, for anything of substance, a body saying what

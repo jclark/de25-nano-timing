@@ -1,0 +1,192 @@
+"""Check one transition and all output bits of each elaborated module."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from netlist import Netlist
+from integrated import integrated, bindings
+from fabric import boundary, children, fabric
+
+lean = Path(__file__).resolve().parents[1]
+work = lean.parent / 'work/micro'
+work.mkdir(exist_ok=True, parents=True)
+os.chdir(lean)
+os.environ['PATH'] = str(Path.home() / '.elan/bin') + ':' + os.environ['PATH']
+
+jobs = {'Fabric': fabric}
+jobs['Snapshot'] = dict(
+    top='ts_snapshot',
+    inputs=dict(rst_s_n='i.resetN', clk_busy='i.switching', clear='i.clear',
+                rd_now='i.read', tick='i.tick'),
+    registers=dict(snap_req_s='s.request', snap_m1='s.toFast.first', snap_f='s.toFast.last',
+                   now_f='s.sample', snap_ack_f='s.ack', snap_ack_m1='s.toSys.first',
+                   snap_ack_s='s.toSys.last', snap_busy='s.busy', now_w='s.elapsed',
+                   now_s='s.high', now_bad='s.failed'),
+    outputs=dict(avs_waitrequest='stall s i', now_bad='s.failed', now_hi='s.high',
+                 now_lo='low s'),
+    unfold='step, Sync.push, expired, done, stall, low')
+
+
+jobs['Ring'] = dict(
+    top='ts_fifo', params='-G NCH=2 -G FIFO_AW=1', clocks={'clk_s': 'e.sys'},
+    inputs=dict(rst_s_n='i.resetN', clear='i.clear', clk_busy='i.busy', resync='i.resync',
+                rd_evt='i.pop', req_s='i.request', edg_f='i.falling', miss='i.miss', ts_f='i.payload'),
+    registers={'fifo_mem[0]': 's.left', 'fifo_mem[1]': 's.right', 'wp': 's.wp',
+               'rp': 's.rp', 'ack_s': 's.ack', 'first': 's.first', 'missed': 's.missed',
+               'evt_ts': 's.latch'},
+    outputs=dict(ack_s='s.ack', missed='s.missed', level='level s', empty='empty s',
+                 evt='header s', evt_ts='s.latch'),
+    unfold='step, count, store, incoming, put, winner, head, empty, level, header, pending')
+
+jobs['Capture'] = dict(
+    top='ts_capture', params='-G PRE=1',
+    inputs=dict(rst_s_n='i.resetN', en_s='i.rising', fall_s='i.falling', ack_s='i.ack',
+                hit='i.hit', falling='i.fall', div_s='i.divisor', tick='i.tick', bin='i.bin'),
+    registers={
+        'en_m1': 's.rising.first', 'en_f': 's.rising.last', 'fall_m1': 's.falling.first',
+        'fall_f': 's.falling.last', 'ack_m1': 's.ack.first', 'ack_f': 's.ack.last',
+        'req_f': 's.request', 'req_m1': 's.wireReq.first', 'req_s': 's.wireReq.last',
+        'ts_f': 's.data', 'edg_f': 's.edge', 'pre_f[0]': 's.remaining',
+        'miss_f[0]': 's.misses', 'gray_f[0]': 's.encoded', 'prev_s[0]': 's.previous',
+        'miss_m1[0]': 's.counts.first', 'miss_m2[0]': 's.counts.last', 'ping_s': 's.ping',
+        'ping_m1': 's.outward.first', 'ping_f': 's.outward.last', 'pong_f': 's.pong',
+        'pong_m1': 's.inward.first', 'pong_s': 's.inward.last', 'disabled_f': 's.disabled',
+        'seen_s': 's.seen', 'idle_s': 's.idle'},
+    outputs=dict(ts_f='s.data', edg_f='s.edge', req_s='s.wireReq.last',
+                 idle='idle s i', miss='delta s'),
+    unfold='step, Sync.push, idle, off, matching, selected, free, binary, gray, delta')
+
+jobs['Calibration'] = dict(
+    top='ts_cal', params='-G NCH=2',
+    inputs=dict(rst_s_n='i.resetN', clk_busy='i.switching', locked='i.locked', start='i.start',
+                cal_wch='i.channel', idle='i.idle', hit='i.hit', falling='i.falling', bin='i.bin'),
+    registers={
+        'cal_busy': 's.busy', 'cal_done': 's.done', 'cal_ch': 's.channel', 'cal_time': 's.age',
+        'cal_mask': 's.mask', 'cal_mux_s': 's.mux', 'cal_run_s': 's.run', 'cal_gate_s': 's.gate',
+        'cal_sel_m1': 's.selectFast.first', 'cal_sel_f': 's.selectFast.last',
+        'cal_gate_m1': 's.gateFast.first', 'cal_gate_f': 's.gateFast.last',
+        'cal_ack_f': 's.ack', 'cal_ack_m1': 's.ackSys.first', 'cal_ack_s': 's.ackSys.last',
+        'cal_inc': 's.increment', 'cal_count': 's.packed',
+        **{f'cal_hit[{k}]': f's.hit {k}' for k in range(4)},
+        **{f'cal_count_f[{k}]': f's.live {k}' for k in range(4)}},
+    outputs=dict(cal_mask='s.mask', cal_mux_s='s.mux', cal_run_s='s.run', cal_busy='s.busy',
+                 cal_done='s.done', cal_ch='s.channel', cal_count='s.packed'),
+    unfold='step, Sync.push, accept, abort, finish, one, State.packed')
+
+jobs['Periodic'] = dict(
+    top='ts_perout', params='-G HAS_PEROUT=1',
+    inputs=dict(rst_s_n='i.resetN', pll_locked='i.pll', locked='i.locked',
+                clk_busy='i.switching', wr_ctrl='i.ctrl', wr_pt_lo='i.targetLo',
+                wr_pt_hi='i.targetHi', wr_pw_lo='i.widthLo', wr_pw_hi='i.widthHi',
+                avs_writedata='i.value', en_mask='i.mask'),
+    registers=dict(pt_s='s.target', pw_s='s.width', pf_s='s.finish', parm_p='s.arm',
+                   pen_s='s.enable', parm_s='s.request', parm_m1='s.toFast.first',
+                   parm_f='s.toFast.last', pen_m1='s.enabled.first', pen_f='s.enabled.last',
+                   pack_m1='s.ack.first', pack_m2='s.ack.last', pack_s='s.back.first',
+                   pack_d='s.back.last', pfire_f='s.started', pfr_m1='s.startSys.first',
+                   pfr_s='s.startSys.last', pfr_d='s.seen', pcount='s.count', pfired='s.fired',
+                   ppend='s.pend', pie='s.ie', cnt_p='s.ahead', eqr='s.riseEq', eqf='s.fallEq',
+                   rise_hit='s.riseHit', fall_hit='s.fallHit', pdone_f='s.consumed',
+                   pf_f='s.deadline', pout_r='s.pin', plv_f='s.copy',
+                   plv_m1='s.level.first', plv_s='s.level.last'),
+    outputs=dict(pt_s='s.target', pw_s='s.width', status='status s',
+                 pending='s.ie && s.pend', pout='s.pin'),
+    unfold='step, Sync.push, fire, reported, idle, program, lanes, status')
+
+jobs['Reference'] = dict(
+    top='tsclk', clocks={'clk50': ('e.fall', 'e.rise')},
+    inputs=dict(rst_n='i.resetN', ref_in='i.pins', ts_locked='i.locked', ts_sel='i.selection',
+                ts_req='i.request'),
+    registers={'rs': 's.release', 'd5': 's.divider', 'r10p': 's.high', 'r10n': 's.delayed',
+               'm1': 's.pins.first', 'm2': 's.pins.last', 'm3': 's.previous', 'gate': 's.gate',
+               'gates': 's.gates', 'ok1': 's.good', 'ref_ok': 's.present',
+               'tl': 's.lock', 'rq': 's.requests', 'ts_st': 's.phase', 'ts_t': 's.age',
+               'ts_to': 's.timeout', 'ts_want': 's.want', 'ts_mux': 's.mux',
+               'ts_had': 's.had', 'ts_pll_rst': 's.reset', 'ts_done': 's.done',
+               'ts_fail': 's.failed', 'ts_lost': 's.lost',
+               **{f'cnt[{k}]': f's.count {k}' for k in range(4)}},
+    outputs=dict(ref_ok='s.present', ref_valid='measured s', ts_ref='pin s i',
+                 ts_pll_rst='s.reset', ts_done='s.done', ts_cur='s.mux',
+                 ts_fail='s.failed', ts_lost='s.lost'),
+    unfold='step, Sync.push, inWindow, goodMask, pick, measured, pin, boot, idle, hold, changeMux, acquire, settle')
+
+jobs['Sampler'] = dict(
+    top='ts_fourphase',
+    clocks={'clk_a0': ('e.q2', 'e.q0'), 'clk_a90': ('e.q3', 'e.q1'),
+            'clk_f': 'e.align', 'clk_f90': 'e.quarter'},
+    inputs=dict(sample_in='i.sample', cnt_f='i.counter'),
+    registers={
+        **{f'a{k}': f's.a{k}' for k in range(4)},
+        'u_decode.a0d': 's.p0.first', 'u_decode.a0dd': 's.p0.last',
+        'u_decode.b1': 's.p1.first', 'u_decode.b1d': 's.p1.last',
+        'u_decode.b2': 's.p2.first', 'u_decode.b2d': 's.p2.last',
+        'u_decode.b3': 's.b3', 'u_decode.c3': 's.c3', 'u_decode.last_f': 's.last',
+        'u_decode.v1[0]': 's.window.first', 'u_decode.v2[0]': 's.window.last',
+        'bin': 's.bin', **{f'u_decode.history[{k}]': f's.history {k}' for k in range(5)}},
+    outputs=dict(hit='hit s', falling='s.last', tick='tick s', bin='s.bin'),
+    unfold='step, Sync.push, locate, hit, tick')
+
+
+jobs["Integrated"] = integrated
+
+
+def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None):
+    if clocks is None:
+        clocks = {'clk_s': 'e.sys', 'clk_f': 'e.fast'}
+    net = work / (name + '.json')
+    extra = '../src/ts_decode.sv' if name == 'Sampler' else ''
+    if name in ('Fabric', 'Integrated'):
+        extra = ' '.join(f'../src/{kind}.sv' for kind, _ in children.values())
+    command = (f'read_slang --top {top} {params} ../src/{top}.sv {extra}; '
+               'proc; opt -full; memory_map; opt -full; pmuxtree; dffunmap; opt_clean; '
+               f'write_json "{net}"')
+    subprocess.run(['yosys', '-q', '-m', 'slang', '-p', command], check=True)
+    module = json.loads(net.read_text())['modules'][top]
+    inputs, outputs = inputs.copy(), outputs.copy()
+    if name == 'Fabric':
+        boundary(module, inputs, outputs)
+    elif name == 'Integrated':
+        registers, unfold = bindings(module, jobs)
+    for direction, mapped in [('input', inputs | clocks), ('output', outputs)]:
+        ports = {k for k, v in module['ports'].items() if v['direction'] == direction}
+        if ports != set(mapped):
+            sys.exit(f'{name}: {direction} port mismatch {ports ^ set(mapped)}')
+    rtl = Netlist(module, inputs, registers, clocks)
+    proofs = [f'import TsSpec.Micro.{name}', f'namespace TsSpec.Micro.{name}',
+              'set_option maxRecDepth 4096', 'set_option maxHeartbeats 2000000',
+              'set_option linter.unusedVariables false', 'set_option linter.unusedSimpArgs false']
+    init = 'initial'
+    if name == 'Integrated':
+        init += (', shared, Capture.initial, Calibration.initial, Fabric.initial, '
+                 'Periodic.initial, Ring.initial, Snapshot.initial')
+    proofs.append(rtl.initial(registers, init))
+    for key, value in registers.items():
+        proofs.append(rtl.proof(key, value.replace('s.', '(step s e i).', 1), unfold))
+    for key, value in outputs.items():
+        proofs.append(rtl.proof(key, value, unfold, output=True))
+    proofs.append(f'end TsSpec.Micro.{name}')
+    source = work / (name + '.lean')
+    source.write_text('\n'.join(proofs) + '\n')
+    result = subprocess.run(['lake', 'env', 'lean', '-DwarningAsError=true', source])
+    if result.returncode:
+        sys.exit(f'{top}: Lean rejected {source}')
+    print(f'{top}: {len(rtl.next)} state bits, {len(outputs)} outputs match (including initial state)', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('modules', nargs='*', metavar='MODULE',
+                        help='default is all of ' + ', '.join(jobs))
+    names = parser.parse_args().modules
+    for name in names:
+        if name not in jobs:
+            parser.error(f'unknown module {name!r}, choose from {", ".join(jobs)}')
+    for name in names or jobs:
+        check(name, **jobs[name])
+
+
+if __name__ == '__main__':
+    main()

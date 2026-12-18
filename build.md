@@ -114,6 +114,8 @@ It tests the digital logic with simulated oscillator edges. The routed ring need
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
 Before that, it checks that both edges of 1 us pulses are timestamped.
 It also tests arming while the previous pulse is high, cancellation, targets in the past and disabling the output.
+The recovery bench stops the counter during calibration, retries as soon as lock returns and checks both recovery and a stuck gate acknowledgement.
+It also checks that a refused ARM+EN leaves FIRED and IE intact.
 Make sure `run-ts.sh` passes after any change to `ts.sv`.
 
 To test the clock controller (`tsclk.sv`) together with the timestamper:
@@ -147,6 +149,7 @@ for job in decode event arbiter cal tsclk ts10m pout; do sby -f "$job.sby" || ex
   Covers exercise that worst case, wraparound and a full queue.
 - `cal.sby` proves by induction that bin calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
   It uses the full burst length with two channels and allows any response from the counter side.
+  It checks acceptance even with a previous acknowledgement high and failure if it persists at gate opening.
   Its covers include competing writes, counting while another channel is enabled, reset and loss of lock.
 - `tsclk.sby` proves clock controller properties by unbounded k-induction: the PLL reference mux changes only while the PLL is held in reset (with the required wait before and after), `ts_done` toggles once per request, a successful switch ends on the requested reference with a settled PLL lock, a failed switch stays on the previous reference or falls back to reference 0, the PLL input always matches the mux selection (with reference 0 from the divide-by-5 counter), and a steady input is reported not present.
   Its `bmc` task bounds how long a switch can take, and its `cover` task shows every outcome can happen.
@@ -155,6 +158,7 @@ for job in decode event arbiter cal tsclk ts10m pout; do sby -f "$job.sby" || ex
   The `bmc` task checks the snapshot handshake, `NOW_LO` and `STATUS` for 50 steps.
 - `pout.sby` checks the periodic output across independent clocks, with PLL lock free to drop on any cycle.
   It checks that a pulse rises only on the clock edge that loads the target into the counter (once per arming), falls at `target + width` and cannot stay high, stays low when disabled or unlocked, and leaves the counter side disarmed with every pulse counted once `ARM` and `BUSY` are clear (which is what the driver relies on when cancelling an edge).
+  It checks that a refused arming leaves IE and FIRED unchanged except for a concurrent start report.
   Its `cover` task shows a full pulse, two consecutive pulses, cancellation and other cases can happen.
 
 The integration harnesses use scaled-down parameters. The counter and timestamp fields retain their full widths.
@@ -169,7 +173,7 @@ To check the Lean 4 proofs:
 fpga/lean/check.sh
 ```
 
-This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain`) with no external packages, and runs in a few seconds.
+This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain`) with no external packages.
 It fails on any error, warning or unfinished proof.
 
 - `TsSpec/Edge.lean` proves detection for rising transitions at least four sample intervals apart, and the one-period falling case. Its one-sample error bound needs six intervals between transitions.
@@ -191,8 +195,26 @@ The bus model describes accepted full-word accesses. Hardware transitions
 supply disable acknowledgements, snapshot replies, pulse starts, switch
 outcomes and calibration results. The snapshot model uses a logical request
 number and the 10 µs interface deadline. The proofs describe what the driver
-observes given these transitions. Clock crossing, physical pulse timing and
-completion within hardware time limits need the separate RTL and timing checks.
+observes given these transitions.
+
+### Clocked Lean models and RTL comparison
+
+[TsSpec/Micro](fpga/lean/microarchitecture.md) models individual clock
+edges, synchronisers, queues and timers. It proves selected completion
+bounds. The [composed bus theorem](fpga/lean/microarchitecture.md#the-composed-bus-theorem)
+covers aligned full-word accesses at every offset, stalled reads and idle cycles.
+[Background.lean](fpga/lean/TsSpec/Background.lean) constrains concurrent
+hardware activity. The combined invariant starts at the first system reset edge.
+To check the handwritten proofs and compare initial states, transitions
+and outputs with elaborated SystemVerilog, use Python 3.10 or later and
+Yosys with the slang plugin alongside Lean.
+
+```
+fpga/lean/check-rtl.sh
+```
+
+The [coverage table](fpga/lean/microarchitecture.md#what-the-proofs-cover)
+lists the configurations and assumptions for each module.
 
 ### Comparing implementations
 

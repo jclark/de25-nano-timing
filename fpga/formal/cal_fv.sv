@@ -29,6 +29,8 @@ module cal_fv (
     wire busy = dut.cal_busy;
     wire [16:0] age = dut.u_cal.cal_time;
     wire start = wr && addr[7:2] == 6'h26 && &be[1:0] && data[8];
+    wire eligible = rst_n && !busy && start && dut.lock_m[1] && !dut.clk_busy &&
+                    |(dut.idle & (2'b01 << data[4:0]));
     logic past = 1'b0;
     always_ff @(posedge clk) begin
         past <= 1'b1;
@@ -42,6 +44,10 @@ module cal_fv (
         // With or without acknowledgement, the age cannot wrap or stall.
         Bounded: assert (!busy || age <= dut.u_cal.CAL_FINISH);
         if (past) begin
+            if ($past(eligible)) Accept: assert (busy);
+            if ($past(busy && age == dut.u_cal.CAL_OPEN && dut.u_cal.cal_ack_s))
+                Stale_gate: assert (!busy && !dut.cal_done && !dut.u_cal.cal_gate_s);
+            C_retry: cover (busy && $past(eligible && dut.u_cal.cal_ack_s));
             if (busy && !$past(busy)) begin
                 Accepted: assert ($past(start && rst_n && dut.lock_m[1] && !dut.clk_busy));
                 Idle_input: assert (|($past(dut.idle) & mask));

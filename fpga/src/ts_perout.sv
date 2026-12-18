@@ -106,12 +106,13 @@ module ts_perout #(parameter bit HAS_PEROUT = 0) (
         if (HAS_PEROUT && wr_ctrl) begin
             if (avs_writedata[6]) begin
                 ppend <= 1'b0;
-            end else begin
+            end else if (avs_writedata[1:0] != 2'b11 || (p_idle && locked && !clk_busy)) begin
+                // A refused arming must also preserve FIRED and IE.
                 pen_s <= avs_writedata[1];
                 pie   <= avs_writedata[5];
                 if (avs_writedata[1:0] != 2'b11) begin
                     parm_p <= 1'b0;
-                end else if (p_idle && !clk_busy) begin
+                end else begin
                     parm_p <= 1'b1;
                     pfired <= 1'b0;
                 end

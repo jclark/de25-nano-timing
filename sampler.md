@@ -40,7 +40,10 @@ can limit a build well before the field width does.
 
 ## Trying a different sampler
 
-1. Implement the outputs above. Define the minimum resolvable pulse and
+1. Model the sampler in Lean first. Prove the output alignment and tick
+   correction, then implement the RTL and add its [module comparison](fpga/lean/microarchitecture.md).
+   The four-phase example is [Sampler.lean](fpga/lean/TsSpec/Micro/Sampler.lean).
+   Define the minimum resolvable pulse and
    spacing, what ambiguous samples mean, and when the pipeline has filled.
    For a carry chain, translate raw taps and any bubbles to ordered bins.
    A new sampler may use a different latency. Take the tick from the
@@ -74,6 +77,7 @@ sampler leaves their logic and assumptions intact.
 | `ts10m.sby` | Event handshakes, accounting and divider with arbitrary hits, plus snapshot and switch checks |
 | `cal.sby`, `pout.sby` | Calibration control and periodic output with arbitrary sampler events |
 | `fpga/sim/run-bins.sh` | Register discovery, both edge directions, tick and bin readout, and distinct histogram counts for 1, 5, 8 and 128 bins |
+| Lean `Path.one_round` | Capture to FIFO with arbitrary four-bin hits and enough successful grants |
 | Lean `captured_timestamp` | A selected event with a free slot through arbitration, queuing and a healthy read to a representable calibrated timestamp, given reliable transfer and continued service |
 
 For a new bin count, include it in `tb_bins.sv` and check the resource

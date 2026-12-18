@@ -59,7 +59,7 @@ This is a working prototype, not a release.
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
 | `fpga/sim/` | Verilator simulation testbenches |
 | `fpga/formal/` | SymbiYosys formal verification harnesses |
-| `fpga/lean/` | Lean 4 proofs for edge detection, FIFO reads, frequency window and target calculation |
+| `fpga/lean/` | Lean 4 interface proofs, [clocked models and RTL comparisons](fpga/lean/microarchitecture.md) |
 | `fpga/test-fourphase/`, `fpga/test-refclk/` | Experiments behind the design: sampler placement and using a header pin as a PLL reference |
 | `kernel/driver/` | Linux PTP clock driver (`ptp_jclark_mctc`) |
 | `kernel/binding/` | Device tree binding for the driver |

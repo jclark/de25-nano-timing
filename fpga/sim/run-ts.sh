@@ -15,4 +15,7 @@ fi
 # shellcheck disable=SC2086
 verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -j 0 --Mdir obj_ts \
     --top-module tb_ts tb_ts.sv ../src/ts.sv ../src/ts_*.sv $extra -o tb_ts >/dev/null
+verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -j 4 --Mdir obj_ts \
+    --top-module tb_recovery tb_recovery.sv ../src/ts.sv ../src/ts_*.sv -o tb_recovery >/dev/null
+obj_ts/tb_recovery
 exec obj_ts/tb_ts "$@"

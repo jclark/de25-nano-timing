@@ -68,7 +68,11 @@ module ts_cal #(parameter int NCH = 1, BINS = 4,
                 cal_done <= !cal_ack_s;
                 for (int k = 0; k < BINS; k++) cal_count[k] <= cal_count_f[k];
             end
-            if (clk_busy || !locked || (cal_time == 17'(CAL_CLOSE) && !cal_ack_s)) begin
+            // START is visible immediately, even after an aborted burst.
+            // Allow the previous acknowledgement to drain during settling.
+            // If it is still high, fail before opening a new counting gate.
+            if (clk_busy || !locked || (cal_time == 17'(CAL_OPEN) && cal_ack_s) ||
+                (cal_time == 17'(CAL_CLOSE) && !cal_ack_s)) begin
                 cal_gate_s <= 1'b0;
                 cal_run_s <= 1'b0;
                 cal_mux_s <= '0;
@@ -76,7 +80,7 @@ module ts_cal #(parameter int NCH = 1, BINS = 4,
                 cal_busy <= 1'b0;
                 cal_done <= 1'b0;
             end
-        end else if (start && !clk_busy && locked && !cal_ack_s &&
+        end else if (start && !clk_busy && locked &&
                      |(cal_wmask & idle)) begin
             cal_ch <= cal_wch;
             cal_mask <= cal_wmask;

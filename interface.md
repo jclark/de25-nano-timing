@@ -225,7 +225,10 @@ CAL takes its own channel number, independent of CHSEL. Write START
 and the channel in one word. Accept only when that channel supports
 calibration and is idle, BUSY is clear, the clock is locked and no
 switch is in progress. Ignore other writes. Acceptance records the
-channel, sets BUSY and clears DONE. While BUSY, force both of that
+channel, sets BUSY and clears DONE. An eligible retry sets BUSY even
+if the previous burst's gate acknowledgement is still returning. If it
+remains high when the new counting window should open, the burst fails
+without opening the gate. While BUSY, force both of that
 channel's edge masks off and ignore attempts to enable it.
 
 Measure rising edges distributed across the period through the same
@@ -293,8 +296,9 @@ Write TARGET and WIDTH only with ARM and BUSY clear. Otherwise writes
 to those words are ignored. Write both halves of each before setting
 ARM and EN together. Hardware accepts arming only while idle, locked
 and outside a switch. Acceptance clears FIRED and commits both 64-bit
-values together. Reasserting ARM while busy or armed cannot replace
-the committed values.
+values together. A refused ARM+EN write has no effect, including on
+FIRED and IE. A concurrent pulse report or loss of lock still takes
+its usual effect. A write with PEND set is always a clear operation.
 
 Use a future target, a width of at least four ticks and at least four
 low ticks between pulses. Schedule within one counter epoch without

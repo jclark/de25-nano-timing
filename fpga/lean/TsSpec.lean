@@ -14,3 +14,16 @@ import TsSpec.Channels
 import TsSpec.ClockBus
 import TsSpec.Periodic
 import TsSpec.Calibration
+import TsSpec.Micro.Calibration
+import TsSpec.Micro.Capture
+import TsSpec.Micro.Clock
+import TsSpec.Micro.Fabric
+import TsSpec.Micro.Fifo
+import TsSpec.Micro.Path
+import TsSpec.Micro.Periodic
+import TsSpec.Micro.Reference
+import TsSpec.Micro.Ring
+import TsSpec.Micro.Sampler
+import TsSpec.Micro.Snapshot
+import TsSpec.Micro.Integrated
+import TsSpec.Micro.Contract
