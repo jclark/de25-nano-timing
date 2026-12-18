@@ -46,6 +46,7 @@ The `.deb` package is created only if no check fails:
 | `sdc` | The Design Assistant flags any clock rule (`CLK-*`) |
 | `ring` | Synthesis reports any combinational loop other than the 63 cells of the calibration oscillator, or fails to retain that loop |
 | `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
+| `gray` | Missing or failing post-fit 2.4 ns skew check across the 21 four-bit missed counters |
 | `spread` | (Warning only) A channel's four sampling instants spread over more than 450 ps at some timing corner |
 
 `fpga/check.py` also prints per-clock setup and hold slack and Design Assistant rule counts for comparing builds.
@@ -72,7 +73,9 @@ Bump it whenever a changed core image leaves the build machine.
 | Path | Role |
 |---|---|
 | `fpga/core.conf` | Core name (`timing`) |
-| `fpga/src/ts.sv` | Counter, four-phase samplers, FIFO, registers and periodic output |
+| `fpga/src/ts.sv` | Bus, counter, calibration input switch, ring oscillator and placement-sensitive samplers |
+| `fpga/src/ts_decode.sv`, `ts_capture.sv`, `ts_fifo.sv` | Sample alignment, tick and bin, held transfers, missed counts and queue |
+| `fpga/src/ts_snapshot.sv`, `ts_cal.sv`, `ts_perout.sv` | Snapshot, calibration and output handshakes |
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
 | `fpga/ext/ports.svh`, `fpga/ext/logic.svh`, `fpga/ext/connections.svh` | Additions to the base top-level module via its three hooks |
 | `fpga/platform-designer.txt`, `fpga/tcl/` | Platform Designer scripts for the MCTC PLL, register bridge and three UARTs |
@@ -93,7 +96,8 @@ To test the timestamper and periodic output (`ts.sv`):
 fpga/sim/run-ts.sh
 ```
 
-This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each timestamp to the quarter period and which edge it is marked as, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
+This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each tick, bin and edge direction, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
+A burst of 2048 transitions one tick apart exercises multiple missed edges per system clock, byte wrap and a pending record held behind a full queue.
 The bin calibration test supplies edges in known, unequal proportions in the four bins, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
 It tests the digital logic with simulated oscillator edges. The routed ring needs a board to measure its frequency and phase distribution.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
@@ -112,12 +116,19 @@ A stand-in PLL model locks only on a 10 MHz signal with the right period and dut
 
 ### Formal verification
 
-The formal checks use SymbiYosys (`sby`) with the `slang` plugin and Bitwuzla from OSS CAD Suite:
+The formal checks use SymbiYosys (`sby`) with the `slang` plugin, ABC and Bitwuzla from OSS CAD Suite:
 
 ```
-cd fpga/formal && sby -f cal.sby && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
+cd fpga/formal
+for job in decode event cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; done
 ```
 
+- `decode.sby` proves the alignment of the production samplers and decoder against serial samples by induction.
+  It assumes ideal quarter-cycle clocks and arbitrary resolved input values.
+  Once the pipeline fills, a window with at most one transition gives the correct hit, direction, tick and bin, including the borrow at counter wrap.
+- `event.sby` proves the production FIFO against a separate shift queue by induction with two channels and depth two.
+  It checks header, latch, occupancy, acknowledgements and missed counts. A reset can occur during service.
+  Covers include pop and insertion on one clock, full and empty reads, CLEAR and reset.
 - `cal.sby` proves by induction that bin calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
   It uses the full burst length with two channels and allows any response from the counter side.
   Its covers include competing writes, counting while another channel is enabled, reset and loss of lock.
@@ -129,7 +140,7 @@ cd fpga/formal && sby -f cal.sby && sby -f tsclk.sby && sby -f ts10m.sby && sby 
   It checks that a pulse rises only on the clock edge that loads the target into the counter (once per arming), falls at `target + width` and cannot stay high, stays low when disabled or unlocked, and leaves the counter side disarmed with every pulse counted once `ARM` and `BUSY` are clear (which is what the driver relies on when cancelling an edge).
   Its `cover` task shows a full pulse, two consecutive pulses, cancellation and other cases can happen.
 
-The other three harnesses use scaled-down parameters.
+The integration harnesses use scaled-down parameters. The counter and timestamp fields retain their full widths.
 `tsclk.sby` and `pout.sby` take a few minutes each; `ts10m.sby` takes longer.
 Each harness header lists what it assumes and what it proves.
 
@@ -144,14 +155,32 @@ fpga/lean/check.sh
 This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain`) with no external packages, and runs in a few seconds.
 It fails on any error, warning or unfinished proof.
 
-- `TsSpec/Edge.lean` proves that for every input, the four samples in a period produce one timestamp per rising edge accurate to the quarter period, and are off by at most one quarter (never dropping or duplicating an edge) when the sample closest to the edge goes the wrong way; and, for one period, the same for a falling edge.
-- `TsSpec/Event.lean` models the [proposed event reads](plan/external-timestamps.md#first-proof-and-review). It proves that a single reader retrieves complete entries in FIFO order even with insertions between reads, assuming continued service without CLEAR or reset.
-- `TsSpec/Registers.lean` checks that the [draft v0.1 registers](interface.md#access-and-discovery) occupy distinct aligned words within 256 bytes and proves that encoding and decoding a legal EVT header preserves its channel, edge and bin.
-- `TsSpec/Window.lean` proves the band of frequencies `tsclk` accepts as 10 MHz and that its edge counter cannot overflow.
-- `TsSpec/Target.lean` proves the driver's conversion of a periodic output edge time into a hardware target: the result lies on the 2.5 ns grid, is within half a grid step of the exact count, and never moves earlier for a later time.
+- `TsSpec/Edge.lean` proves detection for rising transitions at least four sample intervals apart, and the one-period falling case. Its one-sample error bound needs six intervals between transitions.
+- `TsSpec/Event.lean` proves FIFO order and progress given continued service without CLEAR or reset. `TsSpec/Registers.lean` checks the [0.1 offsets](interface.md#access-and-discovery) and proves the packed header round trip.
+- `TsSpec/Protocol.lean` proves that a locked EVT, LO, HI, STATUS transaction returns the head intact or rejects the read. It permits arbitrary insertions between words and requires sticky RESET through the final check. CLEAR is excluded by the reader lock. Its separate recovery rule shows what survives CLEAR.
+- `TsSpec/Accounting.lean` proves that selected edges equal pending plus queued plus popped plus missed events for any sequence of actions. CLEAR starts a new interval with the held requests. This is a count invariant. Given space and a grant, continued service retrieves the held event after its predecessors. The byte difference gives an exact count with reliable transfer, fewer than 256 misses and no counter reset.
+- `TsSpec/Timestamp.lean` connects a resolved edge (samples inverted for a fall) to the calibrated Q32 time returned for its tick and bin. It assumes the aligned counter history, delivery to the head, exclusive reading, good status and a representable time. It proves the residual range and exact reconstruction after rounding, and continuity at a rate change.
+- `TsSpec/Window.lean` proves the frequency window for 10 MHz presence.
+- `TsSpec/Target.lean` proves nearest-tick rounding with a fractional anchor, monotonicity and separation of targets at least a tick apart.
 
-These proofs check the algorithms as written in Lean, following `src/ts.sv`, `src/tsclk.sv` and the driver.
-Nothing connects the Lean definitions to the SystemVerilog or C code mechanically.
+### Comparing implementations
+
+Run these from the repository root with Lean, Verilator, a host C and C++ compiler and Python 3.
+
+```
+fpga/sim/run-replay.sh
+kernel/test/time.py
+```
+
+`Replay.lean` generates transactions and expected results. The first test runs the production
+C `mctc_pop` against Verilated `ts_fifo` through a small MMIO adapter.
+The adapter supplies STATUS and drives arrivals and resets. The test also requires detection
+of a deliberate substitution of the next head's high word.
+The second test compares the production calibration, conversion and output-target helpers
+with Python integer arithmetic using both PTP event layouts. Kernel division helpers have host equivalents.
+These comparisons exercise specific cases. The Lean theorems quantify over the model,
+and the SymbiYosys properties apply directly to RTL under their harness assumptions.
+Neither test proves formal equivalence of the implementations to Lean.
 
 ## Kernel module
 
@@ -164,7 +193,10 @@ flowchart LR
 
 The driver builds as one module for one kernel release.
 `kernel/driver/mctc_main.c` implements the PHC and register access.
+`mctc_event.h` reads a complete event and checks STATUS.
 `mctc_time.h` contains the timestamp arithmetic.
+Set `KDIR` to the build tree of a kernel with the [fractional timestamp patch](plan/subnanosecond.md#fractional-external-timestamps)
+to build the same module with `PTP_TIMESTAMP_FRAC` support. The kernel headers select the layout.
 On systems with the ARM architected timer, `mctc_smtg.c` provides the optional
 Agilex capture operation in `mctc_capture.h`.
 The package holds the compiled module and depends on that kernel package.

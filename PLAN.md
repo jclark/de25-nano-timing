@@ -1,8 +1,9 @@
 # Plan
 
-Start with [MCTC architecture before publication](plan/architecture.md).
-It brings together the register interface, RTL and driver factoring, and
-the first Lean proof of a protocol used by the driver.
+The [architecture plan](plan/architecture.md) leads to the publication milestone.
+[Interface 0.1](interface.md) is implemented in the factored RTL and driver.
+See the [verification guide](build.md#lean-proofs) for the scope of the
+Lean proofs and the [board tests](TODO.md) for the next checks.
 
 The topic plans below record what has been worked out and decided.
 Jobs that only need doing are in [TODO.md](TODO.md).
@@ -13,8 +14,8 @@ Jobs that only need doing are in [TODO.md](TODO.md).
    four bins fall within a counter period on each channel.
    [Skew calibration](plan/calibration.md#skew-calibration) remains to be done.
    It will correct the relative delays between inputs before rounding.
-3. [Sub-nanosecond timing](plan/subnanosecond.md) would preserve the fractional
-   part of a calibrated timestamp through to user space.
+3. [Sub-nanosecond timing](plan/subnanosecond.md) preserves the fractional
+   part of a calibrated timestamp on a patched kernel.
 4. **Producing correct Verilog with AI** *(done)*: writing the design's SystemVerilog and
    verifying that it is correct, not its synthesis
    ([plan/archive/correct-verilog.md](plan/archive/correct-verilog.md)).

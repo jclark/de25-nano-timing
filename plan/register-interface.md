@@ -13,27 +13,24 @@ and calibration data without knowing how a channel samples its input.
 
 ## Where it stands
 
-The [version 0.1 draft](../interface.md) keeps the 256-byte register
+The [version 0.1 specification](../interface.md) keeps the 256-byte register
 space and the three reads per event. Indexed channel and histogram
 access lets a TDC have more bins than would fit in a direct register
 array. A distinct ID prevents a prototype driver from misreading ticks.
 The [Lean layout](../fpga/lean/TsSpec/Registers.lean) covers the offsets,
 access modes and event header.
 
-The prototype register map is defined in the header of `fpga/src/ts.sv`
-and copied into `how-it-works.md`. The driver already reads the number of channels,
-the FIFO depth, the counter rate and which channels are internal. Built into it still:
-
-- the fixed delay from an edge to its timestamp (17 units, `MCTC_EVT_DELAY`);
-- the cross-timestamp through the Agilex 5 timestamp hubs, read over an Ethernet MAC's
-  MDIO.
+The [register map](../how-it-works.md#register-map) and the driver use whole
+ticks and per-channel bins. The optional Agilex hub operation supplies raw
+counter pairs to the common driver. The [verification guide](../build.md#lean-proofs)
+describes the model and the implementation checks.
 
 ## What the interface has
 
 - An identifier and a version.
 - A description of the hardware including the number of channels, counter
-  rate, bin counts and optional features. The [external timestamp draft](external-timestamps.md)
-  proposes removing the pipeline delay in hardware and reporting a tick
+  rate, bin counts and optional features. The [external timestamp design](external-timestamps.md)
+  describes removing the pipeline delay in hardware and reporting a tick
   and a bin separately.
 - The parts that depend on one SoC, such as the cross-timestamp through the Agilex 5
   timestamp hubs, kept apart from the core interface; the device tree binding kept apart
@@ -44,7 +41,7 @@ the FIFO depth, the counter rate and which channels are internal. Built into it 
 The interface is the multi-channel timestamping clock, MCTC, and the driver is named after
 it, not this board: the driver `ptp_jclark_mctc`, its compatible `jclark,mctc`, the PHC's
 name "jclark MCTC", the module package `jclark-mctc-modules`, and the ID register, which
-reads "MCTC" on the prototype and "MCT1" in the draft. `jclark` is the owner's device-tree prefix. The names are free to change until
+reads "MCT1" in 0.1 and "MCTC" on older prototypes. `jclark` is the owner's device-tree prefix. The names are free to change until
 a first release.
 
 ## Specification and verification

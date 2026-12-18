@@ -33,7 +33,7 @@ fraction recovers the value before rounding.
 
 ## Sampling experiments
 
-The four-bin driver targets a 400 MHz counter and four samples per period.
+The board uses a 400 MHz counter and four samples per period. The driver discovers the bin count on each channel.
 Faster sampling is independent of how user space receives a timestamp.
 
 - **Eight phases** are an experiment on the `eight-phase` branch. Two 800 MHz

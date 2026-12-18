@@ -3,8 +3,8 @@ import Std.Tactic.BVDecide
 /-!
 # Reading one external timestamp
 
-Design sketch for plan/external-timestamps.md. Model the fields of EVT
-without choosing a layout. The two data reads are actual 32-bit words.
+This layer abstracts the EVT layout. Registers and Protocol add packing
+and the STATUS check. The two data reads are actual 32-bit words.
 Arrivals here are successful FIFO insertions, in arbitration order.
 -/
 

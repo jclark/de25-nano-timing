@@ -1,5 +1,5 @@
 /-!
-# Samples to edge and quarter (`src/ts.sv`, each channel on the fast side)
+# Samples to edge and quarter (`src/ts_decode.sv`, each channel on the fast side)
 
 A channel's input is sampled four times a counter period, at instants a quarter period
 apart: instant `k` is quarter `k mod 4` of period `k / 4`. The fast side sees the four
@@ -10,10 +10,8 @@ configuration), and finds:
   was 0;
 * its quarter: the number of 0 samples in the period (`4 - popcount`, in two bits).
 
-The timestamp is `4 × counter + quarter`. The counter runs a fixed number of periods `D`
-behind the period sampled (the pipeline), so the timestamp is `4 × (p + D) + quarter`: what
-is proved here about `4 × p + quarter` holds for the timestamp with the constant `4 × D`
-added (`stamp_delay`).
+The sample index `4 × p + quarter` is the end of the detected bin.
+TsSpec.Timestamp relates that index to the tick and bin on the bus.
 
 Proved, for every input:
 * `rising_gives_edge`, `edge_from_rising`: when the input's transitions are at least four
@@ -45,23 +43,16 @@ def rising (s : Samples) (e : Nat) : Prop := s e = true ∧ prev s e = false
 def apart (s : Samples) (m : Nat) : Prop :=
   ∀ a b, a < b → b < a + m → trans s a → ¬ trans s b
 
-/-- The quarter of four samples: `4 - popcount`, in two bits (`ts.sv`'s `quarter`). -/
+/-- The quarter of four samples: `4 - popcount`, in two bits (`ts_decode.sv`'s `quarter`). -/
 def quarter (v0 v1 v2 v3 : Bool) : Nat :=
   (4 - (v0.toNat + v1.toNat + v2.toNat + v3.toNat)) % 4
 
-/-- `ts.sv`'s edge in period `p`: the last sample 1, the one before the period 0. -/
+/-- `ts_decode.sv`'s edge in period `p`: the last sample 1, the one before the period 0. -/
 def edge (s : Samples) (p : Nat) : Prop := s (4 * p + 3) = true ∧ prev s (4 * p) = false
 
-/-- What `ts.sv` records for period `p`, without the pipeline's delay. -/
+/-- Index of the first changed sample in period `p` when a rise is detected. -/
 def stamp (s : Samples) (p : Nat) : Nat :=
   4 * p + quarter (s (4 * p)) (s (4 * p + 1)) (s (4 * p + 2)) (s (4 * p + 3))
-
-/-- The timestamp with the pipeline's delay of `D` periods: the same constant on every
-    channel and for every edge. -/
-theorem stamp_delay (s : Samples) (p D : Nat) :
-    4 * (p + D) + quarter (s (4 * p)) (s (4 * p + 1)) (s (4 * p + 2)) (s (4 * p + 3))
-      = stamp s p + 4 * D := by
-  unfold stamp; omega
 
 /-! ## One period: five samples with at most one change among them -/
 
@@ -87,7 +78,7 @@ theorem window (w0 w1 w2 w3 w4 : Bool) (h : oneChange w0 w1 w2 w3 w4) :
   revert h
   cases w0 <;> cases w1 <;> cases w2 <;> cases w3 <;> cases w4 <;> unfold oneChange quarter <;> decide
 
-/-- The same for a falling edge, which `ts.sv` finds with the samples inverted: with at most
+/-- The same for a falling edge, which `ts_decode.sv` finds with the samples inverted: with at most
     one change, the period's last sample is 0 after a 1 exactly when the change is a fall,
     and the quarter of the inverted samples is then the place of the first 0. -/
 theorem window_fall (w0 w1 w2 w3 w4 : Bool) (h : oneChange w0 w1 w2 w3 w4) :

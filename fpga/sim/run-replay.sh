@@ -1,0 +1,13 @@
+#!/bin/sh
+# Check the actual driver reads against Lean with an RTL FIFO.
+set -eu
+cd "$(dirname "$0")"
+out=$PWD/../work/replay
+mkdir -p "$out"
+../lean/check.sh
+(cd ../lean && PATH="$HOME/.elan/bin:$PATH" lake env lean --run Replay.lean) > "$out/rows"
+cc -Wall -Wextra -Werror -c pop.c -o "$out/pop.o"
+verilator --cc --exe --build -j 4 --top-module replay --Mdir "$out" \
+    replay.sv ../src/ts_fifo.sv "$PWD/replay.cpp" "$out/pop.o" >/dev/null
+"$out/Vreplay" < "$out/rows"
+"$out/Vreplay" fault < "$out/rows"

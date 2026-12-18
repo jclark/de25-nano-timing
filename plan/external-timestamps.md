@@ -1,10 +1,10 @@
 # From a sampled edge to a PTP event
 
-Draft for [architecture review](architecture.md). Give the driver an event
+[Interface 0.1](../interface.md) gives the driver an event
 `(channel, falling, tick, bin)`. The FPGA identifies the interval containing
 the edge. The driver estimates the time within that interval and converts it
-to PHC time. Keep the three reads and the level interrupt. See the
-[proposed register layout](../interface.md#access-and-discovery).
+to PHC time. See the
+[register layout](../interface.md#access-and-discovery).
 
 ## What a tick and a bin mean
 
@@ -49,8 +49,8 @@ combination when checking the event format and calibration table access.
 
 ### Why separate them?
 
-Today EVT returns valid, channel and direction. EVT_LO and EVT_HI
-together carry `B × (p + 4) + q` in 64 bits. Subtracting
+On the previous prototype EVT returned valid, channel and direction. EVT_LO and EVT_HI
+together carried `B × (p + 4) + q` in 64 bits. Subtracting
 `4 × B + 1` removes four periods of pipeline delay and backs up one
 sample to the start of the bin. Dividing the result by `B` gives the tick
 and taking the remainder gives the bin. The two implementations make
@@ -58,7 +58,7 @@ different choices even though their counters run at the same rate.
 
 | Prototype | Units/s in FREQ | Subtract | Bits left for ticks | Output grid in units |
 |---|---:|---:|---:|---:|
-| [Four phases](../fpga/src/ts.sv) | 1,600,000,000 | 17 | 62 | 4 |
+| Four phases (previous prototype) | 1,600,000,000 | 17 | 62 | 4 |
 | Eight phases (`eight-phase`, `c000371`) | 3,200,000,000 | 33 | 61 | 8 |
 
 The experiment combines two groups of four samples from 800 MHz clocks
@@ -68,7 +68,7 @@ pipeline stage could change the correction without changing the bin count.
 
 The combined count packs cheaply for powers of two. Its low bits are an
 index even when the bins are unequal. Treating them as elapsed time would
-give the wrong answer. Sixteen bins at 400 MHz would also overflow today's
+give the wrong answer. Sixteen bins at 400 MHz would also overflow the
 32-bit FREQ. With separate fields the queue must carry extra bits, but the
 counter keeps all 64 bits and the driver can use the same arithmetic for
 any number of bins.
@@ -121,34 +121,13 @@ even though both ticks are unsigned.
 
 ## Who guarantees what?
 
-The following trace starts from [ts.sv](../fpga/src/ts.sv) and the
-[Linux driver](../kernel/driver/mctc_main.c). Each section gives the
-proposed rule where the prototype leaves a gap.
-
 ### Enabling an input
 
-`mctc_enable` defaults to rising, checks falling-edge support and, under
-the driver lock, checks readiness, clock health and calibration ownership.
-For a new selection it reads the channel's MISSED byte, then NOW as
-`since[ch]`, then writes ENABLE and FALLING with readbacks to flush posted
-writes. Repeating the same selection keeps the baseline. Disabling clears
-the masks. Neither operation flushes the FIFO.
-
-The two masks cross to the counter clock separately. A readback confirms
-a bus write, and the sampler can still be using the old mask. For example,
-when changing from falling to rising, a fall after NOW but before FALLING
-clears can pass today's IRQ filter. It checks the channel and the corrected
-count but ignores the direction in EVT.
-
-Propose that the driver disable both edges of a changed channel first.
-Have hardware acknowledge when the sampler has seen both off and reset
-its divider. Bound the wait and fail the enable on timeout. Then take the
-baseline and snapshot and enable the new selection. Allow a gap during
-reconfiguration. Drain old records normally, accepting only the selected
-directions with `tick ≥ since[ch]` while enabled. Compare ticks before
-calibration or skew. This works because NOW is on a tick boundary, assuming
-no counter wrap or reset during service. The cutoff concerns the decoded
-interval. It cannot distinguish physical edges within a bin.
+The [driver](../kernel/driver/mctc_main.c) disables both directions of a
+changed channel under the lock, waits for IDLE, reads MISSED and takes
+NOW before enabling the new directions. A gap is allowed. Old records
+can remain in the queue. Accept only matching directions at or after
+the new snapshot within one counter epoch.
 
 ### Sampling, capture and transfer
 
@@ -158,16 +137,14 @@ interval. It cannot distinguish physical edges within a bin.
   switch, placement-sensitive registers and phase alignment together.
   Associate the sample group with its original period and apply the
   borrow above in hardware. A shared pair of delayed counter values
-  for `p` and `p − 1` would avoid a subtractor per channel. The sampler
+  for `p` and `p − 1` avoids a subtractor per channel. The sampler
   owns this alignment even if the final selection is pipelined.
 * **Calibration.** The hardware counts rising edges by the same bin
   before division, with the selected channel disabled and no events
   injected. The driver checks completion and counts, computes the centres
   and installs a complete table under the lock. Keep the old table on
-  failure, initially equal bins. Today's driver requires four bins at
-  400 MHz with CAL and uses the corrected sample time without CAL.
-  Propose equal centres also when CAL is absent. A supplied table can
-  replace them. Use one table for both polarities as today.
+  failure, initially equal bins. Use equal centres also when CAL is absent.
+  A supplied table can replace them. Use one table for both polarities.
 * **Capture.** Apply the active edge mask and, where present, select the
   first matching edge and then every `DIV + 1` matching edges, sharing the
   divider across polarities. A selected edge advances the divider even if
@@ -182,15 +159,9 @@ interval. It cannot distinguish physical edges within a bin.
   service. Preserve channel order. Across channels allow any arbitration
   order, including a later edge first.
 
-Today `miss_f` toggles on each busy miss. Two toggles between system
-samples can cancel. Even with perfect transfer, an 8-bit MISSED delta
-of 1 could mean 257 misses. `mctc_check_missed` reports the difference
-modulo 256 for enabled channels after a nonempty drain. For exact
-accounting require a lossless crossing within the advertised input
-limits, or a sticky indication that the count is unreliable. Keep an
-unbounded tally in the model. Software can recover the exact delta only
-with reliable transfer, no clearing and fewer than 256 increments between
-observations.
+The [Gray counters](../how-it-works.md#timestamps-and-625-ps-resolution)
+preserve multiple misses between system clock samples. A difference of 1
+in a wrapping byte could still mean 257 misses.
 
 ### Queue and registers
 
@@ -213,12 +184,8 @@ and register block must obey these rules.
    counts requests discarded at resynchronisation as misses. Switch
    before establishing the PHC anchor.
 4. Reset clears the queue, latch, enables and interrupt control. It can
-   interrupt a read sequence and invalidate the time base. Add the
-   [sticky reset indication](../TODO.md#register-interface). Check status
-   after HI and before delivery. Discard the partial result and mark the
-   clock bad on reset, lost lock or snapshot failure. Only reinitialisation
-   may clear that evidence. Today's driver checks clock health once at
-   drain entry and the hardware lacks the reset indication.
+   interrupt a read sequence and invalidate the time base. Check sticky RESET and the clock flags after HI. Only
+   reinitialisation may clear that evidence.
 5. While interrupts are enabled, a nonempty queue or the output's enabled
    pending bit asserts a level interrupt, allowing for register latency.
    `mctc_irq` services the output first, reads up to twice the advertised
@@ -228,19 +195,12 @@ and register block must obey these rules.
 
 ### Converting a record
 
-Today `mctc_irq` joins the two words and subtracts `MCTC_EVT_DELAY`
-before comparing with `since[ch]`. With calibration, `mctc_event_ns`
-uses the low two bits as the bin and clears them to get the period start.
-It recovers the signed fraction discarded by `mctc_cyc2ns`, adds the
-rate-adjusted centre and rounds the sum for `ptp_clock_event`.
-
-With the proposed format, check clock health, channel and bin bounds,
-selection and cutoff after reading both words and before indexing a table.
+After reading both words, check clock health, channel and bin bounds,
+selection and cutoff before indexing a table.
 The PTP event carries the channel index. Direction is needed for filtering
 even though the current PTP event omits it.
 
-Keep the policy of `mctc_event_ns` for queued events. Use the complete
-table and PHC mapping current under the lock at conversion, including for
+Use the table and PHC mapping current under the lock at conversion, including for
 an event preceding a rate change or time step. A step therefore shifts
 queued timestamps too. This policy needs no history of old mappings.
 
@@ -252,10 +212,8 @@ For centre `c` and signed skew `s` in the same units, calculate
     ns = floor((T + 2³¹) / 2³²)
     fraction = T − ns × 2³²
 
-Today's `mctc_adjfine` saves only whole nanoseconds at the new anchor.
-Propose keeping the fraction on rate changes. Use wide signed intermediates
-and reject results outside the PTP range. Skew defaults to zero and can
-move the estimate outside its period. Both kernel builds use the same
+The driver keeps the fraction on rate changes and rejects results
+outside the PTP range. The current driver uses zero skew. Both kernel builds use the same
 rounded ns. Halfway rounds up, giving the representable correction −2³¹.
 Split into seconds and nanoseconds after rounding.
 
@@ -272,16 +230,9 @@ It assumes the bus completes each operation, a single reader and no CLEAR
 or reset during the trace. A held channel also needs space and a turn
 at arbitration. Fixed priority alone cannot guarantee that turn.
 
-This proves retrieval of one queue entry. Filtering can still suppress a
-PTP event. The model starts after arbitration and abstracts header packing.
-For the next proof add `capture`, `miss`, `transfer` and `resync` with a
-bounded FIFO and per-channel pending records. Interleave `clear` and
-`reset` explicitly and model the driver's status check. Check the same
-read sequence on RTL and in C as [planned](architecture.md#a-meaningful-lean-result-before-publication).
-In particular, queue two events with different high words and make a
-faulty HI read follow the new head. The existing
-[handshake checks](../fpga/formal/ts10m_fv.sv) cover a different boundary.
-
-Before implementing the draft, review the cost of the wider FIFO and delayed
-tick selection, the disabled-channel acknowledgement, and the policy
-for events queued across a PHC step.
+[Protocol](../fpga/lean/TsSpec/Protocol.lean) adds packing, reset and
+the final status check. [Accounting](../fpga/lean/TsSpec/Accounting.lean)
+models pending requests, grants, misses and reconfiguration. The
+[timestamp theorem](../fpga/lean/TsSpec/Timestamp.lean) relates samples to
+PHC time conditional on delivery. See the [verification guide](../build.md#comparing-implementations)
+for the RTL and C checks.

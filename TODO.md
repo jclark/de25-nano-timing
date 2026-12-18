@@ -35,13 +35,8 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 
 ## Register interface
 
-- **A reset of the register block, visible to the driver.** A reset clears CTRL, ENABLE,
-  PEROUT, the FIFO, the missed counts and the dividers, and on this board also resets the
-  counter PLL, which may clear STATUS[3]: afterwards nothing in the interface says it
-  happened, and the driver goes on with an anchor, channel enables and an output that no
-  longer match the hardware. Add a sticky STATUS bit, set by a reset and cleared by CLEAR,
-  which the driver checks with the lock-lost bit (marking the clock bad), and say in the
-  register map what a reset does to each register and to the counter, so that the driver
-  depends on the interface rather than on how a board wires its resets. The driver has no
-  suspend and resume yet; with the bit it could tell, on resume, whether the block kept its
-  state (and the counter its time) or must be marked bad.
+- Exercise reset and recovery on hardware with core 0.14 and module 0.13.
+  Verify that RESET invalidates the old anchor, input selections and output.
+- Check fractional external timestamps through the patched kernel with a PPS
+  source and an application that requests `PTP_TIMESTAMP_FRAC`.
+- Define suspend and resume behaviour using the reset indication.
