@@ -1,0 +1,318 @@
+# Multi-channel timestamping clock register interface, version 1.0
+
+Draft for implementers. The [current prototype](how-it-works.md#register-map)
+uses a different ID and different units. Neither generation of driver may
+bind to the other generation of hardware.
+
+An MCTC has one free-running counter, timestamp inputs, a FIFO and one
+level interrupt. It may also have selectable clock references, channel
+dividers, bin calibration and one periodic output. A platform may feed
+the counter to a system timestamp hub. Platform wiring and access to
+that hub are outside the register interface.
+
+## Time
+
+One tick is one counter clock period. FREQ gives the nominal number of
+ticks per second. The unsigned 64-bit counter advances by one on each
+clock edge, modulo 2⁶⁴. Tick t begins on the edge that loads t. Its
+initial value is arbitrary. NOW, the counter supplied to a hub, event
+ticks and output targets use this same scale. Widths are in ticks.
+Adjusting the software clock leaves the counter alone.
+
+A channel divides a tick into B intervals, numbered 0 through B − 1 in
+increasing time order. An event gives the tick and the bin containing
+the edge. The last bin before tick t belongs to tick t − 1. The FPGA
+accounts for all decoder and pipeline latency. The bin identifies the
+same interval for both edge directions and in calibration results.
+Widths may differ. A bin number carries no unit of time.
+
+For example, at 400 MHz the counter, NOW and output targets all advance
+on a 2.5 ns grid whether a channel uses four phases, eight phases or
+a carry-chain TDC. Channels can have different bin counts. A driver
+uses each channel's bin centres and can apply a separate signed skew
+correction. Neither correction applies to NOW or output targets.
+
+## Access and discovery
+
+Use one aligned little-endian 32-bit transaction per access in a
+256-byte region. Offsets below are hexadecimal bytes. A read takes
+effect once when accepted. A posted write must be followed by a read
+of a register without read side effects, such as STATUS, before relying
+on its completion. Serialise access to each multiword operation and
+each index and its data. One owner controls the device.
+
+Write zero to reserved bits. In 1.0 reserved bits and unused offsets
+read zero and ignore writes. Read-only registers ignore writes.
+Write-only registers read zero. Absent optional blocks read zero and
+ignore writes. A channel mask uses bit n for channel n. Bits for
+nonexistent channels read zero and ignore writes.
+
+| Offset | Register | Access | Fields |
+|---|---|---|---|
+| 00 | ID | R | 0x4D435431 (MCT1) |
+| 04 | INFO | R | 7:0 channels, 15:8 log₂ FIFO depth, 19:16 external reference count, 20 falling edges, 21 periodic output, 22 calibration |
+| 08 | FREQ | R | Nominal counter frequency in Hz, 1 to 2³² − 1 |
+| 0C | STATUS | R | 0 LOCKED, 1 SWITCHING, 2 SWITCH_FAIL, 3 LOCK_LOST, 6:4 active reference, 7 NOW_FAILED, 8 MEASURED, 9 RESET, 28:16 FIFO level |
+| 10 | CTRL | RW | 0 interrupt enable |
+| 14 | CLEAR | W | 0 clear queue, accounting and sticky faults |
+| 18 | ENABLE | RW | Rising edge mask |
+| 1C | INTERNAL | R | Mask of channels internal to the device |
+| 20 | NOW_LO | R | Take snapshot, return low word |
+| 24 | NOW_HI | R | High word of that snapshot |
+| 28 | EVT | R | 31 valid, 30 falling, 23:16 channel, 15:0 bin |
+| 2C | EVT_LO | R | Low word of popped tick |
+| 30 | EVT_HI | R | High word of popped tick |
+| 34 | CLKSEL | RW | 2:0 requested reference |
+| 38 | REFOK | R | Bit k − 1 indicates reference k present |
+| 3C | FALLING | RW | Falling edge mask |
+| 40–5C | MISSED | R | Eight words, four wrapping byte counters per word |
+| 60 | REFINFO | R | One byte per external reference |
+| 64 | REFFREQ | R | Common nominal external reference frequency in Hz |
+| 68 | DIVMASK | R | Mask of channels with a divider |
+| 6C | PEROUT | RW | Output control and status |
+| 70, 74 | TARGET_LO, TARGET_HI | RW | Output target, low word first |
+| 78, 7C | WIDTH_LO, WIDTH_HI | RW | Pulse width, low word first |
+| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00010000 |
+| 84 | IDLE | R | Mask of channels acknowledged disabled |
+| 88 | UNCERTAIN | R | Mask of channels whose missed counts may be incomplete |
+| 8C | CHSEL | RW | 4:0 channel for CHINFO and DIV |
+| 90 | CHINFO | R | 15:0 B, 16 calibration available for this channel |
+| 94 | DIV | RW | 23:0 divisor minus one for CHSEL |
+| 98 | CAL | RW | 4:0 channel, 8 START on write, 9 BUSY, 10 DONE |
+| 9C | CALBIN | RW | 15:0 bin for CAL_COUNT |
+| A0 | CAL_COUNT | R | Number of calibration edges in the selected bin |
+
+Check the mapping covers 256 bytes, then read ID and VERSION in order.
+Reject a short mapping, unknown ID or unsupported major version before
+writing anything. A minor revision may add optional
+features in reserved space while preserving all defined operations and
+zero writes to old reserved bits. Ignore unknown read bits. A change
+requiring driver participation needs a new major version.
+
+INFO, FREQ, INTERNAL, DIVMASK, REFINFO, REFFREQ and each channel's
+CHINFO are constant for the lifetime of the device. Validate them before
+enabling capture. Require 1–32 channels, FIFO log₂ depth 1–12, 0–4
+external references, a nonzero FREQ and 1–65535 bins per channel.
+CHSEL outside the channel range makes CHINFO and DIV read zero and
+DIV writes ineffective. INFO calibration is set exactly when at least
+one channel supports calibration. Reject inconsistent descriptions,
+invalid reference mappings and sizes or frequencies outside the
+driver's arithmetic or storage limits. An optional feature can be left
+disabled if the driver can safely ignore it.
+
+## Initialisation and failure
+
+Reset leaves the interrupt disabled and low, both edge masks zero,
+the FIFO empty, both read latches zero, MISSED and UNCERTAIN zero,
+CHSEL, all dividers, CAL and CALBIN zero, calibration idle without results, and the
+output low with all its registers zero. It selects reference 0 and
+clears switch failure, LOCK_LOST and NOW_FAILED. RESET is set even
+on power-up. Live status, including IDLE and LOCKED, reflects actual
+hardware readiness. Reset breaks continuity of time, even if the
+counter happens to keep running.
+
+1. Disable interrupts, both edge masks and any output. Wait for any
+   previous switch and calibration to end. If locked, wait for all
+   channels to be idle. If unlocked, a recovery switch must be possible
+   even when the stopped counter cannot acknowledge disable.
+2. Select the reference if necessary. Require LOCKED with SWITCHING
+   clear and wait for all channels to be idle. Set dividers while idle.
+   Write CLEAR with bit 0 set and read STATUS back. Require lock and
+   no sticky faults. This establishes a new period of service.
+3. Calibrate as needed, take a fresh NOW for the software clock and
+   install the interrupt handler before enabling interrupts or channels.
+
+CLEAR discards all queued records including an insertion on that cycle.
+It zeros MISSED and UNCERTAIN and clears RESET, NOW_FAILED and LOCK_LOST.
+A new fault wins over a simultaneous clear. CLEAR leaves the counter,
+both read latches, channel settings, calibration and output alone.
+Requests and missed counts still crossing clock domains can arrive later.
+Only clear during initialisation or explicit recovery with readers excluded.
+
+Loss of a qualified counter clock outside a requested switch sets
+LOCK_LOST even if lock returns. Hardware must make failure visible to
+a status read following an affected snapshot or event read. Read STATUS
+after the last word of each such operation. Discard the result on RESET,
+NOW_FAILED, LOCK_LOST, SWITCHING or lack of lock. Stop using the clock
+until reinitialised. Never change references under a running clock user.
+
+With no failure, NOW_LO captures the counter once between request and completion.
+NOW_HI and repeated reads of it refer to that snapshot until the next
+NOW_LO or reset. A failed snapshot returns zero in both words and sets
+NOW_FAILED. Every tick value, including all ones, is legal on success.
+A late completion cannot satisfy another request.
+
+The register block must work with the counter clock stopped. Allow at
+most 10 µs inside the device for NOW_LO, including failure. Other accesses
+must complete without waiting for the counter. With a healthy clock,
+acknowledging disable and cancelling an arming each take at most 100 µs.
+Reference measurement, switching and calibration each finish or report
+failure within 100 ms of start, using a clock independent of the counter.
+Software must also bound polling and allow time for bus and scheduling
+delays. A timeout never authorises using stale data.
+
+## Capturing events
+
+ENABLE and FALLING select either or both directions. If falling edges
+are absent, FALLING reads zero and EVT always reports rising. A write
+enabling either edge clears IDLE for that channel immediately. After both
+bits clear, IDLE can rise only once the capture logic has observed the
+disable and reset the divider phase. A rapid enable followed by disable
+must still wait for this acknowledgement. IDLE does not drain old records.
+
+A divider counts matching edges of both selected directions together.
+With N = DIV + 1 (1 through 2²⁴), select matching edges 1, 1 + N, 1 + 2N and
+so on after leaving idle. Advance this sequence even on a miss. Only
+accept writes to DIV on an idle channel in DIVMASK. Other channels read
+zero for DIV. To change selection, disable both directions, wait for
+IDLE, read MISSED and take NOW, then enable the new directions. A gap
+is allowed. Discard records of disabled channels, unselected directions
+and ticks earlier than the new snapshot. This comparison assumes no
+wrap within the service interval.
+
+Each selected edge that the sampler resolves must be pending transfer,
+inserted exactly once or accounted for as missed. This rule applies
+between resets, clears and clock switches. An implementation must
+document the input pulse widths and spacings its sampler resolves.
+A pending record stays intact until transferred. A full FIFO may leave
+records pending. If capture has no room for a new record, count a miss.
+Insertion preserves order within a channel. Any order is legal between
+channels. Continued progress of a pending transfer requires space,
+running clocks and service by the arbiter.
+
+MISSED at offset 0x40 + 4k holds channels 4k through 4k + 3 in order
+from the least significant byte. Each count wraps modulo 256. Set the
+channel's sticky UNCERTAIN bit if the transfer of misses to the register
+block can lose increments. A clear bit alone cannot exclude a full
+wrap. Read the byte difference modulo 256 and check UNCERTAIN afterwards.
+Exact counts require fewer than 256 misses between samples, reliable
+transfer and no intervening clear, switch or reset.
+
+### Reading the FIFO
+
+1. Read EVT. An empty queue returns zero and leaves the event latch
+   unchanged. Otherwise atomically remove the head, return its header
+   with valid set and latch its entire tick. Channel and bin are zero
+   based and strictly below the advertised counts.
+2. If valid, read EVT_LO and EVT_HI and combine as HI × 2³² + LO. These
+   reads have no side effects. Only a successful EVT read or reset
+   replaces the latch. In particular, NOW has its own latch.
+3. Check STATUS before using the record. Hold exclusive access through
+   this check. A reset between words invalidates the entire operation.
+
+A simultaneous insertion goes after the contents seen by EVT. Reading
+an empty queue on that cycle returns invalid and leaves the new entry
+queued. STATUS reports queue occupancy excluding pending transfers
+and the read latch. A reader that completes k + 1 pops without reset
+or CLEAR gets an entry with k predecessors on the last of those pops.
+
+### Interrupt
+
+The interrupt is level sensitive. Its assertion condition is
+
+    CTRL[0] && (FIFO nonempty || (PEROUT.IE && PEROUT.PEND))
+
+Allow one register clock for the line to follow a state change. Masking
+interrupts preserves the sources. Popping the last event removes the
+FIFO source. Service both sources, allowing an empty read on entry and
+a new arrival during service. A bounded drain may leave work queued.
+The line stays asserted while the condition holds. Calibration, missed
+counts and clock faults have no interrupt of their own.
+
+## Calibration
+
+CAL takes its own channel number, independent of CHSEL. Write START
+and the channel in one word. Accept only when that channel supports
+calibration and is idle, BUSY is clear, the clock is locked and no
+switch is in progress. Ignore other writes. Acceptance records the
+channel, sets BUSY and clears DONE. While BUSY, force both of that
+channel's edge masks off and ignore attempts to enable it.
+
+Measure rising edges distributed across the period through the same
+decoder as real edges, before division. Keep them out of the FIFO and
+missed counts. Leave other channels and clock references undisturbed.
+Restore the input and allow it to settle before releasing the channel.
+On success clear BUSY and set DONE. On failure, timeout or lock loss
+stop the source and clear both bits. Results are invalid until DONE.
+
+While DONE is set, write CALBIN then read CAL_COUNT for each bin of
+the recorded channel. Invalid indices and invalid results read zero.
+Counts are unsigned and must fit without wrapping or saturation, or
+the burst fails. Results remain stable until another accepted START or
+reset. Serialise the whole burst and readout against another START.
+Drivers may check the total and reject empty bins, retain old tables
+on failure and choose equal nominal bins as a fallback. For n counts in
+one bin, s in preceding bins and N in all, its estimated centre in ticks
+is (2s + n)/(2N).
+
+## Clock references
+
+Reference 0 is the default clock source. With no external references,
+CLKSEL, REFOK, REFINFO and REFFREQ read zero, MEASURED is set and the
+active reference is zero. Otherwise number the external references
+from 1. Byte k − 1 of REFINFO, low byte first, describes reference k.
+Bits 4:0 select an existing timestamp channel. Bits 7:6 are 1 for a
+removable external source or 2 for a fitted oscillator. Bit 5 and
+unused bytes are zero. REFFREQ must be nonzero. MEASURED marks the
+first completed presence measurement. REFOK is updated thereafter.
+Presence is an indication of input rate, with lock checked separately.
+
+Write CLKSEL only with both edge masks clear, calibration idle and the
+output disabled. When locked, also wait for all channels to be idle.
+Ignore writes that violate these conditions, out-of-range requests
+and requests while switching.
+An accepted request records the selection and sets SWITCHING until
+completion. An immediate completion is allowed. While switching, block
+FIFO insertion, abort snapshots and hold the output low. At completion
+publish the active reference and SWITCH_FAIL together and clear
+SWITCHING. Success requires lock on the requested reference. On failure
+retain the old reference or fall back to 0. LOCKED reports the actual
+state even if fallback fails. A switch invalidates old time. Discard
+outstanding transfers or complete them before clearing SWITCHING.
+No record from the old clock may arrive after the subsequent CLEAR.
+Reinitialise before using timestamps again.
+No spontaneous switch is allowed.
+
+## Periodic output
+
+One output schedules one pulse per arming. It uses no FIFO entry.
+If INFO bit 21 is clear the entire block at 0x6C–0x7C is absent.
+
+| PEROUT bits | Read | Write |
+|---|---|---|
+| 0 ARM | Pulse requested | 1 arm, 0 cancel |
+| 1 EN | Output enabled | 0 disable, 1 enable |
+| 2 BUSY | Cancellation or completion still crossing clock domains | Ignored |
+| 3 FIRED | Pulse began since last accepted arming | Ignored |
+| 4 LEVEL | Synchronised output level | Ignored |
+| 5 IE | Interrupt for pulse starts enabled | Set interrupt enable to this bit |
+| 6 PEND | Pulse start pending | 1 clears PEND and ignores all other bits of this write |
+| 23:16 COUNT | Pulse starts modulo 256 | Ignored |
+
+Write TARGET and WIDTH only with ARM and BUSY clear. Otherwise writes
+to those words are ignored. Write both halves of each before setting
+ARM and EN together. Hardware accepts arming only while idle, locked
+and outside a switch. Acceptance clears FIRED and commits both 64-bit
+values together. Reasserting ARM while busy or armed cannot replace
+the committed values.
+
+Use a future target, a width of at least four ticks and at least four
+low ticks between pulses. Schedule within one counter epoch without
+wrapping target + width. A smaller width is clamped to four. Allow
+time for arming to reach the counter. If the target has already passed
+when arming takes effect, no late edge is generated. Software must
+cancel a stale arming before reuse or wrap.
+
+The output rises on the edge loading TARGET and falls on the edge
+loading TARGET + WIDTH. At the rise, save the fall time independently
+so the next pulse can be programmed while high. The start disarms the
+pulse, sets FIRED and PEND and increments COUNT once. A concurrent
+clear of PEND loses to a new start. Clearing PEND leaves FIRED and COUNT
+alone. Clearing ARM cancels a pending rise and preserves a pulse already
+high. Once ARM and BUSY are both clear, no further rise can result from
+that arming and FIRED and COUNT include any rise that won the race.
+
+Clearing EN disarms, forces the output low and clears PEND. Reset, a
+switch or loss of lock also disables the output and forces it low even
+if the counter stops. Software scheduling margins, minimum period and
+whether to skip an edge too near to arm are driver policy.

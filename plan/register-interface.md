@@ -13,8 +13,15 @@ and calibration data without knowing how a channel samples its input.
 
 ## Where it stands
 
-The register map is defined only in the header of `fpga/src/ts.sv` (and copied into
-`how-it-works.md`). The driver already reads from the hardware the number of channels,
+The [version 1.0 draft](../interface.md) keeps the 256-byte register
+space and the three reads per event. Indexed channel and histogram
+access lets a TDC have more bins than would fit in a direct register
+array. A distinct ID prevents a prototype driver from misreading ticks.
+The [Lean layout](../fpga/lean/TsSpec/Registers.lean) covers the offsets,
+access modes and event header.
+
+The prototype register map is defined in the header of `fpga/src/ts.sv`
+and copied into `how-it-works.md`. The driver already reads the number of channels,
 the FIFO depth, the counter rate and which channels are internal. Built into it still:
 
 - the fixed delay from an edge to its timestamp (17 units, `MCTC_EVT_DELAY`);
@@ -37,7 +44,7 @@ the FIFO depth, the counter rate and which channels are internal. Built into it 
 The interface is the multi-channel timestamping clock, MCTC, and the driver is named after
 it, not this board: the driver `ptp_jclark_mctc`, its compatible `jclark,mctc`, the PHC's
 name "jclark MCTC", the module package `jclark-mctc-modules`, and the ID register, which
-reads "MCTC". `jclark` is the owner's device-tree prefix. The names are free to change until
+reads "MCTC" on the prototype and "MCT1" in the draft. `jclark` is the owner's device-tree prefix. The names are free to change until
 a first release.
 
 ## Specification and verification

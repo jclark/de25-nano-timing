@@ -3,8 +3,8 @@
 Draft for [architecture review](architecture.md). Give the driver an event
 `(channel, falling, tick, bin)`. The FPGA identifies the interval containing
 the edge. The driver estimates the time within that interval and converts it
-to PHC time. Keep the three reads and the level interrupt. Leave the register
-layout open.
+to PHC time. Keep the three reads and the level interrupt. See the
+[proposed register layout](../interface.md#access-and-discovery).
 
 ## What a tick and a bin mean
 
@@ -282,6 +282,6 @@ In particular, queue two events with different high words and make a
 faulty HI read follow the new head. The existing
 [handshake checks](../fpga/formal/ts10m_fv.sv) cover a different boundary.
 
-Before assigning fields, review the cost of the wider FIFO and delayed
+Before implementing the draft, review the cost of the wider FIFO and delayed
 tick selection, the disabled-channel acknowledgement, and the policy
 for events queued across a PHC step.
