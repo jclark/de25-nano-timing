@@ -27,3 +27,15 @@ import TsSpec.Micro.Sampler
 import TsSpec.Micro.Snapshot
 import TsSpec.Micro.Integrated
 import TsSpec.Micro.Contract
+import TsSpec.Progress
+import TsSpec.Driver
+import TsSpec.Polling
+import TsSpec.Epoch
+import TsSpec.Micro.Progress
+import TsSpec.Micro.Epoch
+import TsSpec.Micro.Crossing
+import TsSpec.Micro.Gray
+import TsSpec.Micro.Cancel
+import TsSpec.Micro.Disable
+import TsSpec.Micro.Return
+import TsSpec.Micro.Service

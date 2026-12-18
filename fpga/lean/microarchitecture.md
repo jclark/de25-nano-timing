@@ -31,7 +31,8 @@ values. Leave unspecified power-up values free, even if reset later
 sets them. Define `step` using the pre-edge state for every clock domain.
 The edge flags allow stopped clocks and simultaneous edges. The sampler
 and reference controller distinguish positive and negative edges.
-A synchroniser advances by one stage per receiving edge.
+The RTL comparison advances each synchroniser by one stage per receiving
+edge. The [delay proofs](#clock-crossings) vary what the first stage sees.
 
 ## What the proofs cover
 
@@ -106,8 +107,98 @@ start at configuration and continue across bus reset.
 `Integrated.preserves` carries the invariant across subsequent edges,
 including fast-only edges and warm reset. The master must hold a pending
 NOW access and a clock acknowledgement must correspond to a request.
-The background rules constrain safety. Progress still needs clock and
-service assumptions, as in the separate bounds above.
+The background rules constrain safety. The progress obligations below
+also need clock and service assumptions.
+
+### Progress at the bus
+
+[Progress](TsSpec/Progress.lean) sets the [interface deadlines](../../interface.md)
+in nanoseconds. `Job.visible` relates completion to the driver's register
+tests, including BUSY after disarming. A negative result such as NOW_FAILED
+counts as completion. An implementation must exhibit completion by the
+deadline or bound every waiting prefix through its next service edge.
+`Job.no_overrun` rules out a still-waiting prefix beyond that limit.
+
+In the [clocked bounds](TsSpec/Micro/Progress.lean), `Progress.visible`
+matches all six hardware conditions to the register tests. The bounds
+assume an uninterrupted operation, a held stalled read, system edges
+at most 10 ns apart and
+reference edges at most 20 ns apart, including the first edge. Disable
+and cancel also require a running counter at four fast edges per system
+period, with controls held steady.
+
+| Operation | Interface limit | Clocked argument allowing delay |
+|---|---:|---|
+| NOW_LO | 10 µs | At most 256 stalled system edges plus the response, even if the counter stops |
+| Disable | 100 µs | IDLE and divider reset within 11 system periods |
+| Cancel | 100 µs | Idle within 11 system periods |
+| Calibration | 100 ms | At most 65,577 busy system edges plus observation |
+| Measurement | 100 ms | Two reset-release edges and two 524,288-edge reference windows, then up to three system edges |
+| Switch | 100 ms | Up to four reference edges for dispatch, 1,048,644 for the active controller including fallback and five system edges for publication |
+
+The reference results are separate dispatch, controller and return
+proofs. They assume a ready controller for a new switch, a drained
+handshake and stable commands and results. Completion can report failure.
+The probe that additionally requires LOCKED needs a working clock source.
+[Polling](TsSpec/Polling.lean) checks that all nine driver timeouts
+leave at least 100 µs beyond the device budgets, even allowing measurement
+and switching in sequence. `poll_safe` requires bus and scheduling
+overhead to fit in the remaining margin.
+
+### Clock crossings
+
+[Delayed](TsSpec/Micro/Delayed.lean) lets first-stage flops independently
+retain their old values. The following synchronous stages are timed
+in their receiving domains. `exact_step` recovers the RTL comparison
+model with ideal observations. `start`, `preserved` and `cycle` carry
+the composed bus proof through these choices. Each mask bit has its own
+observation history. The MISSED word remains unspecified at the bus.
+
+* [Crossing](TsSpec/Micro/Crossing.lean) proves conservation of an
+  outstanding event and stability of its payload even with arbitrary
+  delays. A stable toggle taken by the second receiving edge reaches
+  the second stage by the third. A fresh NOW request captures on fast
+  edge three or four. Its response may also be a system edge late.
+  The system timeout and [calibration timer](TsSpec/Micro/Delayed.lean)
+  keep working even with arbitrary delays.
+* [Disable](TsSpec/Micro/Disable.lean) and [Cancel](TsSpec/Micro/Cancel.lean)
+  allow the fast and system edge alignment to vary each period. Progress
+  requires bounded deferral in both directions. A start notification
+  must never defer twice consecutively for the cancellation safety proof.
+  At idle the previous request cannot fire or produce a late start report.
+  [Return](TsSpec/Micro/Return.lean) allows mixed clock result bits at
+  the first observation. They must settle by the next one.
+* [Gray](TsSpec/Micro/Gray.lean) allows each bit to resolve independently
+  across one source transition per sampling aperture. With at most 14
+  increments between observations, successive differences recover every
+  miss, allowing one still owed until a stable sample. The four-bit
+  counter can wrap. The software byte still wraps at 256. The proof
+  assumes ordered transitions, supported by the [Gray path constraint](../constraints/ts.sdc).
+  `overlapping` gives a counterexample if transitions overlap. Physical
+  timing and resolution of metastability are assumptions.
+
+### Driver transactions
+
+[Driver](TsSpec/Driver.lean) models the capture paths under the driver
+lock. Other software cannot change the latch or masks between accesses.
+Autonomous actions and sticky reset can intervene. A changed selection
+clears the masks, polls IDLE, reads MISSED and NOW, checks STATUS and
+installs the new cutoff and masks. `WriteEdges.applied` proves agreement
+with the hardware bits for a writable channel in the absence of reset.
+An IDLE timeout or failed NOW leaves the driver selection off.
+The interrupt checks status even when empty and pops at most twice the
+advertised depth. A failed check suppresses further reports. Timestamp
+conversion can discard a record.
+
+[History](TsSpec/Epoch.lean) dates each queued or held record strictly
+before the current fast count. [The hardware proof](TsSpec/Micro/Epoch.lean)
+starts with empty slots and assumes a filled sampler pipeline, samples
+dated no later than capture and no counter wrap. `Crossing.clock` connects
+a fresh NOW reply to the IDLE boundary. `no_previous_selection` excludes
+every record already held or queued there from subsequent reports on
+that channel under the new selection. The cutoff is the NOW tick before
+the enable writes. Equality passes. This concerns decoded event ticks,
+with a continuous counter and no intervening clock change.
 
 ### Event delivery
 
@@ -125,7 +216,10 @@ resynchronisation. It counts actual grants in the clock trace. Full FIFO
 stalls can take arbitrarily long. A pop from a full FIFO makes room for
 the next system edge. The [bus proofs](TsSpec/Timestamp.lean) describe
 how continued reads drain older records and reconstruct the timestamp.
-The results are separate lemmas with explicit preconditions.
+[Service](TsSpec/Micro/Service.lean) proves the same grant bound for
+independently delayed request and acknowledgement crossings once the
+request is visible. The results are separate lemmas with explicit
+preconditions.
 
 ## How the RTL comparison works
 

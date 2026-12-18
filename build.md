@@ -190,6 +190,8 @@ It fails on any error, warning or unfinished proof.
 - `TsSpec/FourPhase.lean` connects the resolved edge to that theorem using the four-phase sampler, aligned counter history and inverted samples for a fall. The edge must pass any divider and have a free slot at capture.
 - `TsSpec/Window.lean` proves the frequency window for 10 MHz presence.
 - `TsSpec/Target.lean` proves nearest-tick rounding with a fractional anchor, monotonicity and separation of targets at least a tick apart.
+- `TsSpec/Progress.lean` defines the six operation deadlines and the grant bound. `TsSpec/Polling.lean` compares the device budgets with the driver timeouts.
+- `TsSpec/Driver.lean` models capture mask writes, IDLE polling, snapshot reads and the bounded interrupt drain under the driver lock. `TsSpec/Epoch.lean` proves that the tick cutoff excludes records held or queued at the IDLE boundary.
 
 The bus model describes accepted full-word accesses. Hardware transitions
 supply disable acknowledgements, snapshot replies, pulse starts, switch
@@ -200,8 +202,11 @@ observes given these transitions.
 ### Clocked Lean models and RTL comparison
 
 [TsSpec/Micro](fpga/lean/microarchitecture.md) models individual clock
-edges, synchronisers, queues and timers. It proves selected completion
-bounds. The [composed bus theorem](fpga/lean/microarchitecture.md#the-composed-bus-theorem)
+edges, synchronisers, queues and timers. Its [progress proofs](fpga/lean/microarchitecture.md#progress-at-the-bus)
+relate the clocked bounds to the interface deadlines. The
+[clock crossing proofs](fpga/lean/microarchitecture.md#clock-crossings)
+allow late observations and skew between bits under explicit timing assumptions.
+The [composed bus theorem](fpga/lean/microarchitecture.md#the-composed-bus-theorem)
 covers aligned full-word accesses at every offset, stalled reads and idle cycles.
 [Background.lean](fpga/lean/TsSpec/Background.lean) constrains concurrent
 hardware activity. The combined invariant starts at the first system reset edge.
@@ -229,6 +234,14 @@ The first test exports the Lean register layout with `Layout.lean`.
 `check-offsets.py` compiles assertions against the driver macros, checks
 the word indices, read cases and write selects in `ts.sv` and emits the
 adapter's byte offsets. It expects the existing decoder syntax.
+`DriverReplay.lean` scripts capture configuration and interrupt handling.
+`driver.py` checks the register and timeout of every poll site, then compiles
+the driver's actual enable, NOW, IRQ and related functions with a host shim
+and the host Linux PTP headers. The replay checks lock coverage, MMIO order,
+mask and cutoff changes, error paths, the drain limit and reported ticks.
+Time conversion is the identity here. Periodic output and miss logging
+are outside this replay.
+
 `Replay.lean` emits each offset and word from the proved event transaction.
 The production C `mctc_pop` runs against Verilated `ts_fifo` through a small
 MMIO adapter. The adapter supplies clock and fault bits and drives arrivals,

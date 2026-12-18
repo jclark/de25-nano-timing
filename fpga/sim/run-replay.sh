@@ -7,6 +7,8 @@ mkdir -p "$out"
 ../lean/check.sh
 (cd ../lean && PATH="$HOME/.elan/bin:$PATH" lake env lean --run Layout.lean) > "$out/layout"
 python3 check-offsets.py "$out/layout" "$out/offsets.hpp"
+(cd ../lean && PATH="$HOME/.elan/bin:$PATH" lake env lean --run DriverReplay.lean) > "$out/driver.rows"
+python3 driver.py "$out/driver.rows"
 (cd ../lean && PATH="$HOME/.elan/bin:$PATH" lake env lean --run Replay.lean) > "$out/rows"
 cc -Wall -Wextra -Werror -c pop.c -o "$out/pop.o"
 verilator -CFLAGS "-I$out" --cc --exe --build -j 4 --top-module replay --Mdir "$out" \

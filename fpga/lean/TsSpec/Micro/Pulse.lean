@@ -3,7 +3,7 @@ import TsSpec.Micro.Advance
 namespace TsSpec.Micro.System
 open TsSpec.Registers
 
-private theorem idle_phase (p : Periodic.State) :
+theorem idle_phase (p : Periodic.State) :
     ((Periodic.view p).phase == .idle) = Periodic.idle p := by
   unfold Periodic.view Periodic.idle
   cases p.arm <;> cases p.request <;> cases p.back.last <;> cases p.fired <;> rfl
