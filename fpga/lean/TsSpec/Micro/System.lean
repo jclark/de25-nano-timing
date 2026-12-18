@@ -128,7 +128,8 @@ def histogram (c : Calibration.State) : Bus.Calibration :=
   ⟨c.channel.toNat, c.busy, c.done, fun k => if c.done then (c.frozen k).zeroExtend 32 else 0⟩
 
 def view (s : State) (h : History) : Bus.State :=
-  { queue := Ring.view s.fifo, irq := s.reg.irqEnable
+  { missed := fun k => if k < 2 then s.fifo.missed.extractLsb' (8*(1-k)) 8 else 0
+    queue := Ring.view s.fifo, irq := s.reg.irqEnable
     enable := s.reg.enable.zeroExtend 32, falling := s.reg.falling.zeroExtend 32
     disabled := (pair s.a.idle s.b.idle).zeroExtend 32, div := divs s.reg
     remaining := fun k => if k = 0 then s.a.remaining.toNat else if k = 1 then s.b.remaining.toNat else 0
@@ -143,8 +144,7 @@ def response (s : State) (h : History) (a : Access) : Bus.Response :=
   { tag := h.serial, tick := s.snap.sample
     elapsed := if Snapshot.expired s.snap then 10000 else s.snap.elapsed.toNat * 10
     other := bif a.sel REFOK then (s.reg.present.last.extractLsb' 0 4).zeroExtend 32 else
-      bif a.sel REFFREQ then 10000000 else bif a.sel MISSED then
-        0#16 ++ s.fifo.missed.extractLsb' 0 8 ++ s.fifo.missed.extractLsb' 8 8 else 0 }
+      bif a.sel REFFREQ then 10000000 else 0 }
 
 def transaction (s : State) (h : History) (a : Access) :=
   if a.wr then Bus.write device (view s h) a.offset a.value

@@ -47,10 +47,16 @@ The `.deb` package is created only if no check fails:
 | `ring` | Synthesis reports any combinational loop other than the 63 cells of the calibration oscillator, or fails to retain that loop |
 | `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
 | `gray` | Missing or failing post-fit 2.4 ns skew check across the 21 four-bit missed counters |
+| `notice`, `clock_result` | Missing or failing 5 ns skew check for pulse start relative to arm acknowledgement, or clock selection and failure relative to done |
+| `synchronizers` | A first stage is missing or duplicated, has no positive interstage slack, or lacks a worst-case MTBF estimate above a billion years at the Quartus default rates |
 | `spread` | (Warning only) A channel's four sampling instants spread over more than 450 ps at some timing corner |
 
 `fpga/check.py` also prints per-clock setup and hold slack and Design Assistant rule counts for comparing builds.
-You can run it by itself on an existing build tree.
+You can run it by itself on an existing build tree. For the crossing checks, run
+`window6.sh` first and pass its output to `check.py --window6`. Keep the matching
+`rptw6/` directory with the design. The JSON includes the first-stage slack
+of every expected synchronizer at every corner. See the
+[clock crossing assumptions](fpga/lean/microarchitecture.md#clock-crossings).
 
 Results go in `fpga/out/`:
 
@@ -178,7 +184,7 @@ It fails on any error, warning or unfinished proof.
 
 - `TsSpec/Edge.lean` proves detection for rising transitions at least four sample intervals apart, and the one-period falling case. Its one-sample error bound needs six intervals between transitions.
 - `TsSpec/Registers.lean` defines the [0.1 byte offsets](interface.md#access-and-discovery), checks the layout and proves the packed header round trip.
-- `TsSpec/Device.lean` and `TsSpec/Bus.lean` define the device description and the state seen by the driver. `Bus.read` and `Bus.write` take an offset and return a 32-bit word and the next state. Only EVT and NOW_LO reads and writes to the listed controls, including CLEAR, can change state. Each read of REFOK, REFINFO, REFFREQ, MISSED or UNCERTAIN can return an arbitrary word in this model.
+- `TsSpec/Device.lean` and `TsSpec/Bus.lean` define the device description and the state seen by the driver. `Bus.read` and `Bus.write` take an offset and return a 32-bit word and the next state. Only EVT and NOW_LO reads and writes to the listed controls, including CLEAR, can change state. Each read of REFOK, REFINFO or REFFREQ can return an arbitrary word in this model.
 - `TsSpec/Channels.lean` relates ID, VERSION, FREQ, INFO and indexed CHINFO reads to the device constants. Event validity uses the advertised channel and bin counts. It proves IDLE behaviour, the disable acknowledgement, idle-only divider programming and the spacing of selected edges.
 - `TsSpec/ClockBus.lean` proves snapshot word pairing, timeout, rejection of late replies, sticky NOW_FAILED and recovery. It also proves switch guards, SWITCHING and the publication of the active reference, lock and failure on completion.
 - `TsSpec/Periodic.lean` proves ARM, BUSY, PEND and count behaviour. A cancellation can race with a rise. Once ARM and BUSY both read clear, the old request can no longer fire.
@@ -192,6 +198,9 @@ It fails on any error, warning or unfinished proof.
 - `TsSpec/Target.lean` proves nearest-tick rounding with a fractional anchor, monotonicity and separation of targets at least a tick apart.
 - `TsSpec/Progress.lean` defines the six operation deadlines and the grant bound. `TsSpec/Polling.lean` compares the device budgets with the driver timeouts.
 - `TsSpec/Driver.lean` models capture mask writes, IDLE polling, snapshot reads and the bounded interrupt drain under the driver lock. `TsSpec/Epoch.lean` proves that the tick cutoff excludes records held or queued at the IDLE boundary.
+- `TsSpec/Missed.lean` specifies packed counters and sticky uncertainty and proves the driver's modulo-256 difference across an interval of transfers.
+- `TsSpec/OutputDriver.lean` covers cancellation, scheduling, programming, retry and interrupt acknowledgement. `TsSpec/Adjust.lean` covers changes to the clock mapping and the effect of rearming failure.
+- `TsSpec/Setup.lean` covers reference selection, switch outcomes, divider programming and calibration.
 
 The bus model describes accepted full-word accesses. Hardware transitions
 supply disable acknowledgements, snapshot replies, pulse starts, switch
@@ -234,13 +243,15 @@ The first test exports the Lean register layout with `Layout.lean`.
 `check-offsets.py` compiles assertions against the driver macros, checks
 the word indices, read cases and write selects in `ts.sv` and emits the
 adapter's byte offsets. It expects the existing decoder syntax.
-`DriverReplay.lean` scripts capture configuration and interrupt handling.
+`DriverReplay.lean` scripts driver transactions by offset.
 `driver.py` checks the register and timeout of every poll site, then compiles
-the driver's actual enable, NOW, IRQ and related functions with a host shim
-and the host Linux PTP headers. The replay checks lock coverage, MMIO order,
-mask and cutoff changes, error paths, the drain limit and reported ticks.
-Time conversion is the identity here. Periodic output and miss logging
-are outside this replay.
+functions extracted from the production driver with a host shim and Linux
+PTP headers. Replay checks lock coverage, MMIO order, selection and cutoff
+changes, the drain limit, reported ticks, missed counts and warnings.
+It also exercises periodic output cancellation, interrupts and late retries,
+clock adjustments, calibration and reference switching. Capture uses
+identity timestamp conversion. The clock adjustment cases check the Q32
+mapping separately.
 
 `Replay.lean` emits each offset and word from the proved event transaction.
 The production C `mctc_pop` runs against Verilated `ts_fifo` through a small

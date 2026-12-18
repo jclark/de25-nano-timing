@@ -82,6 +82,8 @@ structure State where
   nowFailed : Bool := false
   snapshot : BitVec 64 := 0
   serial : Nat := 0
+  missed : Nat → BitVec 8 := fun _ => 0
+  uncertain : Word := 0
 
 def State.ready (s : State) := s.locked && !s.switching
 
@@ -124,6 +126,10 @@ def snapshotRead (s : State) (r : Response) : Word × State :=
     (r.tick.extractLsb' 0 32, {s with snapshot := r.tick, serial := s.serial + 1})
   else (0, {s with snapshot := 0, nowFailed := true, serial := s.serial + 1})
 
+def State.bank (s : State) (d : Device) (k : Nat) : Word :=
+  let byte := fun i => if i < d.channels then s.missed i else 0
+  if 4*k ≥ d.channels then 0 else byte (4*k+3) ++ byte (4*k+2) ++ byte (4*k+1) ++ byte (4*k)
+
 def data (d : Device) (s : State) (o : Nat) (other : Word) : Word :=
   match o with
   | ID => 0x4d435431
@@ -153,7 +159,8 @@ def data (d : Device) (s : State) (o : Nat) (other : Word) : Word :=
   | CAL => s.cal.word
   | CALBIN => BitVec.ofNat 32 s.calbin
   | CAL_COUNT => if s.cal.done && s.calbin < d.bins s.cal.channel then s.cal.counts s.calbin else 0
-  | _ => other
+  | UNCERTAIN => s.uncertain
+  | _ => if MISSED ≤ o ∧ o < MISSED + 32 ∧ o % 4 = 0 then s.bank d ((o-MISSED)/4) else other
 
 def read (d : Device) (s : State) (o : Nat) (r : Response := {}) : Word × State :=
   if o = EVT then
@@ -182,7 +189,7 @@ def update (d : Device) (s : State) (o : Nat) (w : Word) : State :=
   match o with
   | CTRL => {s with irq := w.getLsbD 0}
   | CLEAR => if w.getLsbD 0 then
-      {s with queue := Event.clear s.queue, resetSeen := false, nowFailed := false, lost := false}
+      {s with queue := Event.clear s.queue, missed := fun _ => 0, uncertain := 0, resetSeen := false, nowFailed := false, lost := false}
     else s
   | ENABLE =>
     let m := w &&& s.allowed d
@@ -219,12 +226,11 @@ theorem writable : ((layout.filter fun r => decide (r.access ≠ .ro)).map Regis
 /-- Unspecified read data may differ at each access. These offsets
 are deliberately abstract, even where the implementation returns zero. -/
 theorem unspecified (d : Device) (s : State) (r : Response) :
-    ∀ o ∈ [REFOK, REFINFO, REFFREQ, UNCERTAIN, MISSED, MISSED+4, MISSED+8,
-           MISSED+12, MISSED+16, MISSED+20, MISSED+24, MISSED+28],
+    ∀ o ∈ [REFOK, REFINFO, REFFREQ],
       read d s o r = (r.other, s) ∧ ∀ w, write d s o w = (0, s) := by
   intro o h
   simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases h with rfl | rfl | rfl <;>
     exact ⟨rfl, fun _ => rfl⟩
 
 end TsSpec.Bus

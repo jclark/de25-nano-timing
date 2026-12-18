@@ -22,7 +22,12 @@ def background (s : State) (p : Pins) (fastEdge : Bool) : Bus.Background :=
   let left := Capture.step s.a ⟨fastEdge,true⟩ (captureIn s p 0)
   let right := Capture.step s.b ⟨fastEdge,true⟩ (captureIn s p 1)
   let r := s.reg
-  { arrival := arriving s
+  { increments := fun k => if k < 2 then
+      (if k = 0 then Capture.delta s.a else Capture.delta s.b).zeroExtend 8 +
+        (bif Fabric.resync r && (Ring.pending s.fifo (offer s)).getLsbD k then 1 else 0)
+      else 0
+    unreliable := 0
+    arrival := arriving s
     idle := (pair left.idle right.idle).zeroExtend 32
     remaining := fun k => if k = 0 then left.remaining.toNat else if k = 1 then right.remaining.toNat else 0
     notice := Periodic.reported s.pulse, enabled := s.pulse.enable

@@ -108,7 +108,7 @@ theorem clear_faults (d : Device) (s : State) :
     Protocol.healthy (read d a STATUS).1 = s.ready ∧
     a.snapshot = s.snapshot ∧ a.serial = s.serial := by
   let a := {s with
-    queue := Event.clear s.queue, resetSeen := false, nowFailed := false, lost := false}
+    queue := Event.clear s.queue, missed := fun _ => 0, uncertain := 0, resetSeen := false, nowFailed := false, lost := false}
   change a.status.getLsbD 7 = false ∧ Protocol.healthy a.status = s.ready ∧
     a.snapshot = s.snapshot ∧ a.serial = s.serial
   rw [(flags a).1, Protocol.status_ok]

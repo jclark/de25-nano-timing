@@ -7,6 +7,8 @@ computed without the address, write data or the post-edge state. -/
 namespace TsSpec.Bus
 
 structure Background where
+  increments : Nat → BitVec 8
+  unreliable : Word
   arrival : Option Event.Event
   idle : Word
   remaining : Nat → Nat
@@ -46,6 +48,8 @@ def Background.calibration (x : Background) (c : Calibration) : Calibration :=
 
 def Background.advance (x : Background) (clear : Bool) (b : State) : State :=
   {b with
+    missed := fun k => if clear then 0 else b.missed k + x.increments k
+    uncertain := b.uncertain ||| x.unreliable
     queue := if clear then b.queue else Event.insert b.queue x.arrival.toList
     disabled := x.idle
     remaining := x.remaining

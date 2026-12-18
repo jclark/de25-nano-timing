@@ -9,7 +9,7 @@ open TsSpec.Registers
 def started (s : State) := {s with pulse := s.pulse.rise}
 def settled (s : State) := {s with pulse := s.pulse.ack}
 
-private theorem bits (p : Output) :
+theorem output_bits (p : Output) :
     p.word.getLsbD 0 = (p.phase == .armed) ∧
     p.word.getLsbD 2 = (p.phase == .cancelling || p.phase == .returning) ∧
     p.word.getLsbD 3 = p.fired ∧ p.word.getLsbD 6 = p.pend ∧
@@ -37,7 +37,7 @@ theorem arm (has : d.perout) (run : s.ready) (idle : s.pulse.phase = .idle) :
     a.pulse.target = s.pulse.target ∧ a.pulse.width = s.pulse.width := by
   rw [command d s has]
   dsimp only
-  rw [output_status _ _ has, (bits _).1, (bits _).2.2.1]
+  rw [output_status _ _ has, (output_bits _).1, (output_bits _).2.2.1]
   simp [Output.command, run, idle]
 
 theorem protected_words (busy : s.pulse.phase ≠ .idle) (w : Word) :
@@ -63,7 +63,7 @@ theorem cancel (has : d.perout) (run : s.ready) (armed : s.pulse.phase = .armed)
     a.pulse.phase = .cancelling ∧ a.pulse.en = true ∧ a.pulse.level = s.pulse.level := by
   rw [command d s has]
   dsimp only
-  rw [output_status _ _ has, (bits _).1, (bits _).2.1]
+  rw [output_status _ _ has, (output_bits _).1, (output_bits _).2.1]
   simp [Output.command, run, armed]
 
 theorem cancel_ack (has : d.perout) (cancelled : s.pulse.phase = .cancelling) :
@@ -71,7 +71,7 @@ theorem cancel_ack (has : d.perout) (cancelled : s.pulse.phase = .cancelling) :
     (read d a PEROUT).1.getLsbD 0 = false ∧ (read d a PEROUT).1.getLsbD 2 = false ∧
     a.pulse.count = s.pulse.count ∧ a.pulse.fired = s.pulse.fired ∧ started a = a := by
   dsimp only
-  rw [output_status _ _ has, (bits _).1, (bits _).2.1]
+  rw [output_status _ _ has, (output_bits _).1, (output_bits _).2.1]
   simp [settled, Output.ack, started, Output.rise, cancelled]
 
 /-- Also covers a simultaneous PEND clear, which is ordered before the rise. -/
@@ -86,14 +86,14 @@ theorem fire (has : d.perout) (en : s.pulse.en)
     (settled a).pulse.count = s.pulse.count + 1 ∧ started (settled a) = settled a := by
   dsimp only
   rw [clear_pending _ _ has _ (by decide), output_status _ _ has, output_status _ _ has,
-    (bits _).1, (bits _).2.1, (bits _).2.2.1, (bits _).2.2.2.1, (bits _).2.2.2.2, (bits _).2.1]
+    (output_bits _).1, (output_bits _).2.1, (output_bits _).2.2.1, (output_bits _).2.2.2.1, (output_bits _).2.2.2.2, (output_bits _).2.1]
   rcases can with h | h <;> simp [started, settled, Output.rise, Output.ack, en, h]
 
 theorem quiescent (has : d.perout)
     (armOff : (read d s PEROUT).1.getLsbD 0 = false)
     (busyOff : (read d s PEROUT).1.getLsbD 2 = false) : started s = s := by
-  rw [output_status _ _ has, (bits _).1] at armOff
-  rw [output_status _ _ has, (bits _).2.1] at busyOff
+  rw [output_status _ _ has, (output_bits _).1] at armOff
+  rw [output_status _ _ has, (output_bits _).2.1] at busyOff
   cases h : s.pulse.phase <;> simp_all [started, Output.rise]
 
 theorem rearm_busy (has : d.perout) (run : s.ready) (busy : s.pulse.phase ≠ .idle) :
@@ -110,7 +110,7 @@ theorem disable_output (has : d.perout) :
     a.pulse.level = false ∧ a.pulse.count = s.pulse.count := by
   rw [command d s has]
   dsimp only
-  rw [output_status _ _ has, (bits _).1, (bits _).2.2.2.1]
+  rw [output_status _ _ has, (output_bits _).1, (output_bits _).2.2.2.1]
   cases h : s.pulse.phase <;> simp [Output.command, h]
 
 end TsSpec.Bus

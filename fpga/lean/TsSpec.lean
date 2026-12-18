@@ -39,3 +39,10 @@ import TsSpec.Micro.Cancel
 import TsSpec.Micro.Disable
 import TsSpec.Micro.Return
 import TsSpec.Micro.Service
+import TsSpec.Missed
+import TsSpec.Micro.Missed
+import TsSpec.Adjust
+import TsSpec.Micro.Joined
+import TsSpec.Micro.Array
+import TsSpec.Setup
+import TsSpec.Micro.Front

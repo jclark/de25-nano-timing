@@ -22,6 +22,8 @@ check failed. What is checked:
   regions    the samplers' placement regions in assignments.qsf are the fitter's, and (with
              --window6) every sampler is inside its region
   gray       (with --window6) missed-count crossing meets the skew bound at each corner
+  notice, clock_result (with --window6) periodic and reference result skew
+  synchronizers (with --window6) first-stage slack and per-chain MTBF estimates
   spread     (with --window6) the four sampling instants of each channel within SPREAD_WARN ps
 """
 import json, os, re, sys
@@ -96,6 +98,81 @@ def table(text, title):
     if not m:
         return None
     return [[c.strip() for c in l.strip().strip(';').split(';')] for l in m.group(2).splitlines()]
+
+def synchronizers():
+    """First stages in the board configuration, including every bit of each bus."""
+    names = set()
+    for prefix, nodes in [
+        ('u_ts|', 'cd_m1 fail_m1 lock_m[0]'),
+        ('u_ts|u_capture|', 'ping_m1 pong_m1'),
+        ('u_ts|u_snapshot|', 'snap_m1 snap_ack_m1'),
+        ('u_ts|u_perout|', 'pack_m1 pfr_m1 plv_m1 parm_m1 pen_m1'),
+        ('u_ts|u_cal|', 'cal_ack_m1 cal_gate_m1'),
+        ('u_tsclk|', 'rs[0] rq[0] tl[0]'),
+    ]:
+        names.update(prefix + node for node in nodes.split())
+    for bus, width in [('u_ts|cst_m1', 2), ('u_ts|rok_m1', 4), ('u_ts|cur_m1', 3),
+                       ('u_tsclk|m1', 4), ('u_ts|u_cal|cal_sel_m1', 21)]:
+        names.update(f'{bus}[{bit}]' for bit in range(width))
+    for ch in range(21):
+        for signal in ('en', 'fall', 'ack', 'req'):
+            names.add(f'u_ts|u_capture|{signal}_m1[{ch}]')
+        names.update(f'u_ts|u_capture|miss_m1[{ch}][{bit}]' for bit in range(4))
+    return names
+
+def settling(report):
+    expected = synchronizers()
+    slack = {}
+    for section in report.split('Synchronizer Chain #')[1:]:
+        fields = dict(re.findall(r'^; +(.*?) +; (.*?) *;', section, re.M))
+        name = fields.get('Synchronization Node')
+        if name not in expected:
+            continue
+        if name in slack or fields.get('Included in Design MTBF') != 'Yes':
+            raise ValueError(f'duplicate or excluded chain {name}')
+        if fields.get('Worst-Case MTBF (years)') != 'Greater than 1 Billion':
+            raise ValueError(f'MTBF below Quartus reporting ceiling for {name}')
+        # Total Tmet includes slack *after* stage two. Check the first hop itself.
+        value = fields.get(f'Output Slack - Tmet_{name} (ns)', '')
+        if not re.fullmatch(r'[0-9]+\.[0-9]+', value) or float(value) <= 0:
+            raise ValueError(f'missing or nonpositive first-stage slack for {name}')
+        slack[name] = float(value)
+    if expected - slack.keys():
+        raise ValueError('missing synchronizer ' + min(expected - slack.keys()))
+    return slack
+
+def crossings(design, w6):
+    parts = re.split(r'^Gray corner (\S+)$', w6, flags=re.M)
+    corners = dict(zip(parts[1::2], parts[2::2]))
+    reports = {'Fast_fix4_0C_Model', 'Slow_fix4_100C_Model', 'Slow_fix4_0C_Model',
+               'Slow_fix4a_0C_Model'}
+    if corners.keys() != reports or len(parts) != 1 + 2*len(reports):
+        check('crossings', False, 'missing, duplicate or unknown timing corner')
+        return
+    for name, paths, bound in [('gray', 'gray_f.*miss_m1', '2.400'),
+                               ('notice', 'pfire_f.*parm_f.*pfr_m1.*pack_m1', '5.000'),
+                               ('clock_result', 'ts_done.*ts_mux.*ts_fail.*cd_m1.*cur_m1.*fail_m1', '5.000')]:
+        pattern = (r'Worst-case slack is (-?\d+\.\d+) for "set_max_skew .*' + paths +
+                   r'.* ' + re.escape(bound) + ' ')
+        slack = {}
+        for corner, section in corners.items():
+            values = re.findall(pattern, section)
+            if len(values) == 1:
+                slack[corner] = float(values[0])
+        data[name + '_skew_slack_ns'] = slack
+        check(name, slack.keys() == reports and min(slack.values()) >= 0,
+              'worst slack %.3f ns, %d corners' % (min(slack.values()), len(slack))
+              if slack.keys() == reports else 'missing or duplicate skew report')
+    try:
+        hops = {c: settling(read(os.path.join(design, 'rptw6', c + '_chains.rpt'))) for c in corners}
+    except (ValueError, OSError) as e:
+        check('synchronizers', False, str(e))
+        return
+    data['first_stage_slack_ns'] = hops
+    worst, node = min((v, n) for group in hops.values() for n, v in group.items())
+    check('synchronizers', True, '%d chains per corner, MTBF > 1e9 years each at default rates, '
+          'minimum first-stage slack %.3f ns (%s)' % (len(synchronizers()), worst, node))
+
 
 def main(argv):
     design, window6, json_out = DESIGN, None, None
@@ -226,14 +303,7 @@ def main(argv):
           '%d regions as assigned%s' % (len(want), ', every sampler inside' if window6 else ''))
 
     if window6:
-        # window6.tcl adds a skew check to the post-fit timing netlist.
-        corners = re.findall(r'^Gray corner (.+)$', w6, re.M)
-        slack = [float(v) for v in re.findall(
-            r'Worst-case slack is (-?[0-9.]+) for "set_max_skew .*gray_f.*miss_m1.* 2\.400 ', w6)]
-        data['gray_skew_slack_ns'] = dict(zip(corners, slack))
-        check('gray', bool(corners) and len(slack) == len(corners) and min(slack) >= 0,
-              'worst slack %.3f ns, %d corners' % (min(slack), len(slack))
-              if corners and len(slack) == len(corners) else 'missing Gray bus skew report')
+        crossings(design, w6)
 
         # The spread per channel: the worst over the corners.
         spread = {}

@@ -3,6 +3,11 @@
 # paths in ts.sdc; an input delay on the pins gives them a launch clock and -false_path reports
 # them. Run in the design directory: fpga/q quartus_sta -t window6.tcl. Parse with window6.py.
 project_open top -revision baseline_a55
+# Include the first stages in the MTBF estimate for this analysis only.
+# Automatic identification alone omits them from the design MTBF.
+foreach node {u_ts|*_m1* u_ts|lock_m* u_tsclk|m1* u_tsclk|rq* u_tsclk|tl* u_tsclk|rs*} {
+  set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION "FORCED IF ASYNCHRONOUS" -to $node
+}
 create_timing_netlist
 read_sdc
 # ts.sdc bounds individual nets during fitting. Check total skew on
@@ -13,6 +18,18 @@ if {[get_collection_size $src] != 84 || [get_collection_size $dst] != 84} {
   error "expected 21 four-bit Gray counters and their synchronisers"
 }
 set_max_skew -from $src -to $dst 2.400
+# FIRED travels with the arm acknowledgement, and clock results with
+# done. Allow half a 100 MHz period of skew including clock paths.
+set fire [get_registers {*u_ts|u_perout|pfire_f *u_ts|u_perout|parm_f}]
+set notice [get_registers {*u_ts|u_perout|pfr_m1 *u_ts|u_perout|pack_m1}]
+set result [get_registers {*u_tsclk|ts_done *u_tsclk|ts_mux[*] *u_tsclk|ts_fail}]
+set status [get_registers {*u_ts|cd_m1 *u_ts|cur_m1[*] *u_ts|fail_m1}]
+if {[get_collection_size $fire] < 2 || [get_collection_size $notice] != 2 ||
+    [get_collection_size $result] != 5 || [get_collection_size $status] != 5} {
+  error "missing periodic output or clock result paths"
+}
+set_max_skew -from $fire -to $notice 5.000
+set_max_skew -from $result -to $status 5.000
 set clk [get_clocks {u_baseline_top|ts_pll|altera_iopll_inst_outclk0}]
 # {channel pin sampler-group position-in-group}: channels 0-15 and the 10 MHz inputs, 16-19
 set chans {
@@ -30,6 +47,7 @@ foreach_in_collection oc [get_available_operating_conditions] {
   update_timing_netlist
   set name [string map {" " _} [get_operating_conditions_info $oc -display_name]]
   puts "Gray corner $name"
+  report_metastability -nchains 1000 -file "rptw6/${name}_chains.rpt"
   report_max_skew -detail summary -stdout
   foreach c $chans {
     lassign $c ch p g i
@@ -42,4 +60,4 @@ foreach_in_collection oc [get_available_operating_conditions] {
     }
   }
 }
-project_close
+project_close -dont_export_assignments

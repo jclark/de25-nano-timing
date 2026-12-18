@@ -25,8 +25,14 @@ theorem next (s : State) (p : Pins) (h : History) (a : Access) (f : Bool)
   unfold transaction
   rw [decode]
   simp only [view, Bus.Background.advance, Bus.State.mk.injEq]
-  exact ⟨q, irqEn, en, fall, rfl, div, rfl, ch, index, cal, out, lock, busy,
-    sel, active, fail, lost, measured, reset, bad, snap, serial⟩
+  refine ⟨q, irqEn, en, fall, rfl, div, rfl, ch, index, cal, out, lock, busy,
+    sel, active, fail, lost, measured, reset, bad, snap, serial, ?_, ?_⟩
+  · funext k
+    rcases show k = 0 ∨ k = 1 ∨ 2 ≤ k by omega with rfl | rfl | large
+    · simp [step, effects, background, Ring.step, Ring.count, fifoIn, wires, offer, Ring.pending] <;> bv_decide
+    · simp [step, effects, background, Ring.step, Ring.count, fifoIn, wires, offer, Ring.pending] <;> bv_decide
+    · cases cl : a.clear <;> simp [cl, Nat.not_lt.mpr large, effects, background]
+  · simp [effects, background]
 
 /-- Simultaneous fast edges, the write data, address, pins, counter and
 pending events are arbitrary. IRQ reflects the pre-access state. -/

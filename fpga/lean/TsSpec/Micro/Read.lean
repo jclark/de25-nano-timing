@@ -76,6 +76,9 @@ theorem indexed (s : State) (h : History) :
 theorem data (s : State) (p : Pins) (h : History) (a : Access) (ok : valid s)
     (ready : Snapshot.stall s.snap (snapIn s a) = false) (rd : a.wr = false) :
     Fabric.data s.reg (wires s p a) = readWord s (view s h) (response s h a) a := by
+  have bank : (view s h).bank device 0 =
+      0#16 ++ s.fifo.missed.extractLsb' 0 8 ++ s.fifo.missed.extractLsb' 8 8 := by
+    simp [Bus.State.bank, view, device]
   have pulse : (view s h).pulse.word = Periodic.status s.pulse :=
     Periodic.status_read s.pulse (view s h) device rfl
   have sample (x : Bus.Word) : (bif a.sel NOW_LO then (Bus.snapshotRead (view s h) (response s h a)).1
@@ -92,7 +95,7 @@ theorem data (s : State) (p : Pins) (h : History) (a : Access) (ok : valid s)
   have cal : (view s h).cal.word =
       0#21 ++ BitVec.ofBool s.cal.done ++ BitVec.ofBool s.cal.busy ++ 0#4 ++ s.cal.channel := by
     simp only [view, Bus.Calibration.word, histogram, widen]; bv_decide
-  simp (disch := decide) only [Fabric.data, address, readWord, pulse, sample, status_word s p h a ok,
+  simp (disch := decide) only [Fabric.data, address, readWord, bank, pulse, sample, status_word s p h a ok,
     idle_word s p h, (indexed s h).1, (indexed s h).2, bins s p h a, hi, cal]
   simp only [view, wires, Ring.output, Event.lo, Event.hi, Ring.view, Periodic.view, ctrl, widen]
   have info : device.info = 0x740102 := by decide

@@ -106,7 +106,13 @@ start at configuration and continue across bus reset.
 
 `Integrated.preserves` carries the invariant across subsequent edges,
 including fast-only edges and warm reset. The master must hold a pending
-NOW access and a clock acknowledgement must correspond to a request.
+NOW access. This inner theorem takes a matching clock acknowledgement
+as a premise. [Joined](TsSpec/Micro/Joined.lean) connects the request and
+return toggles to the reference controller and proves the premise from
+configuration through warm reset, including delayed first observations.
+Its two sampler instances feed the capture ports directly. `decoded`
+uses six periods of resolved samples and the pipeline alignment condition.
+Pin resolution, phase ordering and PLL behaviour remain external.
 The background rules constrain safety. The progress obligations below
 also need clock and service assumptions.
 
@@ -152,7 +158,7 @@ retain their old values. The following synchronous stages are timed
 in their receiving domains. `exact_step` recovers the RTL comparison
 model with ideal observations. `start`, `preserved` and `cycle` carry
 the composed bus proof through these choices. Each mask bit has its own
-observation history. The MISSED word remains unspecified at the bus.
+observation history.
 
 * [Crossing](TsSpec/Micro/Crossing.lean) proves conservation of an
   outstanding event and stability of its payload even with arbitrary
@@ -177,6 +183,23 @@ observation history. The MISSED word remains unspecified at the bus.
   `overlapping` gives a counterexample if transitions overlap. Physical
   timing and resolution of metastability are assumptions.
 
+The [post-fit analysis](../test-fourphase/window6.tcl) checks the Gray
+paths against 2.4 ns for a 2.5 ns source period. It checks pulse start
+against the returning arm toggle and clock result bits against done.
+Both use a 5 ns limit, leaving half the 10 ns observation interval for
+other delays. These checks measure relative arrival times. The assumption
+that a stable input cannot defer twice also depends on metastability
+resolving before the second stage samples it.
+
+Quartus excludes automatically identified chains from its design MTBF.
+The script marks the first stages for analysis in memory and discards
+these assignments on close. [check.py](../check.py) checks every expected
+chain at every corner, including the slack from the first stage to the
+second. Quartus's total settling time can include slack after the second
+stage. The per-chain MTBF check uses the tool's highest reporting band
+and its default toggle rates. It estimates risk under those rates.
+It gives no deterministic upper bound on resolution time.
+
 ### Driver transactions
 
 [Driver](TsSpec/Driver.lean) models the capture paths under the driver
@@ -200,6 +223,29 @@ that channel under the new selection. The cutoff is the NOW tick before
 the enable writes. Equality passes. This concerns decoded event ticks,
 with a continuous counter and no intervening clock change.
 
+[Missed](TsSpec/Missed.lean) specifies the eight packed words, the
+sticky warning mask and CLEAR. [System.transfer](TsSpec/Micro/Missed.lean)
+accounts for the observed Gray delta and a held request discarded on
+resynchronisation. The transfer rule needs the Gray observation history
+and bound separately from `Background.Legal`. Between reads without
+CLEAR or reset, `Driver.interval` relates the driver's logged byte to
+misses plus the initial unposted balance less the final balance, modulo
+256, when the enabled bank gives no warning. An exact multiple of 256
+remains invisible.
+
+[OutputDriver](TsSpec/OutputDriver.lean) proves that a successful disarm
+poll leaves no arm outstanding and that an idle gap preserves FIRED and
+the pulse count. It checks the four programming writes, acknowledgement
+of PEND, minimum pulse width and low time, target overflow and the
+three-attempt retry decision. Scheduling takes the locked time conversions
+as functions. [Adjust](TsSpec/Adjust.lean) proves the Q32 mapping for a
+step, offset or rate change and describes a failed rearm.
+[Setup](TsSpec/Setup.lean) relates a switch result to the driver's choice,
+checks divider readback and models calibration reservation, DONE and
+channel checks, bin reads and installation. These proofs cover individual
+transactions and decisions. The [host replay](../../build.md) exercises
+the production C against scripted observations.
+
 ### Event delivery
 
 [Path](TsSpec/Micro/Path.lean) connects capture channels to the
@@ -220,6 +266,18 @@ how continued reads drain older records and reconstruct the timestamp.
 independently delayed request and acknowledgement crossings once the
 request is visible. The results are separate lemmas with explicit
 preconditions.
+
+[Array](TsSpec/Micro/Array.lean) and [Front](TsSpec/Micro/Front.lean)
+parameterise the event path by the discovered dimensions. Each holding
+slot stores a bin in the channel's advertised range. The array uses the
+clocked capture controls, delayed toggles, arbiter, list FIFO and missed
+bytes. `from_sample` traces each granted record back to a sample accepted
+since configuration. `bus` relates the projected update to every bus
+offset. Other control effects use the bus semantics directly. This proof
+starts at the sampler port and uses a running device with reset released.
+`production` instantiates 21 channels, 64 FIFO entries and four bins.
+The RAM pointer proof and flattened RTL comparison retain the smaller
+dimensions in the table.
 
 ## How the RTL comparison works
 
@@ -246,9 +304,9 @@ a different state mapping or a new model.
 Bit-vector proofs use Lean's `bv_decide` and trust its native evaluation
 of the certificate checker. The RTL comparison also trusts the SystemVerilog
 frontend, Yosys transformations, cell translator and handwritten mappings. Its scope is the
-listed two-state instances. The composition ends at the sampler and clock-controller
-ports. Other channel counts, depths and bin widths need their own
-instantiation or a parameterised refinement proof.
+listed two-state instances. The flattened comparison ends at the sampler and
+clock-controller ports. The outer wiring in `Joined` is handwritten Lean.
+Changing the RTL dimensions requires another comparison for those dimensions.
 The [RTL harnesses](../../build.md#formal-verification) cover additional
 configurations. Physical sampling, metastability, clock quality, placement
 and timing still require their own checks.

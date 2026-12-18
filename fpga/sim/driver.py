@@ -1,4 +1,4 @@
-"""Compile the production capture paths against scripted Lean MMIO traces."""
+"""Compile the production driver paths against scripted Lean MMIO traces."""
 from pathlib import Path
 import re
 import subprocess
@@ -10,7 +10,7 @@ source = (driver / 'mctc_main.c').read_text()
 rows = Path(sys.argv[1]).resolve()
 work = rows.parent
 
-# Check all poll sites, including probe and output paths outside this replay.
+# Check all poll sites.
 with rows.open() as f:
     expected = list(map(int, f.readline().split()))
 offsets = {name: int(addr) for name, addr, _ in
@@ -25,9 +25,14 @@ for site in sites:
 if calls != expected:
     sys.exit(f'Polling registers or timeouts differ from Lean: {calls} vs {expected}')
 
-parts = re.findall(r'^#define MCTC_(?:ENABLE|FALLING|IDLE|MISSED|NOW_LO|NOW_HI|PEROUT)\b.*', source, re.M)
+parts = re.findall(r'^#define MCTC_(?:ENABLE|FALLING|IDLE|UNCERTAIN|MISSED|NOW_LO|NOW_HI|CLKSEL|CAL\w*|MAX_BINS|PEROUT(?:_\w+)?)\b.*', source, re.M)
 for name in ('read', 'write', 'write_edges', 'channels_off', 'mark_bad', 'failed',
-             'now', 'enable', 'irq'):
+             'now', 'enable', 'check_missed', 'irq', 'time', 'cyc2ns', 'reanchor', 'ns2cyc',
+             'pout_disarm', 'pout_edge', 'ns2cnt', 'pout_arm', 'pout_program', 'pout_off',
+             'pout_stop', 'pout_step_begin', 'pout_changed', 'pout_service', 'pout_irq',
+             'adjfine', 'adjtime', 'settime64', 'wait_idle', 'switch', 'calibrate_bins'):
+    if name == 'time':
+        parts.append('#undef mctc_time\n#undef dev_warn_ratelimited\n#define dev_warn_ratelimited(...) ((void)0)')
     matches = re.findall(r'^static \w+ mctc_' + name + r'\([^;]*?\n\{.*?^\}', source, re.M | re.S)
     if len(matches) != 1:
         sys.exit(f'Cannot extract mctc_{name}')

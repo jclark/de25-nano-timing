@@ -6,6 +6,8 @@
 #include <linux/ptp_clock.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
+#include <ctype.h>
 
 typedef uint32_t u32;
 typedef uint64_t u64;
@@ -31,13 +33,22 @@ typedef int irqreturn_t;
 struct ptp_clock_info { int unused; };
 struct ptp_system_timestamp;
 struct ptp_clock_request { int type; struct ptp_extts_request extts; };
-struct ptp_clock_event { int type; unsigned index; u64 tick; };
-struct mctc_channel { unsigned bins; };
+struct ptp_clock_event { int type; unsigned index; u64 tick, timestamp; };
+struct mctc_channel {
+    unsigned bins;
+    bool can_calibrate;
+    int64_t bin_center_q32[4];
+};
 struct mctc {
     struct ptp_clock_info info;
     char *base;
     bool has_pout, pout_on, ready, has_falling, bad;
     unsigned rising, falling, enabled, calibrating_bins, nch, fifo_depth;
+    u64 anchor_ns, anchor_cyc, mult, base_mult, generation;
+    u32 anchor_frac;
+    u64 pout_start, pout_phase, pout_period, pout_width, pout_next, pout_fall;
+    u64 pout_wcyc, pout_cyc, pout_skipped;
+    int pout_err;
     u64 since[8];
     unsigned char missed[8];
     struct mctc_channel channels[8];
@@ -52,7 +63,7 @@ static u64 expect(char op, unsigned offset)
     unsigned addr;
     u64 value;
 
-    assert(locked);
+    if (!locked) op = tolower(op);
     assert(scanf(" %c %u %" SCNu64, &got, &addr, &value) == 3);
     if (op != got || offset != addr)
         fprintf(stderr, "trial %u expected %c %u, got %c %u\n", trial, got, addr, op, offset);
@@ -63,11 +74,42 @@ static u32 readl(void *p) { return expect('R', (char *)p - regs); }
 static void writel(u32 val, void *p) { assert(val == expect('W', (char *)p - regs)); }
 #include "mctc_event.h"
 #define mctc_pout_enable(...) (-EINVAL)
-static bool mctc_pout_irq(struct mctc *m) { return false; }
-#define mctc_check_missed(...) ((void)0)
+static bool mctc_pout_irq(struct mctc *m);
+typedef int64_t s64;
+#define KTIME_MAX (UINT64_MAX >> 1)
+#define U64_MAX UINT64_MAX
+#define NSEC_PER_USEC 1000
+#define max(a,b) ((a) > (b) ? (a) : (b))
+#define max_t(type,a,b) max((type)(a),(type)(b))
+#define lower_32_bits(x) ((u32)(x))
+#define upper_32_bits(x) ((u32)((x) >> 32))
+#define div64_u64(a,b) ((a) / (b))
+#define DIV64_U64_ROUND_UP(a,b) DIV_ROUND_UP(a,b)
+#define mul_u64_add_u64_div_u64(a,b,c,d) ((u64)(((unsigned __int128)(a)*(b)+(c))/(d)))
+#define mul_u64_u64_div_u64(a,b,d) mul_u64_add_u64_div_u64(a,b,0,d)
+#include "mctc_time.h"
+struct timespec64 { s64 ns; };
+#define timespec64_valid_strict(ts) ((ts)->ns >= 0)
+#define timespec64_to_ns(ts) ((ts)->ns)
+#define adjust_by_scaled_ppm(mult,ppm) ((mult) + (s64)(mult)*(ppm)/65536000000LL)
+typedef uint8_t u8;
+#define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
+#define check_warning_1(k) assert(expect('U', (k)) == 1)
+#define check_warning_2(ch, n) assert(expect('M', (ch)) == (n))
+#define warning_kind(a, b, f, ...) f
+#define dev_warn_ratelimited(dev, fmt, ...) \
+    warning_kind(__VA_ARGS__, check_warning_2, check_warning_1)(__VA_ARGS__)
 #define mctc_time(m, tick) (tick)
 #define mctc_timestamp(t, center, mult, base, e) (((e)->tick = (t)), true)
 #define ptp_clock_event(ptp, e) assert(expect('E', (e)->index) == (e)->tick)
+#define GENMASK(h,l) ((~0u << (l)) & (~0u >> (31-(h))))
+#define FIELD_GET(mask, w) (((w) & (mask)) >> __builtin_ctz(mask))
+#define readl_poll_timeout readl_poll_timeout_atomic
+static int acquire(void) { spin_lock(NULL); return 1; }
+static void release(int *g) { spin_unlock(NULL); }
+#define acquireGuard(x) acquire()
+#define guard(kind) int held __attribute__((cleanup(release))) = acquireGuard
+#define scoped_guard(kind, x) for (int g __attribute__((cleanup(release))) = acquire(); g; g = 0)
 #include "production.inc"
 
 int main(void)
@@ -75,6 +117,65 @@ int main(void)
     char op;
     unsigned k, edges, mode;
     while (scanf(" %c", &op) == 1) {
+        if (op == 'C') {
+            assert(scanf("%u", &mode) == 1);
+            struct mctc m = { .base = regs, .ready = true, .has_falling = true, .base_mult = MCTC_NS_Q32 };
+            m.channels[2].bins = 4;
+            m.channels[2].can_calibrate = true;
+            int rc = mctc_calibrate_bins(&m, 2, false);
+            assert(rc == (mode ? -EIO : 0) && !locked && !m.calibrating_bins);
+            for (unsigned j = 0; j < 4; j++)
+                assert(m.channels[2].bin_center_q32[j] ==
+                       (mode ? 0 : (int64_t)(2*j+1) << 29));
+            ++trial;
+            continue;
+        }
+        if (op == 'K') {
+            u32 st = 1, expected;
+            assert(scanf("%u", &expected) == 1);
+            struct mctc m = { .base = regs, .nch = 8 };
+            assert(!mctc_switch(&m, 1, &st) && st == expected);
+            ++trial;
+            continue;
+        }
+        if (op == 'P') {
+            unsigned mode, restart, err;
+            u64 target, width, now;
+            assert(scanf("%u %" SCNu64 " %" SCNu64 " %" SCNu64 " %u %u",
+                         &mode, &target, &width, &now, &restart, &err) == 6);
+            struct mctc m = { .base = regs, .pout_on = true, .has_pout = true,
+                .pout_period = 1000000, .pout_width = 500000, .pout_phase = 27,
+                .pout_next = 1000027, .pout_cyc = 1000027, .pout_wcyc = 500000,
+                .base_mult = MCTC_NS_Q32, .mult = MCTC_NS_Q32 };
+            spin_lock(&m.lock);
+            if (mode == 4)
+                assert(mctc_pout_irq(&m));
+            else {
+                int rc = mctc_pout_program(&m, now, restart);
+                assert(rc == (err == 2 ? -EBUSY : err == 1 ? -EIO : 0));
+            }
+            spin_unlock(&m.lock);
+            if (mode != 3 && mode != 5)
+                assert(m.pout_cyc == target && m.pout_wcyc == width);
+            ++trial;
+            continue;
+        }
+        if (op == 'A') {
+            unsigned mode;
+            u64 tick, ns, frac, mult;
+            assert(scanf("%u %" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64,
+                         &mode, &tick, &ns, &frac, &mult) == 5);
+            struct mctc m = { .base = regs, .anchor_ns = 50, .anchor_frac = 17,
+                .base_mult = MCTC_NS_Q32, .mult = MCTC_NS_Q32 };
+            int rc;
+            if (mode == 0) rc = mctc_adjfine(&m.info, 65536);
+            else if (mode == 1) rc = mctc_settime64(&m.info, &(struct timespec64){123});
+            else rc = mctc_adjtime(&m.info, mode == 2 ? -80 : 10);
+            assert(!rc && !locked && m.generation == 1);
+            assert(m.anchor_cyc == tick && m.anchor_ns == ns && m.anchor_frac == frac && m.mult == mult);
+            ++trial;
+            continue;
+        }
         assert(op == 'T' && scanf("%u%u%u", &k, &edges, &mode) == 3);
         ++trial;
         struct mctc m = { .ready = true, .has_falling = true, .base = regs,

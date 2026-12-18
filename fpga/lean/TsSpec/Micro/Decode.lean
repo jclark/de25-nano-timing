@@ -18,7 +18,7 @@ def readWord (s : State) (b : Bus.State) (r : Bus.Response) (a : Access) :=
   bif a.sel EVT_LO then Event.lo b.queue else bif a.sel EVT_HI then Event.hi b.queue else
   bif a.sel CLKSEL then b.requested.zeroExtend 32 else
   bif a.sel REFOK then (s.reg.present.last.extractLsb' 0 4).zeroExtend 32 else
-  bif a.sel MISSED then 0#16 ++ s.fifo.missed.extractLsb' 0 8 ++ s.fifo.missed.extractLsb' 8 8 else
+  bif a.sel MISSED then b.bank device 0 else
   bif a.sel REFFREQ then 10000000 else bif a.sel DIVMASK then device.divMask &&& device.mask else
   bif a.sel PEROUT then b.pulse.word else
   bif a.sel TARGET_LO then b.pulse.target.extractLsb' 0 32 else
@@ -34,7 +34,7 @@ def readWord (s : State) (b : Bus.State) (r : Bus.Response) (a : Access) :=
   bif a.sel CALBIN then BitVec.ofNat 32 b.calbin else
   bif a.sel CAL_COUNT then (if b.cal.done && b.calbin < device.bins b.cal.channel then
     b.cal.counts b.calbin else 0) else
-  0
+  bif a.sel UNCERTAIN then b.uncertain else 0
 
 def writePair (x : BitVec 64) (low high : Bool) (w : Bus.Word) :=
   if low then x.extractLsb' 32 32 ++ w else if high then w ++ x.extractLsb' 0 32 else x
@@ -71,6 +71,8 @@ def effects (b : Bus.State) (r : Bus.Response) (a : Access) : Bus.State :=
     pulse := program b.pulse b.ready a
     requested := if switch b a then a.value.extractLsb' 0 3 else b.requested
     switching := if switch b a then true else b.switching
+    missed := if a.clear then fun _ => 0 else b.missed
+    uncertain := if a.clear then 0 else b.uncertain
     lost := if a.clear then false else b.lost
     resetSeen := if a.clear then false else b.resetSeen
     nowFailed := if a.clear then false else if a.read NOW_LO then now.nowFailed else b.nowFailed
