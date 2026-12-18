@@ -8,3 +8,9 @@ import TsSpec.Accounting
 import TsSpec.Timestamp
 import TsSpec.FourPhase
 import TsSpec.Arbitration
+import TsSpec.Device
+import TsSpec.Bus
+import TsSpec.Channels
+import TsSpec.ClockBus
+import TsSpec.Periodic
+import TsSpec.Calibration

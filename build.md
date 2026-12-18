@@ -82,7 +82,7 @@ Bump it whenever a changed core image leaves the build machine.
 | `fpga/platform-designer.txt`, `fpga/tcl/` | Platform Designer scripts for the MCTC PLL, register bridge and three UARTs |
 | `fpga/assignments.qsf` | Pins, sampler placement regions, source files and constraint files |
 | `fpga/constraints/ts.sdc`, `fpga/constraints/ts_pll_in.sdc` | Timing constraints; `ts_pll_in.sdc` is read before the PLL's own constraints to define the 10 MHz reference clock on the counter PLL input |
-| `fpga/lean/` | Lean 4 proofs for edge detection, FIFO reads, `tsclk`'s frequency window and periodic output target calculation |
+| `fpga/lean/` | Lean 4 bus specification and proofs for capture, delivery, timing and control |
 | `fpga/overlay/mctc.dtso` | Device tree nodes for the MCTC and added UARTs |
 | `fpga/VERSION` | Core package version |
 
@@ -173,14 +173,26 @@ This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain
 It fails on any error, warning or unfinished proof.
 
 - `TsSpec/Edge.lean` proves detection for rising transitions at least four sample intervals apart, and the one-period falling case. Its one-sample error bound needs six intervals between transitions.
-- `TsSpec/Event.lean` proves FIFO order and progress given continued service without CLEAR or reset. `TsSpec/Registers.lean` checks the [0.1 offsets](interface.md#access-and-discovery) and proves the packed header round trip.
-- `TsSpec/Protocol.lean` proves that a locked EVT, LO, HI, STATUS transaction returns the head intact or rejects the read. It permits arbitrary insertions between words and requires sticky RESET through the final check. CLEAR is excluded by the reader lock. Its separate recovery rule shows what survives CLEAR.
+- `TsSpec/Registers.lean` defines the [0.1 byte offsets](interface.md#access-and-discovery), checks the layout and proves the packed header round trip.
+- `TsSpec/Device.lean` and `TsSpec/Bus.lean` define the device description and the state seen by the driver. `Bus.read` and `Bus.write` take an offset and return a 32-bit word and the next state. Only EVT and NOW_LO reads and writes to the listed controls, including CLEAR, can change state. Each read of REFOK, REFINFO, REFFREQ, MISSED or UNCERTAIN can return an arbitrary word in this model.
+- `TsSpec/Channels.lean` relates ID, VERSION, FREQ, INFO and indexed CHINFO reads to the device constants. Event validity uses the advertised channel and bin counts. It proves IDLE behaviour, the disable acknowledgement, idle-only divider programming and the spacing of selected edges.
+- `TsSpec/ClockBus.lean` proves snapshot word pairing, timeout, rejection of late replies, sticky NOW_FAILED and recovery. It also proves switch guards, SWITCHING and the publication of the active reference, lock and failure on completion.
+- `TsSpec/Periodic.lean` proves ARM, BUSY, PEND and count behaviour. A cancellation can race with a rise. Once ARM and BUSY both read clear, the old request can no longer fire.
+- `TsSpec/Calibration.lean` proves START acceptance, protection of both edge masks while BUSY, failed completion and indexed readout of the frozen histogram only after DONE.
+- `TsSpec/Event.lean` proves FIFO order. `TsSpec/Protocol.lean` runs the driver's locked reads at 0x28, 0x2c, 0x30 and 0x0c. It derives sticky RESET and rejection on reset or lock loss, permits intervening insertions and proves the queue and latch effects. The reader lock excludes CLEAR. A separate recovery rule shows what survives CLEAR.
 - `TsSpec/Accounting.lean` proves that selected edges equal pending plus queued plus popped plus missed events for any sequence of actions. CLEAR starts a new interval with the held requests. This is a count invariant. Given space and a grant, continued service retrieves the held event after its predecessors. The byte difference gives an exact count with reliable transfer, fewer than 256 misses and no counter reset.
-- `TsSpec/Arbitration.lean` proves that with `n` channels a selected edge with a free holding slot enters the FIFO within `n` successful grants, including its own. The model assumes intact transfer to the system side, enough space over time and uninterrupted service. Other requests may change at every grant.
+- `TsSpec/Arbitration.lean` proves that with `n` channels a selected edge with a free holding slot enters the FIFO within `n` successful grants, including its own. The model assumes intact transfer to the system side, enough space over time and uninterrupted service. Other requests may change at every grant. The `held_head` theorem derives delivery of an already held request through bus reads using the FIFO depth from INFO.
 - `TsSpec/Timestamp.lean` combines the grant bound with FIFO order. Given continued exclusive reads it derives when the record reaches the head, even with later insertions. With good status and a representable time it proves exact reconstruction of calibrated Q32 time from the rounded time and residual. It also proves the residual range and continuity at a rate change.
 - `TsSpec/FourPhase.lean` connects the resolved edge to that theorem using the four-phase sampler, aligned counter history and inverted samples for a fall. The edge must pass any divider and have a free slot at capture.
 - `TsSpec/Window.lean` proves the frequency window for 10 MHz presence.
 - `TsSpec/Target.lean` proves nearest-tick rounding with a fractional anchor, monotonicity and separation of targets at least a tick apart.
+
+The bus model describes accepted full-word accesses. Hardware transitions
+supply disable acknowledgements, snapshot replies, pulse starts, switch
+outcomes and calibration results. The snapshot model uses a logical request
+number and the 10 µs interface deadline. The proofs describe what the driver
+observes given these transitions. Clock crossing, physical pulse timing and
+completion within hardware time limits need the separate RTL and timing checks.
 
 ### Comparing implementations
 
@@ -191,10 +203,16 @@ fpga/sim/run-replay.sh
 kernel/test/time.py
 ```
 
-`Replay.lean` generates transactions and expected results. The first test runs the production
-C `mctc_pop` against Verilated `ts_fifo` through a small MMIO adapter.
-The adapter supplies STATUS and drives arrivals and resets. The test also requires detection
-of a deliberate substitution of the next head's high word.
+The first test exports the Lean register layout with `Layout.lean`.
+`check-offsets.py` compiles assertions against the driver macros, checks
+the word indices, read cases and write selects in `ts.sv` and emits the
+adapter's byte offsets. It expects the existing decoder syntax.
+`Replay.lean` emits each offset and word from the proved event transaction.
+The production C `mctc_pop` runs against Verilated `ts_fifo` through a small
+MMIO adapter. The adapter supplies clock and fault bits and drives arrivals,
+resets and lock loss. Replay compares each access, the driver result, the
+event latch and the FIFO level. It also requires detection of a deliberate
+substitution of the next head's high word.
 The second test compares the production calibration, conversion and output-target helpers
 with Python integer arithmetic using both PTP event layouts. Kernel division helpers have host equivalents.
 These comparisons exercise specific cases. The Lean theorems quantify over the model,

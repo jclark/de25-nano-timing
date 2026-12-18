@@ -232,8 +232,10 @@ predecessors comes out on read `k + 1`, regardless of later insertions.
 It assumes the bus completes each operation, a single reader and no CLEAR
 or reset during the trace.
 
-[Protocol](../fpga/lean/TsSpec/Protocol.lean) adds packing, reset and
-the final status check. [Accounting](../fpga/lean/TsSpec/Accounting.lean)
+[Protocol](../fpga/lean/TsSpec/Protocol.lean) executes the driver's
+offset reads on the [bus model](../fpga/lean/TsSpec/Bus.lean), deriving
+the final status check across insertions, reset and lock loss. The
+channel and bin limits and FIFO depth come from discovery. [Accounting](../fpga/lean/TsSpec/Accounting.lean)
 models pending requests, grants, misses and reconfiguration.
 [Arbitration](../fpga/lean/TsSpec/Arbitration.lean) proves the grant bound
 for any number of channels. The [timestamp theorem](../fpga/lean/TsSpec/FourPhase.lean)

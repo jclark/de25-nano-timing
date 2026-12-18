@@ -129,4 +129,25 @@ theorem bounded_wait (depth : Nat) (cursor : Fin n) (m : Machine) (e : Event)
   refine ⟨k, q, ?_, pos, by omega, room⟩
   simpa [admit, capture, on, free, channel, guard, watched] using hk
 
+/-- From an already held request. No free-slot or selection premise is
+needed. After at most one round and fewer than a FIFO depth of earlier
+bus pops, this occurrence is at the head, with its own header and tick. -/
+theorem held_head (d : Bus.Device) (s : Bus.State) (cursor : Fin d.channels)
+    (e : Event) (valid : d.valid e) (turns : List (Turn d.channels))
+    (space : d.channels ≤ capacity d.depth s.queue.fifo.length turns)
+    (prior : List Arrivals) (reads : d.depth ≤ prior.length + 1) :
+    ∃ k queued n tail latch,
+      service d.depth cursor ⟨e.header.channel, valid.1⟩ e s.queue turns = some (k, queued) ∧
+      1 ≤ k ∧ k ≤ d.channels ∧ n < d.depth ∧
+      (Protocol.drainBus d {s with queue := queued} (prior.take n)).queue =
+        ⟨e :: tail, latch⟩ := by
+  let watched : Fin d.channels := ⟨e.header.channel, valid.1⟩
+  have lt : distance cursor watched < d.channels := by unfold distance; split <;> omega
+  obtain ⟨k, q, accepted, pos, bound, room⟩ :=
+    by_distance d.depth cursor watched e s.queue turns (by omega)
+  obtain ⟨tail, latch, head⟩ := at_head q.fifo e [] q.latch prior (by omega)
+  refine ⟨k, Event.insert q [e], q.fifo.length, tail, latch, accepted, pos, by omega, room, ?_⟩
+  rw [Protocol.drain_state]
+  exact head
+
 end TsSpec.Arbitration

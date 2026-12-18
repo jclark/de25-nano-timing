@@ -1,7 +1,8 @@
 import TsSpec.Arbitration
+import TsSpec.Channels
 
 /-!
-# From a sampler event at the FIFO head to a fractional PTP event
+# From a captured sampler event to a fractional PTP event
 
 Times are mathematical integers in units of 2⁻³² ns. The clock mapping
 and bin table are those held under the driver lock at delivery.
@@ -53,58 +54,62 @@ def timestamp (c : Clock) (center : Table) : Result → Option (Int × Int)
     if t < 0 || whole t > 2^63 - 1 then none else some (whole t, fraction t)
   | _ => none
 
-/-- Once a sampler has identified the interval, only the channel and bin
-bounds matter to delivery. The centre table may have unequal bins and
-different lengths per channel. The proof assumes a healthy final STATUS,
-a representable time and delivery to the head under the reader lock. -/
-theorem event_timestamp (e : Event) (bins : Nat) (channel : e.header.channel < 32)
-    (valid : e.header.bin < bins) (fits : bins ≤ 65535)
-    (rest : List Event) (old : BitVec 64) (tr : Trace) (st : BitVec 32)
-    (sticky : interrupted tr = true → st.getLsbD 9 = true) (ok : healthy st)
+/-- The driver reads the advertised record through EVT, LO, HI and STATUS.
+The mask and reset behaviour are derived from the bus state. -/
+theorem event_timestamp (d : Bus.Device) (s : Bus.State) (e : Event) (valid : d.valid e)
+    (rest : List Event) (old : BitVec 64) (tr : Trace)
+    (ok : healthy s.status) (stable : interrupted tr = false)
     (c : Clock) (center : Table)
     (inRange : 0 ≤ time c center e ∧ whole (time c center e) ≤ 2^63 - 1) :
-    ∃ ns frac, timestamp c center (read ⟨e :: rest, old⟩ tr st).1 =
+    ∃ ns frac, timestamp c center (read d {s with queue := ⟨e :: rest, old⟩} tr).1 =
       some (ns, frac) ∧ ns * 2^32 + frac = time c center e ∧
       -(2^31) ≤ frac ∧ frac < 2^31 := by
-  have bin := Nat.lt_of_lt_of_le valid fits
-  rw [transaction _ _ _ _ _ channel bin sticky, ok]
+  rw [transaction d s e rest old tr valid, stable, ok]
   refine ⟨_, _, ?_, exact_time _⟩
   simp [timestamp, Int.not_lt.mpr inRange.1]
   exact inRange.2
 
 open TsSpec.Arbitration TsSpec.Accounting
 
-/-- Read the record that was last at the instant of insertion. It has
-exactly queued.fifo.length - 1 predecessors at that instant. -/
-def readInserted (queued : State) (prior : List Arrivals) (tr : Trace) (st : BitVec 32) :=
-  read (afterReads queued (prior.take (queued.fifo.length - 1))) tr st
+/-- Consume the predecessors of the record just inserted, then perform
+the driver's locked bus transaction on the resulting state. -/
+def readInserted (d : Bus.Device) (s : Bus.State) (queued : State)
+    (prior : List Arrivals) (tr : Trace) :=
+  read d (drainBus d {s with queue := queued} (prior.take (queued.fifo.length - 1))) tr
 
-/-- Start at capture, before arbitration. The abstract clock crossing
-presents the selected edge intact to the arbiter. The schedule supplies
-space for n grants, then enough locked reads to consume any predecessors.
-There is no hypothesis about the winning grant or the FIFO head. -/
-theorem captured_timestamp {n : Nat} (depth : Nat) (cursor : Fin n) (m : Machine)
-    (e : Event) (bins : Nat) (ch : e.header.channel < n) (channels : n ≤ 32)
-    (valid : e.header.bin < bins) (fits : bins ≤ 65535)
-    (on : selected (m.inputs e.header.channel) e) (free : occupied m e.header.channel = false)
-    (turns : List (Turn n)) (space : n ≤ capacity depth m.bus.fifo.length turns)
-    (prior : List Arrivals) (reads : depth ≤ prior.length + 1)
-    (tr : Trace) (st : BitVec 32)
-    (sticky : interrupted tr = true → st.getLsbD 9 = true) (ok : healthy st)
+/-- Apply the bus masks and divider before handing the resolved event
+to accounting and arbitration. The queue and pending slots describe the
+start of service after the abstract crossing. -/
+def offer (d : Bus.Device) (s : Bus.State) (cursor : Fin d.channels)
+    (pending : List Event) (e : Event) (turns : List (Turn d.channels)) :=
+  if (Bus.sample d s e).1 then admit d.depth cursor (Bus.machine d s pending) e turns
+  else none
+
+/-- The abstract clock crossing presents the selected edge intact.
+The schedule supplies space for one round of grants and enough locked
+reads for the advertised FIFO depth. -/
+theorem captured_timestamp (d : Bus.Device) (s : Bus.State)
+    (cursor : Fin d.channels) (pending : List Event) (e : Event) (valid : d.valid e)
+    (on : (Bus.sample d s e).1) (free : occupied (Bus.machine d s pending) e.header.channel = false)
+    (turns : List (Turn d.channels)) (space : d.channels ≤ capacity d.depth s.queue.fifo.length turns)
+    (prior : List Arrivals) (reads : d.depth ≤ prior.length + 1)
+    (tr : Trace) (ok : healthy s.status) (stable : interrupted tr = false)
     (c : Clock) (center : Table)
     (inRange : 0 ≤ time c center e ∧ whole (time c center e) ≤ 2^63 - 1) :
-    ∃ k queued ns frac, admit depth cursor m e turns = some (k, queued) ∧
-      1 ≤ k ∧ k ≤ n ∧ 1 ≤ queued.fifo.length ∧ queued.fifo.length ≤ depth ∧
-      timestamp c center (readInserted queued prior tr st).1 = some (ns, frac) ∧
+    ∃ k queued ns frac, offer d s cursor pending e turns = some (k, queued) ∧
+      1 ≤ k ∧ k ≤ d.channels ∧ 1 ≤ queued.fifo.length ∧ queued.fifo.length ≤ d.depth ∧
+      timestamp c center (readInserted d s queued prior tr).1 = some (ns, frac) ∧
       ns * 2^32 + frac = time c center e ∧ -(2^31) ≤ frac ∧ frac < 2^31 := by
-  obtain ⟨k, q, accepted, pos, bound, room⟩ := bounded_wait depth cursor m e ch on free turns space
+  simp only [offer, on, ite_true]
+  obtain ⟨k, q, accepted, pos, bound, room⟩ := bounded_wait d.depth cursor
+    (Bus.machine d s pending) e valid.1 (Bus.sample_enabled _ _ _ on) free turns space
   obtain ⟨tail, latch, head⟩ := at_head q.fifo e [] q.latch prior (by omega)
   refine ⟨k, Event.insert q [e], ?_⟩
-  have result := event_timestamp e bins (by omega) valid fits tail latch tr st sticky ok c center inRange
-  obtain ⟨ns, frac, answer, exactTime⟩ := result
+  obtain ⟨ns, frac, answer, exactTime⟩ :=
+    event_timestamp d s e valid tail latch tr ok stable c center inRange
   refine ⟨ns, frac, accepted, pos, bound, by simp [Event.insert],
     by simp [Event.insert]; omega, ?_, exactTime⟩
-  simpa only [readInserted, Event.insert, List.length_append, List.length_singleton,
+  simpa only [readInserted, drain_state, Event.insert, List.length_append, List.length_singleton,
     Nat.add_sub_cancel, head] using answer
 
 end TsSpec.Timestamp

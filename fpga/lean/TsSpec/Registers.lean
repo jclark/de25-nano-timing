@@ -18,25 +18,76 @@ structure Register where
   offset : Nat
   access : Access
 
+@[match_pattern] def ID : Nat := 0x00
+@[match_pattern] def INFO : Nat := 0x04
+@[match_pattern] def FREQ : Nat := 0x08
+@[match_pattern] def STATUS : Nat := 0x0c
+@[match_pattern] def CTRL : Nat := 0x10
+@[match_pattern] def CLEAR : Nat := 0x14
+@[match_pattern] def ENABLE : Nat := 0x18
+@[match_pattern] def INTERNAL : Nat := 0x1c
+@[match_pattern] def NOW_LO : Nat := 0x20
+@[match_pattern] def NOW_HI : Nat := 0x24
+@[match_pattern] def EVT : Nat := 0x28
+@[match_pattern] def EVT_LO : Nat := 0x2c
+@[match_pattern] def EVT_HI : Nat := 0x30
+@[match_pattern] def CLKSEL : Nat := 0x34
+@[match_pattern] def REFOK : Nat := 0x38
+@[match_pattern] def FALLING : Nat := 0x3c
+@[match_pattern] def MISSED : Nat := 0x40
+@[match_pattern] def REFINFO : Nat := 0x60
+@[match_pattern] def REFFREQ : Nat := 0x64
+@[match_pattern] def DIVMASK : Nat := 0x68
+@[match_pattern] def PEROUT : Nat := 0x6c
+@[match_pattern] def TARGET_LO : Nat := 0x70
+@[match_pattern] def TARGET_HI : Nat := 0x74
+@[match_pattern] def WIDTH_LO : Nat := 0x78
+@[match_pattern] def WIDTH_HI : Nat := 0x7c
+@[match_pattern] def VERSION : Nat := 0x80
+@[match_pattern] def IDLE : Nat := 0x84
+@[match_pattern] def UNCERTAIN : Nat := 0x88
+@[match_pattern] def CHSEL : Nat := 0x8c
+@[match_pattern] def CHINFO : Nat := 0x90
+@[match_pattern] def DIV : Nat := 0x94
+@[match_pattern] def CAL : Nat := 0x98
+@[match_pattern] def CALBIN : Nat := 0x9c
+@[match_pattern] def CAL_COUNT : Nat := 0xa0
+
 def layout : List Register :=
-  [⟨"ID", 0x00, .ro⟩, ⟨"INFO", 0x04, .ro⟩,
-   ⟨"FREQ", 0x08, .ro⟩, ⟨"STATUS", 0x0c, .ro⟩,
-   ⟨"CTRL", 0x10, .rw⟩, ⟨"CLEAR", 0x14, .wo⟩,
-   ⟨"ENABLE", 0x18, .rw⟩, ⟨"INTERNAL", 0x1c, .ro⟩,
-   ⟨"NOW_LO", 0x20, .ro⟩, ⟨"NOW_HI", 0x24, .ro⟩,
-   ⟨"EVT", 0x28, .ro⟩, ⟨"EVT_LO", 0x2c, .ro⟩,
-   ⟨"EVT_HI", 0x30, .ro⟩, ⟨"CLKSEL", 0x34, .rw⟩,
-   ⟨"REFOK", 0x38, .ro⟩, ⟨"FALLING", 0x3c, .rw⟩] ++
-  (List.range 8).map (fun i => ⟨"MISSED" ++ toString i, 0x40 + 4*i, .ro⟩) ++
-  [⟨"REFINFO", 0x60, .ro⟩, ⟨"REFFREQ", 0x64, .ro⟩,
-   ⟨"DIVMASK", 0x68, .ro⟩, ⟨"PEROUT", 0x6c, .rw⟩,
-   ⟨"TARGET_LO", 0x70, .rw⟩, ⟨"TARGET_HI", 0x74, .rw⟩,
-   ⟨"WIDTH_LO", 0x78, .rw⟩, ⟨"WIDTH_HI", 0x7c, .rw⟩,
-   ⟨"VERSION", 0x80, .ro⟩, ⟨"IDLE", 0x84, .ro⟩,
-   ⟨"UNCERTAIN", 0x88, .ro⟩, ⟨"CHSEL", 0x8c, .rw⟩,
-   ⟨"CHINFO", 0x90, .ro⟩, ⟨"DIV", 0x94, .rw⟩,
-   ⟨"CAL", 0x98, .rw⟩, ⟨"CALBIN", 0x9c, .rw⟩,
-   ⟨"CAL_COUNT", 0xa0, .ro⟩]
+  [⟨"ID", ID, .ro⟩,
+   ⟨"INFO", INFO, .ro⟩,
+   ⟨"FREQ", FREQ, .ro⟩,
+   ⟨"STATUS", STATUS, .ro⟩,
+   ⟨"CTRL", CTRL, .rw⟩,
+   ⟨"CLEAR", CLEAR, .wo⟩,
+   ⟨"ENABLE", ENABLE, .rw⟩,
+   ⟨"INTERNAL", INTERNAL, .ro⟩,
+   ⟨"NOW_LO", NOW_LO, .ro⟩,
+   ⟨"NOW_HI", NOW_HI, .ro⟩,
+   ⟨"EVT", EVT, .ro⟩,
+   ⟨"EVT_LO", EVT_LO, .ro⟩,
+   ⟨"EVT_HI", EVT_HI, .ro⟩,
+   ⟨"CLKSEL", CLKSEL, .rw⟩,
+   ⟨"REFOK", REFOK, .ro⟩,
+   ⟨"FALLING", FALLING, .rw⟩] ++
+  (List.range 8).map (fun i => ⟨"MISSED" ++ toString i, MISSED + 4*i, .ro⟩) ++
+  [⟨"REFINFO", REFINFO, .ro⟩,
+   ⟨"REFFREQ", REFFREQ, .ro⟩,
+   ⟨"DIVMASK", DIVMASK, .ro⟩,
+   ⟨"PEROUT", PEROUT, .rw⟩,
+   ⟨"TARGET_LO", TARGET_LO, .rw⟩,
+   ⟨"TARGET_HI", TARGET_HI, .rw⟩,
+   ⟨"WIDTH_LO", WIDTH_LO, .rw⟩,
+   ⟨"WIDTH_HI", WIDTH_HI, .rw⟩,
+   ⟨"VERSION", VERSION, .ro⟩,
+   ⟨"IDLE", IDLE, .ro⟩,
+   ⟨"UNCERTAIN", UNCERTAIN, .ro⟩,
+   ⟨"CHSEL", CHSEL, .rw⟩,
+   ⟨"CHINFO", CHINFO, .ro⟩,
+   ⟨"DIV", DIV, .rw⟩,
+   ⟨"CAL", CAL, .rw⟩,
+   ⟨"CALBIN", CALBIN, .rw⟩,
+   ⟨"CAL_COUNT", CAL_COUNT, .ro⟩]
 
 /-- Every register occupies one distinct aligned word in the 256-byte block. -/
 theorem offsets : layout.map Register.offset = (List.range 41).map (4 * ·) := by
