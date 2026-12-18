@@ -52,11 +52,10 @@ tsclk #(.NREF(4)) u_tsclk (
     // references 1-4 (JP1 pins 1, 3, JP2 pins 1, 3), each with a divider (timestamps every Nth
     // edge). Channel 20 is internal: the MAC's PPS output, on its way to JP1 pin 6. The
     // timestamper's own periodic output goes to JP2 pin 6; it is not a channel.
-    // Four-phase capture: timestamps in quarter periods of the 400 MHz counter clock (FREQ
-    // 1.6 GHz).
+    // Four bins per tick of the 400 MHz counter.
     assign jp1_gnd = '0;
     assign jp2_gnd = '0;
-    ts #(.NCH(21), .FREQ_HZ(1_600_000_000), .INTERNAL(32'h0010_0000),
+    ts #(.NCH(21), .FREQ_HZ(400_000_000), .INTERNAL(32'h0010_0000),
          .CAP_B(32'h000c_ff00),           // JP2's channels sampled apart: placement regions in assignments.qsf
          .NREF(4), .REF_INFO(32'h9352_9150), // references 1-4: channels 16-19; external, oscillator, external, oscillator
          .PRESCALE(32'h000f_0000), .HAS_PEROUT(1'b1)) u_ts (

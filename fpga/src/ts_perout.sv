@@ -1,7 +1,7 @@
 // One pulse per arm. The register side may reuse the target and
 // width once the arm handshake completes, even during a high pulse.
 module ts_perout #(parameter bit HAS_PEROUT = 0) (
-    input logic clk_s, clk_f, rst_s_n, pll_locked, clk_busy,
+    input logic clk_s, clk_f, rst_s_n, pll_locked, locked, clk_busy,
     input logic wr_ctrl, wr_pt_lo, wr_pt_hi, wr_pw_lo, wr_pw_hi,
     input logic [31:0] avs_writedata, en_mask,
     output logic [63:0] pt_s, pw_s,
@@ -11,30 +11,30 @@ module ts_perout #(parameter bit HAS_PEROUT = 0) (
     initial begin pt_s = '0; pw_s = '0; end
     // The periodic output's: the target and target + width are read by the fast side only
     // while armed, and change only while it is not.
-    logic [61:0] pf_s = '0;               // target + width, in counter clocks
+    logic [63:0] pf_s = '0;               // target + width, in counter clocks
     logic        parm_s = 1'b0;           // armed, to the fast side: up until acknowledged
     logic        pen_s = 1'b0;            // EN
 
     // The periodic output. cnt_p is always cnt_f + 3: a comparison takes two clocks (eight
     // parts, then all of them) and the output register one, so the output changes on the clock
     // edge that loads the compared value into cnt_f.
-    logic [61:0] cnt_p = 62'd3;
-    always_ff @(posedge clk_f) cnt_p <= cnt_p + 62'd1;
-    function automatic logic [7:0] eq8(input logic [61:0] a, input logic [61:0] b);
+    logic [63:0] cnt_p = 64'd3;
+    always_ff @(posedge clk_f) cnt_p <= cnt_p + 64'd1;
+    function automatic logic [7:0] eq8(input logic [63:0] a, input logic [63:0] b);
         logic [63:0] x;
-        x = {2'b00, a ^ b};
+        x = a ^ b;
         for (int j = 0; j < 8; j++) eq8[j] = (x[8*j +: 8] == 8'd0);
     endfunction
     logic        parm_m1 = 1'b0, parm_f = 1'b0, pen_m1 = 1'b0, pen_f = 1'b0;
     logic [7:0]  eqr = '0, eqf = '0;
     logic        rise_hit = 1'b0, fall_hit = 1'b0;
-    logic [61:0] pf_f = '0;               // when the pulse under way ends
+    logic [63:0] pf_f = '0;               // when the pulse under way ends
     logic        pdone_f = 1'b0;          // this arming has fired
     logic        pfire_f = 1'b0;          // toggles when a pulse begins
     wire         fire = rise_hit && parm_f && pen_f && !pdone_f;
     always_ff @(posedge clk_f) begin
         parm_m1 <= parm_s; parm_f <= parm_m1;
-        eqr      <= eq8(cnt_p, pt_s[63:2]);
+        eqr      <= eq8(cnt_p, pt_s);
         rise_hit <= &eqr;
         // A pulse that begins drops any fall still in the pipeline: it was the pulse before's.
         eqf      <= fire ? 8'd0 : eq8(cnt_p, pf_f);
@@ -85,11 +85,11 @@ module ts_perout #(parameter bit HAS_PEROUT = 0) (
     logic        pie = 1'b0;              // PEROUT IE
     logic        ppend = 1'b0;            // PEROUT PEND
     wire         p_idle = !parm_p && !parm_s && !pack_d;
-    wire [61:0]  pw_clk = (pw_s[63:2] < 62'd4) ? 62'd4 : pw_s[63:2];
+    wire [63:0]  pw_clk = (pw_s < 64'd4) ? 64'd4 : pw_s;
 
     assign pending = pie && ppend;
     assign status = !HAS_PEROUT ? 32'd0 :
-                    {1'b1, 7'd0, pcount, 9'd0, ppend, pie, plv_s, pfired,
+                    {8'd0, pcount, 9'd0, ppend, pie, plv_s, pfired,
                      !parm_p && !p_idle, pen_s, parm_p};
 
     always_ff @(posedge clk_s) begin
@@ -100,7 +100,7 @@ module ts_perout #(parameter bit HAS_PEROUT = 0) (
         // target and target + width have been still for a clock or more by then.
         if (!parm_s)                    parm_s <= parm_p;
         else if (!parm_p && pack_d)     parm_s <= 1'b0;
-        pf_s   <= pt_s[63:2] + pw_clk;
+        pf_s   <= pt_s + pw_clk;
         // A write with [6] set clears PEND and does nothing else: the
         // driver can clear it without knowing whether the output is still armed.
         if (HAS_PEROUT && wr_ctrl) begin
@@ -129,8 +129,9 @@ module ts_perout #(parameter bit HAS_PEROUT = 0) (
             parm_p <= 1'b0;
             ppend  <= 1'b1;                   // after the write above: a pulse is not lost
         end
-        if (!pen_s) ppend <= 1'b0;            // with EN clear (so after a switch too): none
-        if (clk_busy || !rst_s_n) begin       // a switch (or a reset): off
+        if (!pen_s || !locked || clk_busy ||
+            (wr_ctrl && !avs_writedata[6] && !avs_writedata[1])) ppend <= 1'b0;            // with EN clear (so after a switch too): none
+        if (clk_busy || !locked || !rst_s_n) begin       // a switch (or a reset): off
             parm_p <= 1'b0; pen_s <= 1'b0;
         end
 

@@ -34,18 +34,19 @@ The Linux driver turns this into a PTP hardware clock.
 The clock's time is kept in software as a counter value, the time at that counter value, and a rate.
 Setting or adjusting the clock changes only those three numbers and nothing in the FPGA, so timestamps from all channels always come from one undisturbed counter.
 
-The RTL source is `fpga/src/ts.sv`; its header comment is the reference for what follows.
+The [0.1 register specification](interface.md) defines the hardware/software interface.
+[`ts.sv`](fpga/src/ts.sv) connects the samplers and counter to the register bus and the modules described below.
 
 ## Timestamps and 625 ps resolution
 
 Each input is sampled four times per 2.5 ns clock cycle by four flip-flops clocked a quarter period apart.
-Which of the four flip-flops first sees the input high gives the quarter of the cycle in which the edge arrived.
-A timestamp is encoded as:
-
-    4 * counter + quarter
-
-Timestamps therefore count quarter periods: 625 ps units, or 1,600,000,000 units per second (1.6 GHz).
-Counter snapshots read from `NOW` and counter values sent to the SoC timestamp hub use the same units, with their low two bits zero.
+One tick is one whole 400 MHz counter cycle. A timestamp contains a 64-bit tick and a separate bin.
+Bin 0 spans the first two samples of a tick. Bin 3 ends at the first sample of the following tick.
+`ts_decode` aligns the four samples and finds the first one at the new level.
+It uses the counter from four ticks earlier, or five ticks earlier for bin 3, so the tick identifies the start of the period containing the edge.
+For example, a first high sample at phase 0 of tick 101 gives tick 100 and bin 3.
+Rising and falling edges use the same numbering.
+`NOW`, the timestamp hub, output targets and widths all use whole ticks.
 
 A sample taken just as the input changes may resolve either way.
 The edge detector is arranged so that this moves a timestamp by at most one quarter period and never produces two edges or drops one.
@@ -57,18 +58,17 @@ This is proved for all inputs in `fpga/lean/TsSpec/Edge.lean`:
 A falling edge is found the same way with the samples inverted, and gets the same resolution and the same delay; `Edge.lean` proves the one-period case for it.
 
 Because edge detection looks at the last of a period's four samples, a pulse shorter than one 2.5 ns period can be missed altogether.
-A channel holds one timestamp at a time, of either edge, until the system side has taken it, which takes a few 10 ns system clock cycles (longer if many channels have timestamps waiting at once).
-An edge that arrives in that time is counted as missed, so on a channel that timestamps both edges a pulse must be longer than that for both of its edges to be timestamped; a pulse of 1 us is.
+`ts_capture` holds one complete record per channel until the 100 MHz side accepts it.
+`ts_fifo` takes at most one per system clock, preferring the lowest waiting channel.
+It leaves requests pending while full. A further selected edge on a busy channel increments its missed count.
+Allow several 10 ns system clocks between selected edges for the round trip, and longer if other inputs are busy.
+These inputs are meant for PPS and other slow signals.
 
-Every timestamp is 16 to 17 units (10.0 to 10.6 ns) later than the edge's arrival at the samplers.
-The driver subtracts 17 to identify the last sampling instant before the edge.
-The low two bits **after** this subtraction select the bin in the table of bin centres.
-For example, if the first high sample is at 0 degrees, the rising edge belongs to bin 3 of the preceding period.
-
-Each channel holds one timestamp until logic in the 100 MHz system clock domain moves it into the FIFO, which takes a few system clock cycles.
-An edge that arrives while its channel is still held, or while the FIFO is full, is counted as missed and not timestamped.
-Nothing is lost without being counted, except what `CLEAR` discards.
-The inputs are meant for PPS signals and other slow signals: a few thousand edges per second in total is fine, whereas megahertz signals are not.
+A four-bit Gray counter crosses each channel’s misses to the system side.
+It advances at most once per 400 MHz clock. The system side samples every 10 ns and adds the difference modulo 16 to the byte in `MISSED`.
+The timing constraints bound the Gray bit delays to less than one fast period.
+This leaves room for synchroniser latency and several increments between samples.
+The count still wraps after 256 misses. A zero difference cannot exclude a wrap.
 
 ## Accuracy and calibration
 
@@ -86,9 +86,8 @@ Once the counter clock has locked, the driver measures each channel in turn befo
 If a burst fails, the driver warns and keeps the centres of four equal bins (`0.3125 0.9375 1.5625 2.1875`) for that channel.
 Loss of the counter clock still prevents registration.
 After that first pass the driver measures a channel only on request.
-Cores without the bin calibration registers retain their original timestamp conversion.
-When the hardware advertises bin calibration, the driver requires four bins per 2.5 ns
-period. The pipeline delay and periodic output grid both depend on this geometry.
+The driver discovers the bin count and calibration capability separately on each channel.
+It uses equal nominal bins on a channel without calibration. A user can supply a table while the channel is disabled.
 
 [Requesting bin calibration](install.md#bin-calibration) switches a gated ring oscillator onto the selected channel just before its input branches to the four samplers.
 Only a disabled channel can be selected.
@@ -107,7 +106,11 @@ The driver stores the result as a signed 64-bit integer in units of 2⁻³² ns.
 
 For both rising and falling events the driver replaces the nominal position within the period with this centre.
 It applies the clock's current rate to the whole interval, including the fraction, then rounds to the nearest nanosecond for Linux PTP.
-Counter snapshots, cross-timestamps and the periodic output are unchanged.
+A tie rounds to the later nanosecond. With the [fractional PTP patch](plan/subnanosecond.md#fractional-external-timestamps),
+`PTP_TIMESTAMP_FRAC` gives a signed correction in units of 2⁻³² ns to add to that same rounded value.
+The driver preserves the fractional part of the anchor when changing the rate.
+An event waiting in the FIFO uses the table, rate and anchor current when the driver processes it.
+Counter snapshots, cross-timestamps and the periodic output use no bin correction.
 [Temperature sensitivity](NOTES.md#temperature-sensitivity-of-bin-centres) was small
 over the range measured. This establishes repeatability over that range.
 Absolute accuracy requires an independent reference.
@@ -158,11 +161,13 @@ Those pins are inputs of the base design, and the `timing` core reads them too.
 
 If the active reference fails after it was selected, the hardware does not switch away from it.
 It records the lost lock in `STATUS[3]`, and the driver stops returning times (see [Linux driver](#linux-driver)).
-Reads of `NOW_LO` cannot stall the bus for long: if the counter clock domain does not answer within 2.56 us, `NOW_LO` and `NOW_HI` return all ones, a value the counter never reaches.
+Reads of `NOW_LO` cannot stall the bus for long: if the counter clock domain does not answer within 2.56 us, `ts_snapshot` returns zero in both words and sets `STATUS.NOW_FAILED`. Every tick value is valid on success.
 
 The four 10 MHz inputs also feed channels 16 to 19, each through a divider.
-Each channel timestamps the first rising edge after it is enabled, then every Nth rising edge, where `N = DIV[n] + 1` (set by the `ref_rate` module parameter, 1 Hz by default).
-Writes to `DIV[n]` while the channel is enabled are ignored.
+Each divider selects the first matching edge and then every Nth matching edge, with both directions sharing the same count.
+The driver writes `CHSEL` then `DIV` with N − 1 while the channel is idle.
+The `ref_rate` parameter defaults to 1 Hz.
+
 These channels measure each 10 MHz input against the counter; on whichever input is currently clocking the counter, the intervals come out exact.
 
 ## Register map
@@ -171,59 +176,58 @@ The registers sit on the lightweight HPS-to-FPGA bridge at `0x2001_1000` and spa
 All registers are 32-bit little-endian.
 Every access must be a single 32-bit read or write, because reading `EVT` pops an event from the FIFO and reading `NOW_LO` takes a counter snapshot.
 
-| Offset | Name | Access | Description |
+Offsets below are hexadecimal bytes. The [interface specification](interface.md) gives the access, reset and timing rules.
+
+| Offset | Register | Access | Fields |
 |---|---|---|---|
-| `0x00` | `ID` | ro | `0x4D435443` (`"MCTC"`) |
-| `0x04` | `INFO` | ro | `[7:0]` number of channels (`21`), `[15:8]` log2 of FIFO depth (`6`), `[19:16]` number of 10 MHz references (`4`), `[20]` `1` if falling edges can be timestamped (`FALLING` and `EVT[8]` exist); other bits 0 |
-| `0x08` | `FREQ` | ro | Timestamp units per second (`1600000000`), regardless of reference |
-| `0x0C` | `STATUS` | ro | `[0]` counter PLL locked, `[1]` clock switch in progress, `[2]` last switch failed, `[3]` counter PLL lost lock since last switch, `[6:4]` active counter reference, `[7]` a `NOW_LO` read failed since last `CLEAR`, `[15:8]` FIFO level, `[16]` reference measurement complete; `[2]` and `[6:4]` reflect the last completed switch |
-| `0x10` | `CTRL` | rw | `[0]` interrupt enable (`0` after reset) |
-| `0x14` | `CLEAR` | wo | Writing `1` to `[0]` empties the FIFO, zeroes all missed counts and clears `STATUS[7]`; an event entering the FIFO on the same cycle is also discarded and not counted as missed; reads `0` |
-| `0x18` | `ENABLE` | rw | Bit `n` set: channel `n` timestamps rising edges (`0` after reset) |
-| `0x1C` | `INTERNAL` | ro | Bit `n` set if channel `n` is internal to the FPGA (`0x100000`) |
-| `0x20` | `NOW_LO` | ro | Reading latches a counter snapshot (waiting up to 2.56 us) and returns bits `31:0`; returns all ones, and sets `NOW_HI` to all ones, if no snapshot could be taken |
-| `0x24` | `NOW_HI` | ro | Bits `63:32` of that snapshot |
-| `0x28` | `EVT` | ro | Reading pops the oldest event from the FIFO: `[31]` valid (`0` if empty), `[8]` `1` for a falling edge, `[7:0]` channel |
-| `0x2C` | `EVT_LO` | ro | Bits `31:0` of that event's timestamp |
-| `0x30` | `EVT_HI` | ro | Bits `63:32` of that event's timestamp |
-| `0x34` | `CLKSEL` | rw | Writing `[2:0]` requests a switch to that reference (ignored while a switch is in progress); reads the last value written; switch before using the counter, as it stops while the PLL relocks |
-| `0x38` | `REFOK` | ro | Bit `k - 1` set when reference `k` is present (steady 10 MHz) |
-| `0x3C` | `FALLING` | rw | Bit `n` set: channel `n` timestamps falling edges (`0` after reset); with its `ENABLE` bit set too, the channel timestamps every edge |
-| `0x40 + 4k` | `MISSED[k]` | ro | Missed-edge counts for channels `4k` to `4k + 3`, 8 bits each, lowest channel in `[7:0]`; counts wrap |
-| `0x60` | `REFINFO` | ro | Byte `k - 1` for reference `k`: `[4:0]` channel, `[7:6]` type (`1` external input, `2` oscillator input); `0x93529150` |
-| `0x64` | `REFFREQ` | ro | Nominal reference frequency in Hz (`10000000`) |
-| `0x68` | `DIVMASK` | ro | Bit `n` set if channel `n` has a divider (`0xf0000`) |
-| `0x6C` | `PEROUT` | rw | Periodic output control and status; see bit breakdown below |
-| `0x70` | `PEROUT_T_LO` | rw | Rising-edge target counter value in timestamp units, bits `31:0`; writes ignored while `ARM` or `BUSY` is set |
-| `0x74` | `PEROUT_T_HI` | rw | Target counter value, bits `63:32`; same write rule |
-| `0x78` | `PEROUT_W_LO` | rw | Pulse width in timestamp units, bits `31:0`; same write rule |
-| `0x7C` | `PEROUT_W_HI` | rw | Pulse width, bits `63:32`; same write rule |
-| `0x80 + 4n` | `DIV[n]` | rw | Channel `n` divider for `0 ≤ n < 21`, `N - 1` (every Nth edge), 24 bits; writes ignored while enabled; `9999999` after reset; `0` on channels without a divider |
-| `0xD4` | `CAL` | rw | Write `[8]` START with channel in `[4:0]` (both low bytes enabled). Read `[4:0]` selected channel, `[9]` BUSY, `[10]` DONE, `[19:16]` bins per period (4) |
-| `0xD8 + 4k` | `CAL_COUNT[k]` | ro | Rising edges in bin `k` (0–3) of the last completed burst, valid while DONE is set |
+| 00 | ID | R | 0x4D435431 (MCT1) |
+| 04 | INFO | R | 7:0 channels, 15:8 log₂ FIFO depth, 19:16 external reference count, 20 falling edges, 21 periodic output, 22 calibration |
+| 08 | FREQ | R | Nominal counter frequency in Hz, 1 to 2³² − 1 |
+| 0C | STATUS | R | 0 LOCKED, 1 SWITCHING, 2 SWITCH_FAIL, 3 LOCK_LOST, 6:4 active reference, 7 NOW_FAILED, 8 MEASURED, 9 RESET, 28:16 FIFO level |
+| 10 | CTRL | RW | 0 interrupt enable |
+| 14 | CLEAR | W | 0 clear queue, accounting and sticky faults |
+| 18 | ENABLE | RW | Rising edge mask |
+| 1C | INTERNAL | R | Mask of channels internal to the device |
+| 20 | NOW_LO | R | Take snapshot, return low word |
+| 24 | NOW_HI | R | High word of that snapshot |
+| 28 | EVT | R | 31 valid, 30 falling, 23:16 channel, 15:0 bin |
+| 2C | EVT_LO | R | Low word of popped tick |
+| 30 | EVT_HI | R | High word of popped tick |
+| 34 | CLKSEL | RW | 2:0 requested reference |
+| 38 | REFOK | R | Bit k − 1 indicates reference k present |
+| 3C | FALLING | RW | Falling edge mask |
+| 40–5C | MISSED | R | Eight words, four wrapping byte counters per word |
+| 60 | REFINFO | R | One byte per external reference |
+| 64 | REFFREQ | R | Common nominal external reference frequency in Hz |
+| 68 | DIVMASK | R | Mask of channels with a divider |
+| 6C | PEROUT | RW | Output control and status |
+| 70, 74 | TARGET_LO, TARGET_HI | RW | Output target, low word first |
+| 78, 7C | WIDTH_LO, WIDTH_HI | RW | Pulse width, low word first |
+| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000001 |
+| 84 | IDLE | R | Mask of channels acknowledged disabled |
+| 88 | UNCERTAIN | R | Mask of channels whose missed counts may be incomplete |
+| 8C | CHSEL | RW | 4:0 channel for CHINFO and DIV |
+| 90 | CHINFO | R | 15:0 B, 16 calibration available for this channel |
+| 94 | DIV | RW | 23:0 divisor minus one for CHSEL |
+| 98 | CAL | RW | 4:0 channel, 8 START on write, 9 BUSY, 10 DONE |
+| 9C | CALBIN | RW | 15:0 bin for CAL_COUNT |
+| A0 | CAL_COUNT | R | Number of calibration edges in the selected bin |
 
-`CAL` accepts START only for an existing, disabled channel while idle, with the PLL locked and no clock switch in progress.
-An accepted start clears DONE and sets BUSY. The selected channel's rising and falling enables stay clear until BUSY clears.
-Completion sets DONE until the next accepted start or reset. A clock switch or lost lock during the burst clears BUSY without setting DONE.
-Bin calibration raises no interrupt.
+On this board `INFO` describes 21 channels, a 64-entry FIFO and four external references.
+All channels support falling edges and four-bin calibration. Channel 20 is internal.
+Channels 16 through 19 have dividers. The reference frequency is 10 MHz.
+`PEROUT` controls one pulse at a time. See [the control bits](interface.md#periodic-output).
 
-`PEROUT` (`0x6C`) bits:
-
-- On write: `[0]` is `ARM` (`1` arms the output, accepted only when `EN` is set, neither `ARM` nor `BUSY` is set, and no clock switch is in progress; `0` disarms); `[1]` is `EN` (`0` forces the output low and disarms it); `[5]` is `IE` (`1` enables the output's interrupt).
-  A write with `[6]` set clears `PEND` and does nothing else: `[0]`, `[1]` and `[5]` of that write are ignored.
-- On read: `[0]` `ARM`, `[1]` `EN`, `[2]` `BUSY` (disarmed, waiting for the counter domain to follow), `[3]` `FIRED` (a pulse has started since `ARM` was last set), `[4]` current output level, `[5]` `IE`, `[6]` `PEND` (a pulse has started since `PEND` was last cleared), `[12:8]` `0`, `[23:16]` `COUNT` (wrapping count of pulses started), `[31]` `1` indicating that periodic output hardware is present.
-  A pulse that starts on the clock cycle that clears `PEND` sets it again, so no pulse is lost.
-  `PEND` is also clear whenever `EN` is clear, which includes after a counter clock switch.
-
-Other offsets read as `0`.
-The layout has room for 32 channels (dividers on channels 0–20 only) and 4 references (`REFINFO` has one byte per reference).
+A change of edge selection clears both masks for the channel first. The driver waits for `IDLE`,
+reads `MISSED`, snapshots `NOW` and then enables the requested edges.
+It filters disabled channels, unselected directions and ticks earlier than this snapshot.
+The driver holds a lock across `EVT`, both halves of the latched tick and the final `STATUS` check.
+An empty `EVT` leaves the latch alone. A reset invalidates the entire operation.
 
 The interrupt is level-triggered on GIC SPI 49, the first FPGA-to-SoC interrupt line.
 It stays high while `CTRL[0]` is set and either the FIFO holds an event or the periodic output's interrupt is pending (`PEROUT`'s `IE` and `PEND` both set).
 Reading `EVT` until bit 31 is `0`, and clearing `PEND`, lowers the interrupt.
-Because the bridge posts writes, read a register back before relying on a write having taken effect.
-
-The register map has no version field on purpose: until a first release, it may change without distinguishing older maps.
+Because the bridge posts writes, read `STATUS` back before relying on a write having taken effect.
 
 The device tree node in `fpga/overlay/mctc.dtso` (with binding `kernel/binding/jclark,mctc.yaml`) is:
 
@@ -243,7 +247,7 @@ Because the clock's time lives in the driver rather than in the FPGA, the hardwa
 Instead, the driver schedules one edge at a time:
 
 1. For the next rising edge, the driver calculates the counter value at which the MCTC clock will read that edge's time, using the current software anchor and rate.
-   It writes the target (`PEROUT_T`) and pulse width (`PEROUT_W`), and arms the output.
+   It writes the target (`TARGET`) and pulse width (`WIDTH`), and arms the output.
 2. When the counter reaches the target, the output goes high.
    It goes low when the counter reaches `target + width`.
    Each arming produces one pulse and disarms itself when it fires.
@@ -253,12 +257,13 @@ Instead, the driver schedules one edge at a time:
 
 Every edge is computed from the MCTC clock's time, never from the previous edge.
 Edges therefore fall at `start + k * period` in clock time: rounding error on one edge does not carry into the next, and the output cannot drift from the clock.
-When the clock's rate or time changes (`adjfine`, `adjtime` or `settime`), the driver cancels the pending edge and arms it again from the new parameters, unless it is less than 100 us away.
-In that last 100 us, the edge fires as armed and is off by at most the rate change times 100 us (10 ps for a 100 ppm change).
+On a time step the driver cancels the old edge before taking the new anchor.
+On a rate change it leaves an already armed edge alone if it is less than 100 µs away.
+A 100 ppm frequency change over 100 µs corresponds to 10 ns.
 
 The periodic output has the following limits and properties:
 
-- The output changes only on the 400 MHz counter clock, so edges lie on a 2.5 ns (4-unit) grid.
+- The output changes only on the 400 MHz counter clock, so edges lie on a 2.5 ns grid.
   The driver rounds to the nearest grid point, within 1.25 ns of the requested time.
   Comparisons are pipelined against a second counter running three clocks ahead, so the output register changes on the exact clock edge that loads the target into the main counter.
 - Periods start at 1 ms, and both the pulse width and the gap after it must be at least 100 ns.
@@ -290,6 +295,7 @@ The base design routes `EMAC1` to the FPGA and ties it off, which makes the SoC 
 The driver never touches `EMAC0` (the board's Ethernet port) or the Ethernet PHC.
 To take a cross-timestamp, the driver toggles `EMAC1`'s general-purpose output to trigger the hub and reads the two captured values through `EMAC1`'s MDIO registers.
 It checks that each captured value lies between readings taken just before and just after the trigger, and returns the pair through `PTP_SYS_OFFSET_PRECISE`.
+If the PHC mapping changes during capture, the driver retries up to twice, then returns `-EAGAIN`.
 One call takes about 0.4 ms, almost all of it spent on MDIO reads.
 
 When the counter runs on reference 0, the MCTC counter and the SoC system counter run from the same onboard 50 MHz oscillator, so their difference stays constant and successive cross-timestamps agree to a count or two.
@@ -310,7 +316,7 @@ The hub's own fixed delay between its two captures (at most a few counts) has no
 
 - one `extts` channel per MCTC channel, delivered from the interrupt handler: rising edges, falling edges or both (`PTP_RISING_EDGE`, `PTP_FALLING_EDGE`; falling only when the hardware says in `INFO[20]` that it can), rising when a request names no edge.
   Linux's event does not say which edge it is, so on a channel that timestamps both a program tells them apart by their times
-- one periodic output (`perout`), supporting `PTP_PEROUT_DUTY_CYCLE` and `PTP_PEROUT_PHASE`, when the hardware advertises one in `PEROUT[31]` (see [Periodic output](#periodic-output))
+- one periodic output (`perout`), supporting `PTP_PEROUT_DUTY_CYCLE` and `PTP_PEROUT_PHASE`, when the hardware advertises one in `INFO[21]` (see [Periodic output](#periodic-output))
 - `gettimex64` (`PTP_SYS_OFFSET_EXTENDED`) from a `NOW` snapshot bracketed by two system clock readings
 - `getcrosststamp` (`PTP_SYS_OFFSET_PRECISE`) via the `EMAC1` SMTG hub
 - software `settime`, `adjtime` and `adjfine`, initialized to the Linux system time when the driver loads
@@ -318,7 +324,9 @@ The hub's own fixed delay between its two captures (at most a few counts) has no
 The driver has no programmable pins: the channel number in an `extts` request is the MCTC channel, and periodic output 0 is JP2 pin 6.
 
 It reads the channel count, internal channel mask and tick frequency from `INFO`, `INTERNAL` and `FREQ`.
-The 17-unit capture delay is a constant in the driver.
+It requires a 256-byte mapping, ID `MCT1`, major version 0 and minor version at least 1.
+The driver supports counter rates from 1 MHz through 1 GHz and 1 through 128 bins per channel.
+These limits bound the Q32 arithmetic and keep each sysfs table within a page.
 
 Before registering the PTP clock, the driver waits for the initial 10 MHz presence measurement to finish and selects the counter reference according to the `clock` module parameter.
 With the default `clock=-1`, it picks the first present oscillator input or falls back to reference 0.
@@ -326,9 +334,9 @@ With `clock` set to `0` through `4`, it requests that reference and falls back t
 If even reference 0 does not lock, the driver refuses to load.
 It then sets the reference channel dividers from `ref_rate` (1 to 1000 Hz dividing 10 MHz exactly, defaulting to 1) and logs which reference the counter is using.
 
-If the counter clock fails while the driver is running (either its PLL loses lock or a `NOW_LO` read returns no snapshot), the driver logs the failure once and disables all channels.
-From then on, all time, cross-timestamp and channel-enable calls return `-EIO` until the driver is reloaded, so it never returns wrong times.
-Both failure flags stay latched in `STATUS`, which the driver checks on every counter access and once per second.
+Reset, unexpected switching, loss of lock or snapshot failure invalidates the clock.
+The driver checks status after each snapshot and popped event, and once per second.
+On failure it disables the channels and output, drops events and returns `-EIO` on time and enable calls until reloaded.
 
 Do not read or write the MCTC registers or `EMAC1`'s registers through `/dev/mem` while the driver is loaded.
 

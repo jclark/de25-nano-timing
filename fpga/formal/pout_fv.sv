@@ -34,17 +34,17 @@
 //  S1 A system clock after a counter clock switch is under way, ARM and EN are clear.
 //  P1 PEND rises only on the system clock after the one that counts a pulse's beginning.
 //  P2 On that clock PEND is set, whatever was written (a pulse that begins as PEND is cleared
-//     is not lost), unless EN was clear or the reset low.
+//     is not lost), while output remains enabled and locked.
 //  P3 A write of 1 to PEND clears it unless a pulse was counted on the same clock, and changes
 //     neither EN nor IE, nor ARM (which only a pulse's beginning or a switch then changes).
-//  P4 PEND stays set until it is written 1, EN is clear or the reset is low.
+//  P4 PEND stays set until acknowledged or disabled.
 //  P5 A system clock after EN is clear, PEND is clear.
 //  I1 The interrupt is, on each system clock, CTRL[0] and (FIFO not empty or IE and PEND) of
 //     the clock before.
 //
 // Covers: a pulse of the width written; two pulses; a pulse that begins while the one before
 // is high; an arming cancelled, after the counter side had it, with no pulse; the PLL losing
-// its lock during a pulse; a switch while armed; a pulse raising the interrupt with the FIFO
+// its lock during a pulse; a switch request refused while armed; a pulse raising the interrupt with the FIFO
 // empty; PEND set again by a pulse counted on the clock that clears it; the interrupt from
 // the FIFO alone.
 module pout_fv (
@@ -111,9 +111,9 @@ module pout_fv (
         end
 
     // ------------------------------------------------------------ G1, H1, H2, E2, L1
-    wire [61:0] w_clk = (dut.u_perout.pw_s[63:2] < 62'd4) ? 62'd4 : dut.u_perout.pw_s[63:2];
+    wire [63:0] w_clk = (dut.u_perout.pw_s < 64'd4) ? 64'd4 : dut.u_perout.pw_s;
     always_comb begin
-        G1_ahead: assert (dut.u_perout.cnt_p == dut.cnt_f[61:0] + 62'd3);
+        G1_ahead: assert (dut.u_perout.cnt_p == dut.cnt_f + 64'd3);
         if (dut.u_perout.p_idle) begin
             H1_handshake: assert (!dut.u_perout.parm_m1 && !dut.u_perout.parm_f && !dut.u_perout.pack_m1 && !dut.u_perout.pack_m2
                                   && !dut.u_perout.pack_s);
@@ -121,7 +121,7 @@ module pout_fv (
                                 && dut.u_perout.pfr_s == dut.u_perout.pfr_d);
         end
         if (dut.u_perout.parm_s || dut.u_perout.parm_m1 || dut.u_perout.parm_f)
-            H2_end: assert (dut.u_perout.pf_s == dut.u_perout.pt_s[63:2] + w_clk);
+            H2_end: assert (dut.u_perout.pf_s == dut.u_perout.pt_s + w_clk);
         E2_equal: assert (dut.u_perout.pout_r == dut.u_perout.plv_f && pout == dut.u_perout.pout_r);
         if (!lock) L1_unlocked: assert (!pout && !dut.u_perout.pen_m1 && !dut.u_perout.pen_f);
     end
@@ -139,9 +139,12 @@ module pout_fv (
     // The clock before: a pulse counted, a write of 1 to PEND, and the registers.
     wire  tog_s = (dut.u_perout.pfr_s != dut.u_perout.pfr_d);
     wire  clr_w = write && address == 8'h6c && writedata[6];
+    logic locked_d = 0, disable_d = 0;
     logic spast = 1'b0, tog_sd = 1'b0, clr_d = 1'b0, rst_d = 1'b0;
     logic ppend_d = 1'b0, pen_sd = 1'b0, pie_d = 1'b0, parm_pd = 1'b0, irq_w = 1'b0, emp_d = 1'b0;
     always_ff @(posedge clk_s) begin
+        locked_d <= dut.lock_m[1];
+        disable_d <= write && address == 8'h6c && !writedata[6] && !writedata[1];
         spast   <= 1'b1;
         tog_sd  <= tog_s;
         clr_d   <= clr_w;
@@ -151,15 +154,15 @@ module pout_fv (
         irq_w   <= dut.irq_en && (!dut.empty || (dut.u_perout.pie && dut.u_perout.ppend));
         if (spast) begin
             if (dut.u_perout.ppend && !ppend_d) P1_only: assert (tog_sd);
-            if (tog_sd && pen_sd && rst_d) P2_set: assert (dut.u_perout.ppend);
+            if (tog_sd && pen_sd && rst_d && locked_d && !busy_d && !disable_d) P2_set: assert (dut.u_perout.ppend);
             if (clr_d && !tog_sd) P3_clear: assert (!dut.u_perout.ppend);
             if (clr_d && rst_d) begin
                 P3_ie: assert (dut.u_perout.pie == pie_d);
-                if (!busy_d) P3_en: assert (dut.u_perout.pen_s == pen_sd);
-                if (!busy_d && !tog_sd) P3_arm: assert (dut.u_perout.parm_p == parm_pd);
+                if (locked_d && !busy_d) P3_en: assert (dut.u_perout.pen_s == pen_sd);
+                if (locked_d && !busy_d && !tog_sd) P3_arm: assert (dut.u_perout.parm_p == parm_pd);
             end
-            if (ppend_d && pen_sd && rst_d && !clr_d) P4_stays: assert (dut.u_perout.ppend);
-            if (!pen_sd) P5_off: assert (!dut.u_perout.ppend);
+            if (ppend_d && pen_sd && rst_d && locked_d && !busy_d && !disable_d && !clr_d) P4_stays: assert (dut.u_perout.ppend);
+            if (!pen_sd || !locked_d || busy_d || disable_d) P5_off: assert (!dut.u_perout.ppend);
             if (rst_d) I1_irq: assert (irq == irq_w);
             C_irq:   cover (irq && emp_d && ppend_d && pie_d);
             C_again: cover (clr_d && tog_sd && ppend_d && dut.u_perout.ppend);
@@ -178,11 +181,11 @@ module pout_fv (
         pout_d <= dut.u_perout.pout_r;
         pen_d  <= dut.u_perout.pen_f;
         if (dut.u_perout.fire)
-            R1_at_target: assert (dut.cnt_f[61:0] + 62'd1 == dut.u_perout.pt_s[63:2]);
+            R1_at_target: assert (dut.cnt_f + 64'd1 == dut.u_perout.pt_s);
         if (dut.u_perout.pout_r && !pout_d) R1_rise: assert (fire_d);
-        if (dut.u_perout.pout_r) F1_ahead: assert (dut.cnt_f[61:0] < dut.u_perout.pf_f);
+        if (dut.u_perout.pout_r) F1_ahead: assert (dut.cnt_f < dut.u_perout.pf_f);
         if (fpast && pout_d && !dut.u_perout.pout_r && pen_d && !unl && lock)
-            F2_at_end: assert (dut.cnt_f[61:0] == dut.u_perout.pf_f);
+            F2_at_end: assert (dut.cnt_f == dut.u_perout.pf_f);
         if (fpast && !pen_d) E1_disabled: assert (!dut.u_perout.pout_r);
     end
 
@@ -207,13 +210,14 @@ module pout_fv (
     always_ff @(posedge clk_f) begin
         if (dut.u_perout.parm_f) had_arm_f <= 1'b1;
         C_pulse: cover (fpast && pout_d && !dut.u_perout.pout_r && pen_d && lock && !unl
-                        && dut.u_perout.pw_s[63:2] == 62'd6);
+                        && dut.u_perout.pw_s == 64'd6);
         C_merge: cover (dut.u_perout.fire && dut.u_perout.pout_r);
     end
     always_ff @(posedge clk_s) begin
         C_two:    cover (dut.u_perout.pcount == 8'd2);
         C_cancel: cover (had_arm_f && dut.u_perout.p_idle && dut.u_perout.pcount == 8'd0 && rst_s_n && !unl);
-        C_switch: cover (dut.clk_busy && dut.u_perout.parm_s);
+        if (spast && pen_sd && rst_d) No_switch: assert (!dut.clk_busy);
+        C_switch: cover (write && address == 8'h34 && writedata[2:0] == 1 && dut.u_perout.parm_p);
     end
     always_comb C_unlock: cover (!lock && pout_d && dut.u_perout.pen_s);
 endmodule

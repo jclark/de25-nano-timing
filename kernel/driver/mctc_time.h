@@ -2,45 +2,94 @@
 #ifndef MCTC_TIME_H
 #define MCTC_TIME_H
 
-/* Called with mctc->lock held. The counter does not wrap (365 years). */
-static inline u64 mctc_ticks_ns(u64 anchor_cyc, u64 anchor_ns, u64 mult, u64 cyc)
-{
-	if (cyc >= anchor_cyc)
-		return anchor_ns + mul_u64_u64_shr(cyc - anchor_cyc,
-							mult, MCTC_SHIFT);
+#define MCTC_SHIFT	32
+#define MCTC_NS_Q32	(1ULL << MCTC_SHIFT)
 
-	return anchor_ns - mul_u64_u64_shr(anchor_cyc - cyc,
-						mult, MCTC_SHIFT);
+/* Q32 nanoseconds. FREQ >= 1 MHz leaves room for the product of a
+ * signed difference of two u64 ticks and a rate up to 1001 ns/tick.
+ */
+typedef __int128 mctc_q32;
+
+static inline mctc_q32 mctc_time_at(u64 anchor_cyc, u64 anchor_ns, u32 frac,
+				    u64 mult, u64 tick)
+{
+	return ((mctc_q32)anchor_ns << MCTC_SHIFT) + frac +
+	       ((mctc_q32)tick - anchor_cyc) * mult;
 }
 
-/*
- * cyc is already corrected for MCTC_EVT_DELAY. Its low bits name the
- * interval starting at that sample, including bin 3 after a borrow.
- * Keep the fraction discarded by cyc2ns (signed, since an event may
- * precede the anchor), apply the same rate to the bin center and round
- * just once to the nanoseconds that PTP accepts.
+/* Keep the signed residual relative to the nearest ns. The low word
+ * interpreted as s32 is exactly this residual, including a tie at -0.5.
  */
-static inline u64 mctc_bin_ns(u64 anchor_cyc, u64 anchor_ns, u64 mult,
-			      u64 base_mult, const s64 *centers, u64 cyc)
+static inline bool mctc_timestamp(mctc_q32 time, u64 center, u64 mult,
+				  u64 base_mult, struct ptp_clock_event *event)
 {
-	unsigned int bin;
-	u64 ns, offset;
-	s64 frac;
+	time += mul_u64_u64_div_u64(center, mult, base_mult);
+	if (time < 0 || time >= ((mctc_q32)KTIME_MAX << MCTC_SHIFT) + MCTC_NS_Q32 / 2)
+		return false;
+	event->timestamp = (time + MCTC_NS_Q32 / 2) >> MCTC_SHIFT;
+#ifdef PTP_TIMESTAMP_FRAC
+	event->timestamp_frac = (s32)(u32)time;
+#endif
+	return true;
+}
 
-	if (!centers)
-		return mctc_ticks_ns(anchor_cyc, anchor_ns, mult, cyc);
+/* Round (ns * 2^32 - frac) / mult once, ties up. Borrow a whole ns
+ * if needed to keep the addend unsigned. ns <= KTIME_MAX, mult >=
+ * 0.999 ns/tick, so the quotient fits u64 even at maximum adjustment.
+ */
+static inline u64 mctc_ticks(u64 ns, u32 frac, u64 mult)
+{
+	u64 add = mult / 2;
 
-	bin = cyc & (MCTC_BINS - 1);
-	cyc -= bin;
-	ns = mctc_ticks_ns(anchor_cyc, anchor_ns, mult, cyc);
-	if (cyc >= anchor_cyc)
-		frac = lower_32_bits((cyc - anchor_cyc) * mult);
-	else
-		frac = -(s64)lower_32_bits((anchor_cyc - cyc) * mult);
+	if (add < frac) {
+		ns--;
+		add += MCTC_NS_Q32;
+	}
+	return mul_u64_add_u64_div_u64(ns, MCTC_NS_Q32, add - frac, mult);
+}
 
-	offset = centers[bin];
-	frac += mul_u64_u64_div_u64(offset, mult, base_mult);
-	return ns + ((frac + (1LL << (MCTC_SHIFT - 1))) >> MCTC_SHIFT);
+static inline bool mctc_target(u64 anchor_cyc, u64 anchor_ns, u32 frac,
+			       u64 mult, u64 ns, u64 *cyc)
+{
+	u64 ticks;
+
+	if (ns > KTIME_MAX || ns < anchor_ns || (ns == anchor_ns && frac))
+		return false;
+	ticks = mctc_ticks(ns - anchor_ns, frac, mult);
+	if (ticks > U64_MAX - anchor_cyc)
+		return false;
+	*cyc = anchor_cyc + ticks;
+	return true;
+}
+
+#define MCTC_MIN_EDGES		4096
+
+/*
+ * Each count measures a bin width. Calculate the centers from the cumulative
+ * counts, rounding to the nearest unit of 2^-32 ns.
+ */
+static inline int mctc_bin_centers(s64 *centers, const u32 *counts, unsigned int bins,
+				   u64 period)
+{
+	unsigned int k;
+	u64 total = 0, sum = 0;
+
+	for (k = 0; k < bins; k++) {
+		if (!counts[k])
+			return -EIO;
+		total += counts[k];
+	}
+	if (total < MCTC_MIN_EDGES)
+		return -EIO;
+
+	for (k = 0; k < bins; k++) {
+		centers[k] = mul_u64_add_u64_div_u64(2 * sum + counts[k], period,
+						      total, 2 * total);
+		if ((u64)centers[k] >= period || (k && centers[k] <= centers[k - 1]))
+			return -EIO;
+		sum += counts[k];
+	}
+	return 0;
 }
 
 #endif

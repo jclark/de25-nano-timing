@@ -8,14 +8,14 @@
 // a PLL with no lock gives no clock). A short gate (2^12 clocks of 50 MHz) stands in for 10 ms.
 //
 // The main instance (u_clk, ts.sv's dut), through the bus as a driver would use it:
-//  - nothing before the reset release; REFOK and STATUS[16] after two gates;
+//  - nothing before the reset release; REFOK and STATUS[8] after two gates;
 //  - register 0x3C (MACCLK until EMAC0's clock moved to the base) reads 0;
 //  - switches: to 1 (success; busy seen), to 3 (absent: fails at once, stays), to 4 (1% off:
 //    not present), reference 0's PLL check of its duty, a lock that chatters (fails, back to
 //    0), reference 0 itself refusing (fails without a loop), a reference lost while in use
-//    (STATUS[3]; the clock stops; NOW_LO gives up with all ones and STATUS[7]; CLEAR clears
+//    (STATUS[3]; the clock stops; NOW_LO gives up with zero and STATUS[7]; CLEAR clears
 //    it), calibration with the reference still in use and with its lock lost,
-//    DIV ignored while enabled, and every Nth edge timestamped (1600 units apart).
+//    DIV ignored while enabled, and every Nth edge timestamped (400 units apart).
 `timescale 1ps/1ps
 
 module refgen #(parameter time OFS = 333) (output logic o);
@@ -100,7 +100,7 @@ module tb_clk;
     logic [NCH-1:0] tin;
     assign tin = {refs[1], refs[0], 1'b0};
     ts #(.NCH(NCH), .INTERNAL(32'd0), .NREF(4), .REF_INFO(32'h9453_9251),
-         .PRESCALE(32'h6), .DIV_DEF(99)) dut (
+         .PRESCALE(32'h6)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
@@ -161,9 +161,9 @@ module tb_clk;
         repeat (20) @(posedge clk_s);
         check(ts_rst && u_clk.gates == 0, "before the reset release: the PLL in reset, no gate counted");
         rst_s_n = 1; rst_n = 1;
-        rd(8'h0c, d); check(!d[16], $sformatf("STATUS[16] clear before two gates (%h)", d));
+        rd(8'h0c, d); check(!d[8], $sformatf("STATUS[8] clear before two gates (%h)", d));
         #(2 * GATE_PS + 1_000_000);
-        rd(8'h0c, d); check(d[16], $sformatf("STATUS[16] after two gates (%h)", d));
+        rd(8'h0c, d); check(d[8], $sformatf("STATUS[8] after two gates (%h)", d));
         rd(8'h38, d); check(d == 32'h3, $sformatf("REFOK 1 and 2 only (%h)", d));
         rd(8'h3c, d); check(d == 0, $sformatf("0x3C reads 0 (%h)", d));
         rd(8'h0c, d); check(d[0] && d[6:4] == 0 && !d[1] && !d[3], $sformatf("STATUS: locked on 0 (%h)", d));
@@ -189,7 +189,7 @@ module tb_clk;
         switch_to(0, st);
         check(st[2] && !st[1] && !st[0], $sformatf("switch to 0 that never locks: over, failed, unlocked (%h)", st));
         rd(8'h20, d); rd(8'h24, hi);
-        check(d == 32'hffff_ffff && hi == 32'hffff_ffff, $sformatf("NOW with no clock: all ones (%h %h)", hi, d));
+        check(d == 32'd0 && hi == 32'd0, $sformatf("NOW with no clock: zero (%h %h)", hi, d));
         rd(8'h0c, st); check(st[7], $sformatf("STATUS[7] after a failed NOW (%h)", st));
         ts_refuse = 0;
         switch_to(1, st);
@@ -200,24 +200,26 @@ module tb_clk;
         rd(8'h0c, st); check(!st[7], $sformatf("CLEAR clears STATUS[7] (%h)", st));
 
         // The reference in use lost: STATUS[3]; with the clock stopped NOW gives up.
-        wr(8'hd4, 257);
-        rd(8'hd4, d); check(d == 32'h40201, "calibration on a reference channel");
+        wr(8'h98, 257);
+        rd(8'h98, d); check(d == 32'h201, "calibration on a reference channel");
         r1.high = 30000;                   // duty 30%: the PLL loses its lock
         #(2_000_000);
         rd(8'h0c, st); check(st[3] && !st[0], $sformatf("lock lost on 1: STATUS[3] (%h)", st));
-        rd(8'h20, d); check(d == 32'hffff_ffff, $sformatf("NOW with the clock stopped: all ones (%h)", d));
-        rd(8'hd4, d); check(d == 32'h40001, "lost lock aborts calibration");
-        wr(8'hd4, 256);
-        rd(8'hd4, d); check(d == 32'h40001, "no calibration without lock");
+        rd(8'h20, d); check(d == 32'd0, $sformatf("NOW with the clock stopped: zero (%h)", d));
+        rd(8'h98, d); check(d == 32'h1, "lost lock aborts calibration");
+        wr(8'h98, 256);
+        rd(8'h98, d); check(d == 32'h1, "no calibration without lock");
         r1.high = 50000;
         switch_to(1, st);
-        check(st[6:4] == 1 && !st[2] && !st[3], $sformatf("switch to 1 again clears STATUS[3] (%h)", st));
+        check(st[6:4] == 1 && !st[2] && st[3], $sformatf("switch preserves sticky loss (%h)", st));
+        wr(8'h14, 1);
+        rd(8'h0c, st); check(!st[3], "CLEAR acknowledges loss");
 
         // A free-running oscillator of period 25025 ps advances by 25 ps
         // each cycle, visiting all four bins 25 times each per 100 rises.
         // Channel 1 is still the PLL reference. Its divider must not be
         // applied to the counts or the reference disconnected from the PLL.
-        wr(8'hd4, 257);
+        wr(8'h98, 257);
         #10;
         repeat (26300) begin
             force dut.cal_ring = 1'b1;
@@ -226,11 +228,11 @@ module tb_clk;
             #12525;
         end
         release dut.cal_ring;
-        rd(8'hd4, d); check(d == 32'h40401, "reference calibration completed");
+        rd(8'h98, d); check(d == 32'h401, "reference calibration completed");
         rd(8'h0c, st); check(st[0] && !st[3] && st[6:4] == 1, "reference still locked");
         n = 0;
         for (int k = 0; k < 4; k++) begin
-            rd(8'hd8 + 8'(4*k), d);
+            wr(8'h9c, k); rd(8'ha0, d);
             check(d >= 6520 && d <= 6575, $sformatf("step %0d: %0d rises", k, d));
             n += d;
         end
@@ -239,26 +241,35 @@ module tb_clk;
 
         // DIV: ignored while enabled.
         wr(8'h14, 1);
-        wr(8'h84, 9);
-        rd(8'h84, d); check(d == 9, "DIV[1] written while disabled");
+        wr(8'h8c, 1);
+        wr(8'h94, 9);
+        rd(8'h94, d); check(d == 9, "DIV[1] written while disabled");
         wr(8'h18, 32'h2);
-        wr(8'h84, 3);
-        rd(8'h84, d); check(d == 9, $sformatf("DIV[1] ignored while enabled (%0d)", d));
+        wr(8'h94, 3);
+        rd(8'h94, d); check(d == 9, $sformatf("DIV[1] ignored while enabled (%0d)", d));
 
-        // Every 10th edge of reference 1: 1 us = 1600 units apart.
+        // Every 10th edge of reference 1: 1 us = 400 units apart.
         n = 0; prev = 0;
         while (n < 10) begin
             rd(8'h28, d);
             if (d[31]) begin
                 rd(8'h2c, lo); rd(8'h30, hi);
                 t = {hi, lo};
-                if (d[7:0] != 1) begin errors++; $display("FAIL: event on channel %0d", d[7:0]); end
-                if (n > 0 && t - prev != 1600) begin errors++; $display("FAIL: divided timestamps %0d apart", t - prev); end
+                if (d[23:16] != 1) begin errors++; $display("FAIL: event on channel %0d", d[23:16]); end
+                if (n > 0 && t - prev != 400) begin errors++; $display("FAIL: divided timestamps %0d apart", t - prev); end
                 prev = t; n++;
             end
         end
-        check(1, "10 divided timestamps (failures above if not 1600 apart)");
+        check(1, "10 divided timestamps (failures above if not 400 apart)");
         rd(8'h40, d); check(d[15:8] == 0, $sformatf("no missed edges on channel 1 (%h)", d));
+
+        @(negedge clk_s); rst_s_n = 0;
+        repeat (4) @(negedge clk_s);
+        rst_s_n = 1;
+        do rd(8'h0c, st); while (st[1]);
+        check(st[9] && st[7:2] == 0 && st[0], "reset returns to reference 0 and reports RESET");
+        rd(8'h8c, d); check(d == 0, "reset clears CHSEL");
+        rd(8'h18, d); check(d == 0, "reset disables capture");
 
         if (errors != 0) $fatal(1, "FAILED: %0d", errors);
         $display("PASS");

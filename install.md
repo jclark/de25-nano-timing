@@ -23,11 +23,8 @@ The `jclark-mctc-modules` package holds the `ptp_jclark_mctc` kernel module, bui
 Linux loads it at boot whenever the `timing` core is active.
 When you install a newer kernel, install the `jclark-mctc-modules` package built for that kernel at the same time.
 
-The two packages must match: core 0.10 or later goes with module 0.7 or later, and core 0.9 or earlier with module 0.6 or earlier.
-From core 0.10 the periodic output has an interrupt of its own instead of an internal channel, so a newer module does not use an older core's periodic output, and an older module does not run a newer core's correctly.
-Falling-edge timestamps need core 0.11 and module 0.8 together; with either one older, the channels timestamp rising edges only.
-Bin calibration needs core 0.13 and module 0.9 or later together.
-Module 0.9 calibrates on request. From 0.10 the driver also calibrates once at load.
+**Install core 0.14 and module 0.13 together.** They use [register interface 0.1](interface.md).
+Earlier packages use a different ID and different counter units. Mixing generations prevents the driver from binding.
 
 After rebooting, check that everything came up:
 
@@ -36,9 +33,9 @@ After rebooting, check that everything came up:
 - `dmesg` should show the driver finding the timestamp hub, reporting the channel count and frequency, and registering the periodic output:
 
 ```
-ptp-jclark-mctc 20011000.mctc: counter clock on reference 2 (oscillator input); 10 MHz inputs present 0x2
+ptp-jclark-mctc 20011000.mctc: counter clock on reference 2 (oscillator input), inputs present 0x2
 ptp-jclark-mctc 20011000.mctc: SMTG hub of /soc@0/ethernet@10820000: cross timestamps
-ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x100000), rising and falling edges, FIFO 64, 1600000000 Hz
+ptp-jclark-mctc 20011000.mctc: ptp0: 21 channels (internal 0x100000), rising and falling edges, FIFO 64, 400000000 Hz
 ptp-jclark-mctc 20011000.mctc: one periodic output
 ```
 
@@ -135,7 +132,7 @@ It does not repeat the measurement on a timer or in response to temperature chan
 For a particularly sensitive experiment, let the board warm up and recalibrate the inputs you plan to use before enabling them.
 
 Each of the 21 channels has a writable sysfs file under `bin_centers` on the MCTC platform device.
-Module 0.12 uses **decimal nanoseconds**. To reuse a table saved in integer picoseconds, divide each value by 1000 and include a decimal point in every value.
+The driver uses **decimal nanoseconds**. To reuse a table saved in integer picoseconds, divide each value by 1000 and include a decimal point in every value.
 Scripts for modules 0.9 and 0.10 also need to change the directory name from `calibration` to `bin_centers`.
 For example, to read the table for channel 8, calibrate that channel and save the new table:
 
@@ -163,11 +160,15 @@ sudo tee "$table" < channel8.ns >/dev/null
 Supply one line of four decimal numbers separated by spaces or tabs, for example `0.276 0.866 1.548 2.209`.
 Each must have a digit before the point and one to ten digits after it. A leading `+` is optional.
 After rounding to the nearest multiple of 2⁻³² ns, the centres must be strictly increasing, at least 0.0 and less than 2.5 ns.
-A table can be replaced while the channel is in use. Each event uses the table in effect when the driver processes it.
+Disable timestamping on that channel before replacing a table. Each event uses the table in effect when the driver processes it.
 An invalid write or failed measurement leaves the table unchanged.
 [Bin calibration](how-it-works.md#bin-calibration) corrects the spacing within a period. It leaves [skew between inputs](how-it-works.md#skew-calibration) unchanged.
 
 ### Reading timestamps
+
+Both builds report the same rounded nanoseconds. On a [patched kernel](plan/subnanosecond.md#fractional-external-timestamps),
+request `PTP_TIMESTAMP_FRAC` using `PTP_EXTTS_REQUEST2`. After a successful request,
+add `t.nsec_frac / 2³²` ns to the event time to recover its fractional part.
 
 With `testptp` (from the Linux kernel's `tools/testing/selftests/ptp`), you can capture eight rising-edge events on channel 0 (JP1 pin 14):
 

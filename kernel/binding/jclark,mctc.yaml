@@ -10,11 +10,12 @@ maintainers:
   - James Clark <jjc@jclark.com>
 
 description:
-  A register interface, implemented in FPGA designs, for a clock with
+  The MCTC 0.1 register interface (ID MCT1) for a clock with
   timestamping inputs. It has a free-running 64-bit counter and up to 32
   input channels. An edge on an enabled channel (rising, falling or both, as
-  the channel is set) puts the counter value into a FIFO, and the
-  interrupt is high while the FIFO holds an event.
+  the channel is set) puts the 64-bit tick, bin, channel and direction into a
+  FIFO. Each channel advertises its own bin count. The level interrupt
+  signals queued records and enabled periodic output notifications.
   An optional bin calibration engine measures the widths of the sampling
   bins within one counter period on a disabled channel. Its control and
   counts share the register block. It uses an internal oscillator and
@@ -32,6 +33,7 @@ properties:
     const: jclark,mctc
 
   reg:
+    description: One 256-byte register block accessed as little-endian 32-bit words.
     maxItems: 1
 
   interrupts:

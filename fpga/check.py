@@ -21,6 +21,7 @@ check failed. What is checked:
              reference comes from the fabric did not lock at every site
   regions    the samplers' placement regions in assignments.qsf are the fitter's, and (with
              --window6) every sampler is inside its region
+  gray       (with --window6) missed-count crossing meets the skew bound at each corner
   spread     (with --window6) the four sampling instants of each channel within SPREAD_WARN ps
 """
 import json, os, re, sys
@@ -225,6 +226,15 @@ def main(argv):
           '%d regions as assigned%s' % (len(want), ', every sampler inside' if window6 else ''))
 
     if window6:
+        # window6.tcl adds a skew check to the post-fit timing netlist.
+        corners = re.findall(r'^Gray corner (.+)$', w6, re.M)
+        slack = [float(v) for v in re.findall(
+            r'Worst-case slack is (-?[0-9.]+) for "set_max_skew .*gray_f.*miss_m1.* 2\.400 ', w6)]
+        data['gray_skew_slack_ns'] = dict(zip(corners, slack))
+        check('gray', bool(corners) and len(slack) == len(corners) and min(slack) >= 0,
+              'worst slack %.3f ns, %d corners' % (min(slack), len(slack))
+              if corners and len(slack) == len(corners) else 'missing Gray bus skew report')
+
         # The spread per channel: the worst over the corners.
         spread = {}
         for ch, s in re.findall(r'^\s*ch(\d+)\s.*?spread\s+(\d+)', w6, re.M):

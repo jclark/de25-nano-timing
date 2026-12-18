@@ -24,7 +24,7 @@
 //  R2 Conservation, per channel (mod 16): captures - acknowledgements = 1 while one is in
 //     flight, else 0; every acknowledgement is an event taken into the FIFO or a drop at a
 //     resync, which is counted as missed.
-//  F1 A NOW_LO read that completes returns all ones (and NOW_HI too), or a snapshot of the
+//  F1 A NOW_LO read that completes returns zero (and NOW_HI too) with NOW_FAILED, or a snapshot of the
 //     counter taken between the read's start and its end.
 //  F2 A NOW_LO read never waits more than NOW_TO + 2 system clocks.
 //  S1 A STATUS read that shows no switch under way shows the last switch's reference and
@@ -100,7 +100,7 @@ module ts10m_fv (
     logic [31:0] readdata;
     logic        readdatavalid, waitrequest, irq;
     ts #(.NCH(NCH), .FIFO_AW(FIFO_AW), .INTERNAL(32'd0), .NREF(NREF), .REF_INFO(32'h0000_8140),
-         .PRESCALE(32'h2), .DIV_W(DIV_W), .DIV_DEF(2), .NOW_TO(NOW_TO)) dut (
+         .PRESCALE(32'h2), .DIV_W(DIV_W), .NOW_TO(NOW_TO)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
@@ -111,19 +111,19 @@ module ts10m_fv (
         .clk_fail(x_fail), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1));
 
     // ------------------------------------------------------------ the bus master
-    // Registers: 0 STATUS, 1 CLEAR, 2 ENABLE, 3 NOW_LO, 4 EVT, 5 CLKSEL, 6 DIV[1], 7 NOW_HI,
-    // 8 EVT_LO.
+    // Registers: 0 STATUS, 1 CLEAR, 2 ENABLE, 3 NOW_LO, 4 EVT, 5 CLKSEL, 6 DIV, 7 NOW_HI,
+    // 8 EVT_LO, 9 CHSEL.
     logic [7:0] m_addr;
     always_comb case (m_reg)
         4'd0: m_addr = 8'h0c; 4'd1: m_addr = 8'h14; 4'd2: m_addr = 8'h18; 4'd3: m_addr = 8'h20;
-        4'd4: m_addr = 8'h28; 4'd5: m_addr = 8'h34; 4'd6: m_addr = 8'h84; 4'd7: m_addr = 8'h24;
-        default: m_addr = 8'h2c;
+        4'd4: m_addr = 8'h28; 4'd5: m_addr = 8'h34; 4'd6: m_addr = 8'h94; 4'd7: m_addr = 8'h24;
+        4'd9: m_addr = 8'h8c; default: m_addr = 8'h2c;
     endcase
     always_ff @(posedge clk_s)
         if (!rst_s_n) begin read <= 1'b0; write <= 1'b0; end
         else if (!(read || write) || !waitrequest) begin
-            read      <= m_go && !m_wr && m_reg <= 4'd8;
-            write     <= m_go &&  m_wr && m_reg <= 4'd8;
+            read      <= m_go && !m_wr && m_reg <= 4'd9;
+            write     <= m_go &&  m_wr && m_reg <= 4'd9;
             address   <= m_addr;
             writedata <= m_data;
         end
@@ -163,6 +163,7 @@ module ts10m_fv (
 
     // ------------------------------------------------------------ F1, F2: NOW_LO
     logic [63:0] cnt_start = '0;           // the counter when the read under way began
+    logic        timed_out = 0;
     logic        rd_now_d = 1'b0, now_ret = 1'b0;
     logic [3:0]  now_wait = '0;
     wire rd_now = read && address == 8'h20;
@@ -170,13 +171,14 @@ module ts10m_fv (
         rd_now_d <= rd_now && waitrequest;
         if (rd_now && !rd_now_d) cnt_start <= dut.cnt_f;
         now_wait <= (rd_now && waitrequest) ? now_wait + 1'b1 : '0;
+        timed_out <= dut.u_snapshot.now_to;
         now_ret <= rd_now && !waitrequest;     // readdatavalid of a NOW_LO read follows
         if (rd_now && !waitrequest) begin
             if (!dut.u_snapshot.now_to)
-                F1_fresh: assert (dut.u_snapshot.now_f >= {cnt_start[61:0], 2'b00} && dut.u_snapshot.now_f <= {dut.cnt_f[61:0], 2'b00});
+                F1_fresh: assert (dut.u_snapshot.now_f >= cnt_start && dut.u_snapshot.now_f <= dut.cnt_f);
         end
         F2_bounded: assert (32'(now_wait) <= NOW_TO + 2);
-        if (now_ret && readdatavalid && readdata == 32'hffff_ffff) F1_none: assert (dut.u_snapshot.now_s == '1);
+        if (now_ret && readdatavalid && timed_out) F1_none: assert (readdata == 0 && dut.now_hi == 0 && dut.now_bad);
     end
 
     // ------------------------------------------------------------ S1: STATUS
@@ -216,11 +218,11 @@ module ts10m_fv (
             post <= 1'b1;
         if (!rst_s_n && dut.u_snapshot.snap_req_s != dut.u_snapshot.snap_ack_s) reset_with_snap <= 1'b1;
         C_stop_switch: cover (dut.resync && stopped_in_req);
-        C_evt_after:   cover (post && readdatavalid && readdata[31] && readdata[7:0] == 8'd0);
+        C_evt_after:   cover (post && readdatavalid && readdata[31] && readdata[23:16] == 8'd0);
         C_two_switch:  cover (resyncs == 2'd2);
-        C_now_fail:    cover (now_ret && readdatavalid && readdata == 32'hffff_ffff);
+        C_now_fail:    cover (now_ret && readdatavalid && timed_out);
         C_full_resync: cover (dut.resync && dut.u_fifo.full);
-        C_reset_snap:  cover (reset_with_snap && now_ret && readdatavalid && readdata != 32'hffff_ffff);
+        C_reset_snap:  cover (reset_with_snap && now_ret && readdatavalid && !timed_out);
     end
     always_ff @(posedge clk_f)
         C_div_second:  cover (dut.u_capture.en_f[1] && edge1 && dut.u_capture.pre_f[1] == '0 && edges != '0 && n1 == 3'd1);

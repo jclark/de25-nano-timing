@@ -3,8 +3,8 @@
 module ts_cal #(parameter int NCH = 1, STEPS = 4) (
     input logic clk_s, clk_f, rst_s_n, clk_busy, locked, start,
     input logic [4:0] cal_wch,
-    input logic [NCH-1:0] en_s, fall_s, hit, falling,
-    input logic [1:0] phase [NCH],
+    input logic [NCH-1:0] idle, hit, falling,
+    input logic [1:0] bin [NCH],
     output logic [NCH-1:0] cal_mux_s, cal_mask,
     output logic cal_run_s, cal_busy, cal_done,
     output logic [4:0] cal_ch,
@@ -32,7 +32,7 @@ module ts_cal #(parameter int NCH = 1, STEPS = 4) (
         for (int k = 0; k < STEPS; k++) begin
             for (int i = 0; i < NCH; i++)
                 cal_hit[k][i] <= cal_sel_f[i] && hit[i] && !falling[i]
-                                  && phase[i] == 2'(k + 1);
+                                  && bin[i] == 2'(k);
             cal_inc[k] <= |cal_hit[k];
             if (cal_gate_f && !cal_ack_f)
                 cal_count_f[k] <= 19'(cal_inc[k]);
@@ -76,7 +76,7 @@ module ts_cal #(parameter int NCH = 1, STEPS = 4) (
                 cal_done <= 1'b0;
             end
         end else if (start && !clk_busy && locked && !cal_ack_s &&
-                     |cal_wmask && ~|(cal_wmask & (en_s | fall_s))) begin
+                     |(cal_wmask & idle)) begin
             cal_ch <= cal_wch;
             cal_mask <= cal_wmask;
             cal_mux_s <= cal_wmask;

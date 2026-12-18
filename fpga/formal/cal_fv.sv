@@ -23,7 +23,7 @@ module cal_fv (
     wire [1:0] mask = dut.cal_mask;
     wire busy = dut.cal_busy;
     wire [16:0] age = dut.u_cal.cal_time;
-    wire start = wr && addr[7:2] == 6'h35 && &be[1:0] && data[8];
+    wire start = wr && addr[7:2] == 6'h26 && &be[1:0] && data[8];
     logic past = 1'b0;
     always_ff @(posedge clk) begin
         past <= 1'b1;
@@ -39,7 +39,7 @@ module cal_fv (
         if (past) begin
             if (busy && !$past(busy)) begin
                 Accepted: assert ($past(start && rst_n && dut.lock_m[1] && !dut.clk_busy));
-                Idle_input: assert (!(|($past(enabled) & mask)));
+                Idle_input: assert (|($past(dut.idle) & mask));
                 Requested: assert (dut.cal_ch == $past(data[4:0]) && age == 0);
             end
             if (busy && $past(busy)) begin

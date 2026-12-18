@@ -1,8 +1,7 @@
 # Multi-channel timestamping clock register interface, version 0.1
 
-Draft for implementers. The [current prototype](how-it-works.md#register-map)
-uses a different ID and different units. Neither generation of driver may
-bind to the other generation of hardware.
+The [DE25-Nano design](how-it-works.md#register-map) implements this
+version. Older prototypes used a different ID and different time units.
 
 An MCTC has one free-running counter, timestamp inputs, a FIFO and one
 level interrupt. It may also have selectable clock references, channel
@@ -106,8 +105,8 @@ disabled if the driver can safely ignore it.
 Reset leaves the interrupt disabled and low, both edge masks zero,
 the FIFO empty, both read latches zero, MISSED and UNCERTAIN zero,
 CHSEL, all dividers, CAL and CALBIN zero, calibration idle without results, and the
-output low with all its registers zero. It selects reference 0 and
-clears switch failure, LOCK_LOST and NOW_FAILED. RESET is set even
+output low with all its registers zero. It returns to reference 0 (SWITCHING stays set until any outstanding
+request and the return complete) and clears switch failure, LOCK_LOST and NOW_FAILED. RESET is set even
 on power-up. Live status, including IDLE and LOCKED, reflects actual
 hardware readiness. Reset breaks continuity of time, even if the
 counter happens to keep running.

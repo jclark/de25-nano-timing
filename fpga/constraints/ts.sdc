@@ -20,7 +20,13 @@ set_false_path -to   [get_registers {*u_ts|u_capture|ack_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|u_snapshot|snap_m1}]
 set_false_path -to   [get_registers {*u_ts|*u_cap_*|r*}]
 set_false_path -to   [get_registers {*u_ts|u_capture|req_m1[*]}]
-set_false_path -to   [get_registers {*u_ts|u_capture|miss_m1[*]}]
+set_false_path -to   [get_registers {*u_ts|u_capture|miss_m1*}]
+# One Gray bit can change per fast edge. Keep all bit delays within
+# one fast period, including across the two groups of channels.
+set_net_delay -max 2.400 -from [get_registers {*u_ts|u_capture|gray_f*}] \
+    -to [get_registers {*u_ts|u_capture|miss_m1*}]
+set_false_path -to [get_registers {*u_ts|u_capture|ping_m1 *u_ts|u_capture|pong_m1}]
+set_false_path -from [get_registers {*u_ts|u_capture|disabled_f[*]}] -to $SYS_CLK
 set_false_path -to   [get_registers {*u_ts|u_snapshot|snap_ack_m1}]
 set_false_path -to   [get_registers {*u_ts|lock_m[0]}]
 # Break only the oscillator loop for timing analysis. The gate feeds

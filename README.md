@@ -7,7 +7,7 @@ You do not need any external hardware to run it: all signals go to the board's t
 The `timing` core provides:
 
 - 16 timestamping inputs on the two 40-pin GPIO headers.
-  An edge on any input (rising, falling or both, chosen for each input) is timestamped against a single free-running counter in units of 625 ps.
+  An edge on any input (rising, falling or both, chosen for each input) is timestamped against a single free-running counter with four nominal 625 ps bins per 2.5 ns tick.
 - A periodic output on JP2 pin 6, for a PPS signal or any period of 1 ms or more, with configurable pulse width.
   The periodic output of the Ethernet PHC (the PTP hardware clock of the board's Ethernet port, `EMAC0`'s PHC) on JP1 pin 6 is also timestamped inside the FPGA, on an internal channel.
 - Four 10 MHz inputs on pins 1 and 3 of each header.
@@ -33,12 +33,12 @@ This is a working prototype, not a release.
 | Area | Current state |
 |---|---|
 | FPGA design | Builds on de25-nano-debian v0.3.1 or later (its `main` branch) with Quartus 26.3, with timing met. It runs on the base HPS image using `de25-fpga select timing` without reflashing. |
-| Driver (`ptp_jclark_mctc`) | Tested on a board with external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, and chrony using `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Built out of tree and packaged for one kernel release at a time. |
+| Driver (`ptp_jclark_mctc`) | One out-of-tree module per kernel release. Stock PTP reports rounded nanoseconds. The [fractional PTP patch](plan/subnanosecond.md#fractional-external-timestamps) also provides the signed residual. |
 | Remaining hardware tests | See [TODO.md](TODO.md) for the inputs, periodic output and serial ports. |
 | Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, bin calibration control and periodic output, and Lean 4 proofs (`fpga/lean/`). |
 | Bin calibration | The driver measures bin centres on all 21 channels once at load. You can [recalibrate an idle channel](install.md#bin-calibration) before a measurement. |
 | Skew calibration | The driver leaves [relative delays between inputs](how-it-works.md#skew-calibration) uncorrected. See the [skew calibration plan](plan/calibration.md#skew-calibration). |
-| Interfaces | The register map, device tree binding and names may still change. |
+| Interfaces | [Register interface 0.1](interface.md) uses ID MCT1. Install core 0.14 and module 0.13 together. |
 
 ## Documentation
 
@@ -53,7 +53,7 @@ This is a working prototype, not a release.
 | Path | Description |
 |---|---|
 | `fpga/` | FPGA design directory, built through de25-nano-debian's hooks for derived designs |
-| `fpga/src/ts.sv` | Counter, four-phase samplers, FIFO, periodic output and registers |
+| `fpga/src/ts.sv` | Counter, four-phase samplers, registers and connections to the `ts_*.sv` modules |
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
 | `fpga/sim/` | Verilator simulation testbenches |
 | `fpga/formal/` | SymbiYosys formal verification harnesses |

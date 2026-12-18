@@ -5,6 +5,14 @@
 project_open top -revision baseline_a55
 create_timing_netlist
 read_sdc
+# ts.sdc bounds individual nets during fitting. Check total skew on
+# the routed paths too, including clock skew, before packaging.
+set src [get_registers {*u_ts|u_capture|gray_f*}]
+set dst [get_registers {*u_ts|u_capture|miss_m1*}]
+if {[get_collection_size $src] != 84 || [get_collection_size $dst] != 84} {
+  error "expected 21 four-bit Gray counters and their synchronisers"
+}
+set_max_skew -from $src -to $dst 2.400
 set clk [get_clocks {u_baseline_top|ts_pll|altera_iopll_inst_outclk0}]
 # {channel pin sampler-group position-in-group}: channels 0-15 and the 10 MHz inputs, 16-19
 set chans {
@@ -21,6 +29,8 @@ foreach_in_collection oc [get_available_operating_conditions] {
   set_operating_conditions $oc
   update_timing_netlist
   set name [string map {" " _} [get_operating_conditions_info $oc -display_name]]
+  puts "Gray corner $name"
+  report_max_skew -detail summary -stdout
   foreach c $chans {
     lassign $c ch p g i
     if {$g eq "a"} { set reg "u_ts|u_cap_a|r%d\[$i\]" } else { set reg "u_ts|g_b.u_cap_b|r%d\[$i\]" }

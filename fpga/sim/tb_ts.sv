@@ -3,7 +3,7 @@
 // Pulses at random times on channels 0 to 16, which timestamp rising edges (0 to 5), both edges
 // (6 to 11) or falling edges (12 to 16). The bench counts the sampling instants itself
 // (every quarter period: both edges of the 0 and 90 degree clocks), so it knows the exact
-// timestamp each edge must get: the number of instants before it, plus 20. Events are read through the registers as Linux would and checked against that.
+// timestamp each edge must get: the first sampling instant starts tick 1, bin 0. Events are read through the registers as Linux would and checked against that.
 // Phases: 1. read whenever the interrupt is raised (as a driver would); 2. stop reading, so the
 // FIFO fills and edges are missed; 3. read again (polling). The interrupt is checked on every
 // system clock: one clock after the enable and a non-empty FIFO, and only then. Each channel's events must be its edges in order with some skipped, every
@@ -84,7 +84,7 @@ module tb_ts;
     always @(clk_f or clk_f90) if ($time > 0) kq++;   // not the initial values at time 0
     // The counter copy for the SMTG hubs must equal the counter on every clock.
     int hub_mismatch = 0;
-    always @(negedge clk_f) if (dut.cnt_out != {dut.cnt_f[61:0], 2'b00}) hub_mismatch++;
+    always @(negedge clk_f) if (dut.cnt_out != dut.cnt_f) hub_mismatch++;
 
     int errors = 0;
     task automatic fail(string s);
@@ -134,7 +134,7 @@ module tb_ts;
     task automatic drive(int ch, bit v);
         tin[ch] = v;
         if (v ? EN_M[ch] : FL_M[ch]) begin
-            expv[ch][qt[ch] % QN] = kq + 20; expe[ch][qt[ch] % QN] = !v; qt[ch]++;
+            expv[ch][qt[ch] % QN] = kq + 3; expe[ch][qt[ch] % QN] = !v; qt[ch]++;
             generated[ch]++;
         end
     endtask
@@ -190,9 +190,9 @@ module tb_ts;
             rd(A_EVT, e);
             if (!e[31]) break;
             rd(A_EVT_LO, lo); rd(A_EVT_HI, hi);
-            if (e[7:0] >= NCH) fail($sformatf("bad channel %0d", e[7:0]));
-            else check_event(int'(e[7:0]), {hi, lo}, e[8]);
-            if (e[30:9] != 0) fail($sformatf("EVT %h: reserved bits", e));
+            if (e[23:16] >= NCH) fail($sformatf("bad channel %0d", e[23:16]));
+            else check_event(int'(e[23:16]), 4 * {hi, lo} + e[15:0], e[30]);
+            if (e[29:24] != 0 || e[15:0] > 3) fail($sformatf("EVT %h: reserved bits", e));
         end
     endtask
 
@@ -203,7 +203,7 @@ module tb_ts;
         rd(A_NOW_LO, lo); rd(A_NOW_HI, hi);
         k1 = kf;
         v = {hi, lo};
-        if (v < 4 * k0 || v > 4 * k1) fail($sformatf("NOW %0d outside [%0d, %0d]", v, k0, k1));
+        if (v < k0 || v > k1) fail($sformatf("NOW %0d outside [%0d, %0d]", v, k0, k1));
     endtask
 
     // The periodic output. It changes on a clock edge, after that edge's samplers have sampled:
@@ -223,7 +223,7 @@ module tb_ts;
     int po_unequal = 0;
     always @(negedge clk_f) if (dut.u_perout.pout_r !== dut.u_perout.plv_f) po_unequal++;
     int cntp_bad = 0;
-    always @(negedge clk_f) if (dut.u_perout.cnt_p != dut.cnt_f[61:0] + 62'd3) cntp_bad++;
+    always @(negedge clk_f) if (dut.u_perout.cnt_p != dut.cnt_f + 64'd3) cntp_bad++;
 
     task automatic now(output longint unsigned v);
         logic [31:0] lo, hi;
@@ -243,7 +243,7 @@ module tb_ts;
         rd(A_PEROUT, d);
         if (d[1:0] != 2'b11 && !d[3]) fail($sformatf("PEROUT %h after arming", d));
     endtask
-    // One pulse at t (timestamp units) of width w: armed, waited for, checked.
+    // One pulse at t (ticks) of width w: armed, waited for, checked.
     task automatic po_pulse(longint unsigned t, longint unsigned w, bit wait_fall);
         logic [31:0] d;
         longint unsigned wc;
@@ -253,10 +253,10 @@ module tb_ts;
         rd(A_PEROUT, d); c0 = d[23:16];
         po_arm(t, w);
         while (po_begins == r0) @(posedge clk_f);
-        if (po_begin_cnt != t / 4)
-            fail($sformatf("pulse began at count %0d, target %0d / 4", po_begin_cnt, t));
-        if (!po_merged && po_rise_cnt != t / 4)
-            fail($sformatf("output rose at count %0d, target %0d / 4", po_rise_cnt, t));
+        if (po_begin_cnt != t)
+            fail($sformatf("pulse began at count %0d, target %0d", po_begin_cnt, t));
+        if (!po_merged && po_rise_cnt != t)
+            fail($sformatf("output rose at count %0d, target %0d", po_rise_cnt, t));
         if (!pout) fail("the output is low after a pulse began");
         // The pulse's interrupt: up within a few system clocks (the toggle's three stages,
         // PEND, the interrupt's register), with no channel enabled and the FIFO empty.
@@ -275,30 +275,30 @@ module tb_ts;
         if (irq) fail("interrupt still raised after PEND was cleared");
         rd(A_EVT, d); if (d != 0) fail($sformatf("EVT %h: an event in the output's phase", d));
         if (wait_fall) begin
-            wc = (w / 4 < 4) ? 4 : w / 4;
+            wc = (w < 4) ? 4 : w;
             while (po_falls == f0) @(posedge clk_f);
-            if (po_fall_cnt != t / 4 + wc)
-                fail($sformatf("output fell at count %0d, expected %0d", po_fall_cnt, t / 4 + wc));
+            if (po_fall_cnt != t + wc)
+                fail($sformatf("output fell at count %0d, expected %0d", po_fall_cnt, t + wc));
         end
     endtask
 
     // Put a known, unequal number of edges in each interval between
     // successive sampling clocks. An edge after 270 degrees must count in
     // step 3 even though its first high sample is phase 0 of the next period.
-    localparam logic [7:0] A_CAL = 8'hd4, A_COUNT = 8'hd8;
+    localparam logic [7:0] A_CAL = 8'h98, A_BIN = 8'h9c, A_COUNT = 8'ha0;
     task automatic burst(int ch, int n);
         logic [31:0] d;
         int want;
         tin[ch] = 1;
         wr(A_CAL, 256 + ch);
         rd(A_CAL, d);
-        if (d != 32'h40200 + ch) fail($sformatf("CAL start %h", d));
+        if (d != 32'h200 + ch) fail($sformatf("CAL start %h", d));
         wr(A_CAL, 257);    // cannot replace a burst
         wr(A_ENABLE, (1 << ch) | 1);
         wr(A_FALLING, 1 << ch);
         rd(A_ENABLE, d); if (d != 1) fail("enabled during calibration");
         rd(A_FALLING, d); if (d != 0) fail("falling during calibration");
-        rd(A_CAL, d); if (d != 32'h40200 + ch) fail("second start");
+        rd(A_CAL, d); if (d != 32'h200 + ch) fail("second start");
         repeat (32) @(posedge clk_s);
         tin[0] = 1;
         for (int k = 0; k < 4; k++) begin
@@ -312,7 +312,7 @@ module tb_ts;
                 #6100;
             end
         end
-        rd(A_EVT, d); if (d != 32'h80000000) fail("other channel lost");
+        rd(A_EVT, d); if ((d >> 16) != 32'h8000) fail("other channel lost");
         tin[0] = 0;
         check_now();
         repeat (800) begin
@@ -320,9 +320,9 @@ module tb_ts;
             rd(A_CAL, d);
             if (!d[9]) break;
         end
-        if (d != 32'h40400 + ch) fail($sformatf("CAL completion %h", d));
+        if (d != 32'h400 + ch) fail($sformatf("CAL completion %h", d));
         for (int k = 0; k < 4; k++) begin
-            rd(A_COUNT + 8'(4*k), d);
+            wr(A_BIN, k); rd(A_COUNT, d);
             if (d != n * (k + 1)) fail($sformatf("step %0d got %0d want %0d", k, d, n*(k+1)));
         end
         wr(A_ENABLE, 1 << ch);
@@ -332,10 +332,40 @@ module tb_ts;
         rd(A_MISSED + 8'(4*(ch/4)), d); if (d != 0) fail("calibration counted as missed");
         tin[ch] = 0;
         repeat (12) @(posedge clk_s);
-        rd(A_EVT, d); if (d != 32'h80000100 + ch) fail("input not restored");
+        rd(A_EVT, d); if ((d >> 16) != 32'hc000 + ch) fail("input not restored");
         wr(A_FALLING, 0);
         wr(A_ENABLE, 0);
         $display("calibration: channel %0d, %0d rising edges", ch, 10*n);
+    endtask
+
+    // One resolved edge per fast clock, several misses per system clock.
+    // Drain only after the queue has filled, including a pending transfer.
+    task automatic back_to_back();
+        logic [31:0] d;
+        int taken = 0;
+        wr(A_ENABLE, 1);
+        wr(A_FALLING, 1);
+        repeat (10) @(posedge clk_s);
+        @(posedge clk_f);
+        #300;
+        repeat (2048) begin
+            tin[0] = ~tin[0];
+            #(4*TQ);
+        end
+        repeat (12) @(posedge clk_s);
+        wr(A_ENABLE, 0);
+        wr(A_FALLING, 0);
+        repeat (12) @(posedge clk_s);
+        rd(A_STATUS, d); if (d[28:16] != 64) fail("rapid edges did not fill FIFO");
+        repeat (66) begin
+            rd(A_EVT, d);
+            if (!d[31]) break;
+            taken++;
+        end
+        rd(A_MISSED, d);
+        if (taken != 65 || d != ((2048 - taken) % 256))
+            fail($sformatf("rapid edges: %0d received, MISSED %0d", taken, d));
+        wr(A_CLEAR, 1);
     endtask
 
     initial begin
@@ -353,24 +383,37 @@ module tb_ts;
         rst_s_n = 1;
         repeat (2) @(posedge clk_s);
 
-        rd(A_ID, d); if (d != 32'h4D435443) fail($sformatf("ID %h", d));
-        rd(A_INFO, d); if (d != {11'd0, 1'b1, 4'd0, 8'd6, 8'(NCH)}) fail($sformatf("INFO %h", d));
+        rd(A_ID, d); if (d != 32'h4D435431) fail($sformatf("ID %h", d));
+        rd(A_INFO, d); if (d != {9'd0, 3'b111, 4'd0, 8'd6, 8'(NCH)}) fail($sformatf("INFO %h", d));
         rd(A_CTRL, d); if (d != 0) fail($sformatf("CTRL %h after reset", d));
         rd(A_ENABLE, d); if (d != 0) fail($sformatf("ENABLE %h after reset", d));
         rd(A_INTERNAL, d); if (d != 32'h0010_0000) fail($sformatf("INTERNAL %h", d));
-        rd(A_FREQ, d); if (d != 1_600_000_000) fail($sformatf("FREQ %0d", d));
-        rd(A_STATUS, d); if (d[0] != 1 || d[15:8] != 0) fail($sformatf("STATUS %h", d));
+        rd(A_FREQ, d); if (d != 400_000_000) fail($sformatf("FREQ %0d", d));
+        rd(A_STATUS, d); if (d[0] != 1 || d[28:16] != 0) fail($sformatf("STATUS %h", d));
+        if (!d[9]) fail("missing RESET");
+        wr(A_CLEAR, 1);
+        rd(A_STATUS, d); if (d[9]) fail("sticky RESET after CLEAR");
+        rd(8'h80, d); if (d != 1) fail("VERSION");
+        rd(8'h84, d); if (d != ALL) fail("IDLE");
+        rd(8'h88, d); if (d != 0) fail("UNCERTAIN");
+        for (int i = 0; i < 32; i++) begin
+            wr(8'h8c, i);
+            rd(8'h90, d); if (d != (i < NCH ? 32'h10004 : 0)) fail("CHINFO");
+        end
+        wr(8'h9c, 65535);
+        rd(A_COUNT, d); if (d != 0) fail("invalid CALBIN");
         rd(A_CLEAR, d); if (d != 0) fail($sformatf("CLEAR reads %h", d));
         rd(A_FALLING, d); if (d != 0) fail($sformatf("FALLING %h after reset", d));
         rd(A_MISSED + 8'(4 * MW), d); if (d != 0) fail($sformatf("past MISSED reads %h", d));
-        rd(A_CAL, d); if (d != 32'h40000) fail("CAL after reset");
+        rd(A_CAL, d); if (d != 32'h0) fail("CAL after reset");
         wr(A_CAL, 287);                  // channel 31 does not exist
         wr(A_ENABLE, 1); wr(A_CAL, 256);
         wr(A_ENABLE, 0);
         wr(A_FALLING, 2); wr(A_CAL, 257);
         wr(A_FALLING, 0);
         byteenable = 4'b0010; wr(A_CAL, 256); byteenable = 4'hf;
-        rd(A_CAL, d); if (d != 32'h40000) fail("invalid CAL start");
+        rd(A_CAL, d); if (d != 32'h0) fail("invalid CAL start");
+        back_to_back();
         burst(8, 1200);
         burst(20, 750);
         release dut.cal_ring;
@@ -414,7 +457,7 @@ module tb_ts;
         // on some channels, so the wrapping MISSED counts wrap.
         #1_200_000_000;
         rd(A_STATUS, d);
-        if (d[15:8] != 64) fail($sformatf("FIFO level %0d after the pause, expected 64", d[15:8]));
+        if (d[28:16] != 64) fail($sformatf("FIFO level %0d after the pause, expected 64", d[28:16]));
         if (!irq) fail("no interrupt with a full FIFO");
         wr(A_CTRL, 32'h0);
         rd(A_CTRL, d);                    // the write has landed (a bridge delays it)
@@ -447,9 +490,9 @@ module tb_ts;
         stop_edges = 0;
         fork edges(1); join_none
         #20_000_000;
-        rd(A_STATUS, d); if (d[15:8] == 0) fail("no events before the clear test");
+        rd(A_STATUS, d); if (d[28:16] == 0) fail("no events before the clear test");
         wr(A_CLEAR, 32'h1);
-        rd(A_STATUS, d); if (d[15:8] > 1) fail($sformatf("FIFO level %0d after clear", d[15:8]));
+        rd(A_STATUS, d); if (d[28:16] > 1) fail($sformatf("FIFO level %0d after clear", d[28:16]));
         read_missed(nmiss);
         for (int i = 0; i < NCH; i++) if (nmiss[i] > 1) fail($sformatf("ch%0d: MISSED %0d after clear", i, nmiss[i]));
         rd(A_ENABLE, d); if (d != EN_M) fail($sformatf("ENABLE %h after clear", d));
@@ -481,11 +524,11 @@ module tb_ts;
             wr(A_ENABLE, 32'h0);              // no channel: the interrupt is the output's alone
             wr(A_FALLING, 32'h0);
             wr(A_CLEAR, 32'h1);
-            rd(A_STATUS, d); if (d[15:8] != 0) fail("events left before the output's phase");
+            rd(A_STATUS, d); if (d[28:16] != 0) fail("events left before the output's phase");
             if (irq) fail("interrupt raised with the FIFO empty and the output at rest");
             for (int i = 0; i < NCH; i++) begin qh[i] = qt[i]; end
             rd(A_PEROUT, d);
-            if (d != 32'h8000_0000) fail($sformatf("PEROUT %h at rest", d));
+            if (d != 0) fail($sformatf("PEROUT %h at rest", d));
             if (po_rises != 0) fail("the output rose before it was armed");
             // Armed without EN: refused.
             wr(A_PEROUT, 32'h1);
@@ -550,7 +593,7 @@ module tb_ts;
             rd(A_PEROUT, d); if (d[0]) fail($sformatf("PEROUT %h after a cancel", d));
             repeat (8) @(posedge clk_s);
             rd(A_PEROUT, d); if (d[2] || d[3] || d[6]) fail($sformatf("PEROUT %h: busy, fired or pending after a cancel", d));
-            #40_000_000;
+            #110_000_000;
             if (po_begins != r0) fail("a cancelled pulse began");
             // A target already passed: never fires.
             now(n0);
@@ -560,7 +603,7 @@ module tb_ts;
             if (po_begins != r0) fail("a target in the past fired");
             wr(A_PEROUT, 32'h0);
             repeat (8) @(posedge clk_s);
-            rd(A_STATUS, d); if (d[15:8] != 0) fail("events in the FIFO after the output's phase");
+            rd(A_STATUS, d); if (d[28:16] != 0) fail("events in the FIFO after the output's phase");
             if (irq) fail("interrupt raised after the output's phase");
             if (po_unequal != 0) fail("the output's two registers differed");
             if (cntp_bad != 0) fail("the comparison counter was not the counter + 3");
