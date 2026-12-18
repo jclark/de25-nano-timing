@@ -25,17 +25,28 @@ module ts_fifo #(
     wire               full  = level[FIFO_AW];
     assign empty = (level == '0);
 
-    // Lowest channel with a timestamp waiting; none is taken during a counter clock switch.
-    logic          take;
+    // Start just after the last grant. Wrap to the low channels only
+    // when no request remains in the suffix starting at first.
+    logic [CW-1:0] first = '0;
+    wire [NCH-1:0] pending = req_s ^ ack_s;
+    wire [NCH-1:0] suffix = pending & ({NCH{1'b1}} << first);
+    wire [NCH-1:0] eligible = |suffix ? suffix : pending;
     logic [CW-1:0] take_ch;
     always_comb begin
-        take = 1'b0; take_ch = '0;
+        take_ch = '0;
         for (int i = NCH - 1; i >= 0; i--)
-            if (req_s[i] != ack_s[i]) begin take = 1'b1; take_ch = CW'(i); end
+            if (eligible[i]) take_ch = CW'(i);
     end
 
     wire [CW+TW:0] head = fifo_mem[rp[FIFO_AW-1:0]];
-    wire         take_ok = take && !full && !clk_busy;
+    wire         take_ok = |pending && !full && !clk_busy;
+    // A stall consumes no turn. CLEAR discards a simultaneous grant.
+    always_ff @(posedge clk_s) begin
+        if (!rst_s_n || clear || resync)
+            first <= '0;
+        else if (take_ok)
+            first <= take_ch == CW'(NCH - 1) ? '0 : take_ch + 1'b1;
+    end
     always_ff @(posedge clk_s) begin
         // Take one waiting timestamp per clock (ts_f and edg_f are stable: they are not
         // changed again until this side's ack reaches the fast side).

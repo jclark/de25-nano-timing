@@ -1,4 +1,4 @@
-import TsSpec.Protocol
+import TsSpec.Arbitration
 
 /-!
 # From a sampler event at the FIFO head to a fractional PTP event
@@ -71,5 +71,40 @@ theorem event_timestamp (e : Event) (bins : Nat) (channel : e.header.channel < 3
   refine ⟨_, _, ?_, exact_time _⟩
   simp [timestamp, Int.not_lt.mpr inRange.1]
   exact inRange.2
+
+open TsSpec.Arbitration TsSpec.Accounting
+
+/-- Read the record that was last at the instant of insertion. It has
+exactly queued.fifo.length - 1 predecessors at that instant. -/
+def readInserted (queued : State) (prior : List Arrivals) (tr : Trace) (st : BitVec 32) :=
+  read (afterReads queued (prior.take (queued.fifo.length - 1))) tr st
+
+/-- Start at capture, before arbitration. The abstract clock crossing
+presents the selected edge intact to the arbiter. The schedule supplies
+space for n grants, then enough locked reads to consume any predecessors.
+There is no hypothesis about the winning grant or the FIFO head. -/
+theorem captured_timestamp {n : Nat} (depth : Nat) (cursor : Fin n) (m : Machine)
+    (e : Event) (bins : Nat) (ch : e.header.channel < n) (channels : n ≤ 32)
+    (valid : e.header.bin < bins) (fits : bins ≤ 65535)
+    (on : selected (m.inputs e.header.channel) e) (free : occupied m e.header.channel = false)
+    (turns : List (Turn n)) (space : n ≤ capacity depth m.bus.fifo.length turns)
+    (prior : List Arrivals) (reads : depth ≤ prior.length + 1)
+    (tr : Trace) (st : BitVec 32)
+    (sticky : interrupted tr = true → st.getLsbD 9 = true) (ok : healthy st)
+    (c : Clock) (center : Table)
+    (inRange : 0 ≤ time c center e ∧ whole (time c center e) ≤ 2^63 - 1) :
+    ∃ k queued ns frac, admit depth cursor m e turns = some (k, queued) ∧
+      1 ≤ k ∧ k ≤ n ∧ 1 ≤ queued.fifo.length ∧ queued.fifo.length ≤ depth ∧
+      timestamp c center (readInserted queued prior tr st).1 = some (ns, frac) ∧
+      ns * 2^32 + frac = time c center e ∧ -(2^31) ≤ frac ∧ frac < 2^31 := by
+  obtain ⟨k, q, accepted, pos, bound, room⟩ := bounded_wait depth cursor m e ch on free turns space
+  obtain ⟨tail, latch, head⟩ := at_head q.fifo e [] q.latch prior (by omega)
+  refine ⟨k, Event.insert q [e], ?_⟩
+  have result := event_timestamp e bins (by omega) valid fits tail latch tr st sticky ok c center inRange
+  obtain ⟨ns, frac, answer, exactTime⟩ := result
+  refine ⟨ns, frac, accepted, pos, bound, by simp [Event.insert],
+    by simp [Event.insert]; omega, ?_, exactTime⟩
+  simpa only [readInserted, Event.insert, List.length_append, List.length_singleton,
+    Nat.add_sub_cancel, head] using answer
 
 end TsSpec.Timestamp

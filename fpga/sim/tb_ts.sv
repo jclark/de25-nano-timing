@@ -347,6 +347,45 @@ module tb_ts;
         $display("calibration: channel %0d, %0d rising edges", ch, 10*n);
     endtask
 
+    // Fill with channel 20, leaving the cursor at 0. Then keep every
+    // channel waiting. After each pop give the winner enough time to
+    // request again before the next slot opens. Fixed priority would
+    // keep granting channel 0. Read through the original backlog and
+    // two full rotations, checking the actual bus-visible order.
+    task automatic congestion();
+        logic [31:0] d;
+        int want;
+        wr(A_ENABLE, ALL);
+        repeat (12) @(posedge clk_s);
+        @(posedge clk_f); #300;
+        repeat (64) begin
+            tin[NCH-1] = 1; #100_000;
+            tin[NCH-1] = 0; #100_000;
+        end
+        rd(A_STATUS, d);
+        if (d[28:16] != 64) fail("congestion: backlog not full");
+        for (int j = 0; j < 64 + 2*NCH; j++) begin
+            // Allow the refill and its acknowledgement back to clk_f.
+            repeat (4) @(posedge clk_s);
+            @(posedge clk_f); #300;
+            tin = '1; #100_000;
+            tin = '0; #100_000;
+            if ((dut.u_fifo.req_s ^ dut.u_fifo.ack_s) !== '1)
+                fail($sformatf("congestion: not all channels waiting before pop %0d", j));
+            rd(A_EVT, d);
+            want = j < 64 ? NCH - 1 : (j - 64) % NCH;
+            if (d[31:16] != (16'h8000 | 16'(want)))
+                fail($sformatf("congestion: pop %0d expected ch%0d got EVT %h", j, want, d));
+        end
+        wr(A_ENABLE, 0);
+        repeat (12) @(posedge clk_s);
+        // Flush the backlog plus at most one outstanding hit per input.
+        repeat (64 + NCH + 1) rd(A_EVT, d);
+        if (d != 0) fail("congestion: queue did not empty");
+        wr(A_CLEAR, 1);
+        $display("congestion: two complete rotations under sustained contention");
+    endtask
+
     // One resolved edge per fast clock, several misses per system clock.
     // Drain only after the queue has filled, including a pending transfer.
     task automatic back_to_back();
@@ -422,6 +461,7 @@ module tb_ts;
         wr(A_FALLING, 0);
         byteenable = 4'b0010; wr(A_CAL, 256); byteenable = 4'hf;
         rd(A_CAL, d); if (d != 32'h0) fail("invalid CAL start");
+        congestion();
         back_to_back();
         burst(8, 1200);
         burst(20, 750);

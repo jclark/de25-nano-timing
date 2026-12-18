@@ -108,6 +108,7 @@ fpga/sim/run-ts.sh
 
 This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each tick, bin and edge direction, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
 A burst of 2048 transitions one tick apart exercises multiple missed edges per system clock, byte wrap and a pending record held behind a full queue.
+The congestion test keeps all 21 channels competing for one free slot at a time and checks two complete rounds through the registers.
 The bin calibration test supplies edges in known, unequal proportions in the four bins, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
 It tests the digital logic with simulated oscillator edges. The routed ring needs a board to measure its frequency and phase distribution.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
@@ -130,7 +131,7 @@ The formal checks use SymbiYosys (`sby`) with the `slang` plugin, ABC and Bitwuz
 
 ```
 cd fpga/formal
-for job in decode event cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; done
+for job in decode event arbiter cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; done
 ```
 
 - `decode.sby` proves the alignment of the production samplers and decoder against serial samples by induction.
@@ -141,6 +142,9 @@ for job in decode event cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; do
   It separately proves the production FIFO against a shift queue with two channels and depth two.
   It checks header, latch, occupancy, acknowledgements and missed counts. A reset can occur during service.
   Covers include pop and insertion on one clock, full and empty reads, CLEAR and reset.
+- `arbiter.sby` proves round-robin selection on the 21-channel, 64-entry FIFO by induction.
+  Between resets, CLEARs and clock resynchronisations, at most 20 successful insertions can bypass a continuously pending channel.
+  Covers exercise that worst case, wraparound and a full queue.
 - `cal.sby` proves by induction that bin calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
   It uses the full burst length with two channels and allows any response from the counter side.
   Its covers include competing writes, counting while another channel is enabled, reset and loss of lock.
@@ -172,8 +176,9 @@ It fails on any error, warning or unfinished proof.
 - `TsSpec/Event.lean` proves FIFO order and progress given continued service without CLEAR or reset. `TsSpec/Registers.lean` checks the [0.1 offsets](interface.md#access-and-discovery) and proves the packed header round trip.
 - `TsSpec/Protocol.lean` proves that a locked EVT, LO, HI, STATUS transaction returns the head intact or rejects the read. It permits arbitrary insertions between words and requires sticky RESET through the final check. CLEAR is excluded by the reader lock. Its separate recovery rule shows what survives CLEAR.
 - `TsSpec/Accounting.lean` proves that selected edges equal pending plus queued plus popped plus missed events for any sequence of actions. CLEAR starts a new interval with the held requests. This is a count invariant. Given space and a grant, continued service retrieves the held event after its predecessors. The byte difference gives an exact count with reliable transfer, fewer than 256 misses and no counter reset.
-- `TsSpec/Timestamp.lean` proves exact reconstruction of calibrated Q32 time from the rounded time and residual for any valid event. It assumes delivery to the head, exclusive reading, good status and a representable time. It also proves the residual range and continuity at a rate change.
-- `TsSpec/FourPhase.lean` connects the resolved edge to that theorem using the four-phase sampler, aligned counter history and inverted samples for a fall.
+- `TsSpec/Arbitration.lean` proves that with `n` channels a selected edge with a free holding slot enters the FIFO within `n` successful grants, including its own. The model assumes intact transfer to the system side, enough space over time and uninterrupted service. Other requests may change at every grant.
+- `TsSpec/Timestamp.lean` combines the grant bound with FIFO order. Given continued exclusive reads it derives when the record reaches the head, even with later insertions. With good status and a representable time it proves exact reconstruction of calibrated Q32 time from the rounded time and residual. It also proves the residual range and continuity at a rate change.
+- `TsSpec/FourPhase.lean` connects the resolved edge to that theorem using the four-phase sampler, aligned counter history and inverted samples for a fall. The edge must pass any divider and have a free slot at capture.
 - `TsSpec/Window.lean` proves the frequency window for 10 MHz presence.
 - `TsSpec/Target.lean` proves nearest-tick rounding with a fractional anchor, monotonicity and separation of targets at least a tick apart.
 

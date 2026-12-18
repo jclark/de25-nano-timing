@@ -49,21 +49,33 @@ theorem resolve (s : Samples) (fall : Bool) (ch i : Nat) (spaced : apart s 4)
     bv_decide
   · congr 2 <;> first | omega | (congr 1; omega)
 
-/-- Conditional on the selected edge reaching the head, an in-range
-mapping, and a healthy final STATUS. Insertions can occur between reads.
-The rise hypothesis refers to the normalised samples. The final words recover the calibrated Q32 time of the original interval. -/
-theorem edge_timestamp (s : Samples) (fall : Bool) (ch i : Nat) (spaced : apart s 4)
-    (rise : rising s i) (pos : 0 < i) (channel : ch < 32)
-    (rest : List Event) (old : BitVec 64) (tr : Trace) (st : BitVec 32)
+open TsSpec.Arbitration TsSpec.Accounting
+
+/-- From the four-phase samples to the calibrated timestamp. The resolved
+edge is enabled, has passed any divider and has a free holding slot.
+The same crossing and service hypotheses as captured_timestamp apply. -/
+theorem edge_timestamp {n : Nat} (depth : Nat) (cursor : Fin n) (m : Machine)
+    (s : Samples) (fall : Bool) (ch i : Nat) (spaced : apart s 4)
+    (rise : rising s i) (pos : 0 < i) (channel : ch < n) (channels : n ≤ 32)
+    (on : selected (m.inputs ch) (interval fall ch i)) (free : occupied m ch = false)
+    (turns : List (Turn n)) (space : n ≤ capacity depth m.bus.fifo.length turns)
+    (prior : List Arrivals) (reads : depth ≤ prior.length + 1)
+    (tr : Trace) (st : BitVec 32)
     (sticky : interrupted tr = true → st.getLsbD 9 = true) (ok : healthy st)
     (c : Clock) (center : Table)
     (inRange : 0 ≤ time c center (interval fall ch i) ∧
                whole (time c center (interval fall ch i)) ≤ 2^63 - 1) :
-    ∃ ns frac, timestamp c center (read ⟨sampler s fall ch (i/4) :: rest, old⟩ tr st).1 =
-      some (ns, frac) ∧ ns * 2^32 + frac = time c center (interval fall ch i) ∧
+    edge s (i / 4) ∧
+    ∃ k queued ns frac, admit depth cursor m (sampler s fall ch (i/4)) turns = some (k, queued) ∧
+      1 ≤ k ∧ k ≤ n ∧ 1 ≤ queued.fifo.length ∧ queued.fifo.length ≤ depth ∧
+      timestamp c center (readInserted queued prior tr st).1 = some (ns, frac) ∧
+      ns * 2^32 + frac = time c center (interval fall ch i) ∧
       -(2^31) ≤ frac ∧ frac < 2^31 := by
-  rw [(resolve s fall ch i spaced rise pos).2]
+  obtain ⟨detected, decoded⟩ := resolve s fall ch i spaced rise pos
+  refine ⟨detected, ?_⟩
+  rw [decoded]
   have bin : (interval fall ch i).header.bin < 4 := by unfold interval; simp; omega
-  exact event_timestamp _ 4 channel bin (by decide) rest old tr st sticky ok c center inRange
+  exact captured_timestamp depth cursor m (interval fall ch i) 4 channel channels bin
+    (by decide) on free turns space prior reads tr st sticky ok c center inRange
 
 end TsSpec.Timestamp

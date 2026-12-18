@@ -61,8 +61,14 @@ A falling edge is found the same way with the samples inverted, and gets the sam
 
 Because edge detection looks at the last of a period's four samples, a pulse shorter than one 2.5 ns period can be missed altogether.
 `ts_capture` holds one complete record per channel until the 100 MHz side accepts it.
-`ts_fifo` takes at most one per system clock, preferring the lowest waiting channel.
-It leaves requests pending while full. A further selected edge on a busy channel increments its missed count.
+`ts_fifo` accepts at most one record per system clock. It starts at channel 0 and
+searches in round-robin order, starting just after the last channel it accepted.
+The starting point holds while idle or full. Reset, CLEAR and clock resynchronisation restart the search at 0.
+Once the system side sees a request, at most 20 other records can enter the FIFO
+before it in uninterrupted service, even if those channels keep requesting.
+At insertion there can be at most 63 older records ahead of it.
+These bounds count insertions and pops. A full FIFO can stall indefinitely if the reader stops.
+A further selected edge on a busy channel increments its missed count.
 Allow several 10 ns system clocks between selected edges for the round trip, and longer if other inputs are busy.
 These inputs are meant for PPS and other slow signals.
 

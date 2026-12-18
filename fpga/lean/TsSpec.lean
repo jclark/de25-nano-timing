@@ -7,3 +7,4 @@ import TsSpec.Protocol
 import TsSpec.Accounting
 import TsSpec.Timestamp
 import TsSpec.FourPhase
+import TsSpec.Arbitration

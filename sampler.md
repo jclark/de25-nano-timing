@@ -56,7 +56,7 @@ can limit a build well before the field width does.
    [decode_fv.sv](fpga/formal/decode_fv.sv) does this for the four-phase
    sampler with two placement groups. Its proof compiles no core RTL.
    [FourPhase.lean](fpga/lean/TsSpec/FourPhase.lean) shows how a sampler
-   proof uses the common [event_timestamp theorem](fpga/lean/TsSpec/Timestamp.lean).
+   proof uses the common [captured_timestamp theorem](fpga/lean/TsSpec/Timestamp.lean).
 4. Check the integrated design at the chosen frequency, including simulation,
    a clean fit, timing, placement and calibration. Adapt the physical stimulus
    and expected sampling instants in the integration benches for a new sampler.
@@ -70,10 +70,11 @@ sampler leaves their logic and assumptions intact.
 | Check | Scope |
 |---|---|
 | `event.sby` | Fast-side capture and held payload on an undivided channel, and separately a two-channel FIFO. All 1–16 bit bin widths, arbitrary data |
+| `arbiter.sby` | Round-robin order and bounded waiting for a continuously pending request on the 21-channel FIFO |
 | `ts10m.sby` | Event handshakes, accounting and divider with arbitrary hits, plus snapshot and switch checks |
 | `cal.sby`, `pout.sby` | Calibration control and periodic output with arbitrary sampler events |
 | `fpga/sim/run-bins.sh` | Register discovery, both edge directions, tick and bin readout, and distinct histogram counts for 1, 5, 8 and 128 bins |
-| Lean `event_timestamp` | A valid event at the queue head through a healthy read to a representable calibrated timestamp, for any advertised bin count |
+| Lean `captured_timestamp` | A selected event with a free slot through arbitration, queuing and a healthy read to a representable calibrated timestamp, given reliable transfer and continued service |
 
 For a new bin count, include it in `tb_bins.sv` and check the resource
 cost and paths of the wider capture, FIFO and histogram. The control

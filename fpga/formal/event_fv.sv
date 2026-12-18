@@ -55,7 +55,9 @@ module event_fv #(parameter int BIN_W = 2) (
     logic [7:0] total [2];
     logic [63:0] saved;
     wire [1:0] pending = req ^ accepted;
-    wire ch = !pending[0];
+    // With two contenders a tie goes to the one that did not win last.
+    logic prefer_one = 0;
+    wire ch = pending[1] && (prefer_one || !pending[0]);
     wire put = !busy && |pending && size < 2;
     wire get = pop && size != 0;
     wire [95:0] record_in = {1'b1, falling[ch], 13'd0, ch,
@@ -68,6 +70,8 @@ module event_fv #(parameter int BIN_W = 2) (
         assume (!sync || busy);
         assume (!clear || !pop); // one bus transaction
         started <= 1;
+        if (!rst_n || clear || sync) prefer_one <= 0;
+        else if (put) prefer_one <= !ch;
         if (sync) accepted <= req;
         else if (put) accepted[ch] <= req[ch];
         if (!rst_n || clear) size <= 0;
@@ -87,6 +91,7 @@ module event_fv #(parameter int BIN_W = 2) (
         end
 
         if (started) begin
+            Priority: assert (dut.first == prefer_one);
             Capacity: assert (size <= 2 && level == size && empty == (size == 0));
             Transfer: assert (ack == accepted);
             Head: assert (header == (size == 0 ? 0 : q0[95:64]));
@@ -99,6 +104,7 @@ module event_fv #(parameter int BIN_W = 2) (
                 {q1[80], q1[94], q1[64+BIN_W-1:0]});
             if (size == 2) Format: assert ((q1[95:64] & FORMAT_MASK) == 32'h8000_0000);
             C_high_bin: cover (rst_n && get && header[BIN_W-1]);
+            C_rotate: cover (rst_n && !clear && put && &pending && ch);
             C_empty: cover (rst_n && pop && !get && put);
             C_replace: cover (rst_n && get && put && saved != q0[63:0]);
             C_full: cover (rst_n && size == 2 && pop && |pending);

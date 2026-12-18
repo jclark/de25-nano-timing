@@ -91,4 +91,29 @@ theorem read_prefix (front rest : List Event) (old : BitVec 64) (ops : List Arri
         List.length_cons, List.take_succ_cons]
       exact congrArg (List.cons e) (ih _ _ _ enough)
 
+/-- The state left by the same sequence of locked reads as drain. -/
+def afterReads (s : State) : List Arrivals → State
+  | [] => s
+  | a :: more =>
+    match readOne s a.beforeLo a.beforeHi with
+    | (none, s') => s'
+    | (some _, s') => afterReads (insert s' a.afterHi) more
+
+/-- Service of precisely the predecessors exposes this occurrence, even
+if subsequent events have identical values or arrive between words. -/
+theorem at_head (front : List Event) (e : Event) (rest : List Event)
+    (old : BitVec 64) (ops : List Arrivals) (enough : front.length ≤ ops.length) :
+    ∃ tail latch, afterReads ⟨front ++ e :: rest, old⟩ (ops.take front.length) =
+      ⟨e :: tail, latch⟩ := by
+  induction front generalizing rest old ops with
+  | nil => exact ⟨rest, old, by simp [afterReads]⟩
+  | cons a front ih =>
+    cases ops with
+    | nil => simp at enough
+    | cons b more =>
+      simp only [List.length_cons, Nat.succ_le_succ_iff] at enough
+      simp only [List.length_cons, List.take_succ_cons, List.cons_append,
+        afterReads, read_head, insert, List.append_assoc]
+      exact ih _ _ _ enough
+
 end TsSpec.Event

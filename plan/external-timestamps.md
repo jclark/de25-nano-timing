@@ -152,7 +152,10 @@ the new snapshot within one counter epoch.
   per channel until acknowledged (`req_f`, `ack_s`, `ack_f`). A further
   selected edge while busy is a miss. Never overwrite the held record.
 * **Transfer.** The current arbiter takes at most one waiting channel
-  per system clock, lowest index first. When full it leaves records
+  per system clock, starting after the previous winner and wrapping at
+  the last channel. A continuously pending request wins within one
+  round of successful insertions. Reset, CLEAR and clock
+  resynchronisation restart the round. When full it leaves records
   pending, even on a simultaneous pop. A full FIFO alone does not lose
   the next edge on a free channel. Require stable data across the
   handshake and one insertion per acknowledged transfer in normal
@@ -227,12 +230,15 @@ lists of successful insertions before either word. `read_empty` and
 `read_prefix` proves that with continued service an entry with `k`
 predecessors comes out on read `k + 1`, regardless of later insertions.
 It assumes the bus completes each operation, a single reader and no CLEAR
-or reset during the trace. A held channel also needs space and a turn
-at arbitration. Fixed priority alone cannot guarantee that turn.
+or reset during the trace.
 
 [Protocol](../fpga/lean/TsSpec/Protocol.lean) adds packing, reset and
 the final status check. [Accounting](../fpga/lean/TsSpec/Accounting.lean)
-models pending requests, grants, misses and reconfiguration. The
-[timestamp theorem](../fpga/lean/TsSpec/Timestamp.lean) relates samples to
-PHC time conditional on delivery. See the [verification guide](../build.md#comparing-implementations)
+models pending requests, grants, misses and reconfiguration.
+[Arbitration](../fpga/lean/TsSpec/Arbitration.lean) proves the grant bound
+for any number of channels. The [timestamp theorem](../fpga/lean/TsSpec/FourPhase.lean)
+relates resolved samples to PHC time. For a selected edge with a free
+slot, it derives insertion and arrival at the head given an intact
+crossing and continued space and reads in the same service interval.
+See the [verification guide](../build.md#comparing-implementations)
 for the RTL and C checks.
