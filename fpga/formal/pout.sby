@@ -22,7 +22,7 @@ smtbmc bitwuzla
 [script]
 plugin -i slang
 read_verilog -formal fv_step.v
-read_slang --top pout_fv pout_fv.sv ts.sv
+read_slang --top pout_fv pout_fv.sv ts.sv ts_decode.sv ts_capture.sv ts_fifo.sv ts_snapshot.sv ts_cal.sv ts_perout.sv
 prep -top pout_fv
 flatten
 
@@ -30,3 +30,9 @@ flatten
 pout_fv.sv
 fv_step.v
 ../src/ts.sv
+../src/ts_decode.sv
+../src/ts_capture.sv
+../src/ts_fifo.sv
+../src/ts_snapshot.sv
+../src/ts_cal.sv
+../src/ts_perout.sv

@@ -99,7 +99,7 @@ module tb_ts;
     always @(negedge clk_s) if (rst_s_n) begin
         if (irq !== irq_want) irq_bad++;
         if (irq) irq_hi++; else irq_lo++;
-        irq_want = dut.irq_en && (dut.wp != dut.rp || (dut.pie && dut.ppend));
+        irq_want = dut.irq_en && (dut.u_fifo.wp != dut.u_fifo.rp || (dut.u_perout.pie && dut.u_perout.ppend));
     end
 
     // Avalon-MM master, as the bridge drives it.
@@ -219,11 +219,11 @@ module tb_ts;
     int po_begins = 0;
     bit pout_q = 0, po_merged = 0;
     always @(negedge clk_f) pout_q = pout;
-    always @(dut.pfire_f) begin po_begin_cnt = dut.cnt_f; po_begins++; po_merged = pout_q; end
+    always @(dut.u_perout.pfire_f) begin po_begin_cnt = dut.cnt_f; po_begins++; po_merged = pout_q; end
     int po_unequal = 0;
-    always @(negedge clk_f) if (dut.pout_r !== dut.plv_f) po_unequal++;
+    always @(negedge clk_f) if (dut.u_perout.pout_r !== dut.u_perout.plv_f) po_unequal++;
     int cntp_bad = 0;
-    always @(negedge clk_f) if (dut.cnt_p != dut.cnt_f[61:0] + 62'd3) cntp_bad++;
+    always @(negedge clk_f) if (dut.u_perout.cnt_p != dut.cnt_f[61:0] + 62'd3) cntp_bad++;
 
     task automatic now(output longint unsigned v);
         logic [31:0] lo, hi;

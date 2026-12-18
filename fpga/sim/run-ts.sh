@@ -6,12 +6,12 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
-verilator --lint-only -Wall ../src/ts.sv
+verilator --lint-only -Wall ../src/ts.sv ../src/ts_*.sv
 extra=
 if [ -n "${BRIDGE:-}" ]; then
     extra="-DWITH_BRIDGE $BRIDGE/sim/ts_bridge.v $(ls "$BRIDGE"/altera_avalon_mm_bridge_*/sim/*.v)"
 fi
 # shellcheck disable=SC2086
 verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -j 0 --Mdir obj_ts \
-    --top-module tb_ts tb_ts.sv ../src/ts.sv $extra -o tb_ts >/dev/null
+    --top-module tb_ts tb_ts.sv ../src/ts.sv ../src/ts_*.sv $extra -o tb_ts >/dev/null
 exec obj_ts/tb_ts "$@"

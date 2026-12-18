@@ -14,48 +14,48 @@ set CNT_CLK [get_clocks {*ts_pll|altera_iopll_inst_outclk0}]
 set SYS_CLK [get_clocks {*u_sys_pll|iopll_0_outclk0}]
 
 # Counter clock <-> system clock: synchronisers.
-set_false_path -to   [get_registers {*u_ts|en_m1[*]}]
-set_false_path -to   [get_registers {*u_ts|fall_m1[*]}]
-set_false_path -to   [get_registers {*u_ts|ack_m1[*]}]
-set_false_path -to   [get_registers {*u_ts|snap_m1}]
+set_false_path -to   [get_registers {*u_ts|u_capture|en_m1[*]}]
+set_false_path -to   [get_registers {*u_ts|u_capture|fall_m1[*]}]
+set_false_path -to   [get_registers {*u_ts|u_capture|ack_m1[*]}]
+set_false_path -to   [get_registers {*u_ts|u_snapshot|snap_m1}]
 set_false_path -to   [get_registers {*u_ts|*u_cap_*|r*}]
-set_false_path -to   [get_registers {*u_ts|req_m1[*]}]
-set_false_path -to   [get_registers {*u_ts|miss_m1[*]}]
-set_false_path -to   [get_registers {*u_ts|snap_ack_m1}]
+set_false_path -to   [get_registers {*u_ts|u_capture|req_m1[*]}]
+set_false_path -to   [get_registers {*u_ts|u_capture|miss_m1[*]}]
+set_false_path -to   [get_registers {*u_ts|u_snapshot|snap_ack_m1}]
 set_false_path -to   [get_registers {*u_ts|lock_m[0]}]
 # Break only the oscillator loop for timing analysis. The gate feeds
 # asynchronous sampler inputs, never a register clock.
 set_disable_timing [get_cells {u_ts|ring_gate}]
 # Calibration: one-hot selection settles 16 system clocks before the gate.
 # Counts are held when the gate closes, 16 system clocks before readout.
-set_false_path -to [get_registers {*u_ts|cal_sel_m1[*]}]
-set_false_path -to [get_registers {*u_ts|cal_gate_m1}]
-set_false_path -to [get_registers {*u_ts|cal_ack_m1}]
-set_false_path -from [get_registers {*u_ts|cal_count_f*}] -to $SYS_CLK
+set_false_path -to [get_registers {*u_ts|u_cal|cal_sel_m1[*]}]
+set_false_path -to [get_registers {*u_ts|u_cal|cal_gate_m1}]
+set_false_path -to [get_registers {*u_ts|u_cal|cal_ack_m1}]
+set_false_path -from [get_registers {*u_ts|u_cal|cal_count_f*}] -to $SYS_CLK
 # (the periodic output's: armed and enable to the counter side; armed, the pulse toggle and
 # the output's level back)
-set_false_path -to   [get_registers {*u_ts|parm_m1}]
-set_false_path -to   [get_registers {*u_ts|pen_m1}]
-set_false_path -to   [get_registers {*u_ts|pack_m1}]
-set_false_path -to   [get_registers {*u_ts|pfr_m1}]
-set_false_path -to   [get_registers {*u_ts|plv_m1}]
+set_false_path -to   [get_registers {*u_ts|u_perout|parm_m1}]
+set_false_path -to   [get_registers {*u_ts|u_perout|pen_m1}]
+set_false_path -to   [get_registers {*u_ts|u_perout|pack_m1}]
+set_false_path -to   [get_registers {*u_ts|u_perout|pfr_m1}]
+set_false_path -to   [get_registers {*u_ts|u_perout|plv_m1}]
 # The counter PLL's locked signal clears the periodic output's registers and the enable's
 # synchroniser asynchronously: it falls and rises with no relation to the counter clock (which
 # may not be running at all), and the output is not in use when it rises.
 set_false_path -from [get_keepers {*ts_pll|altera_iopll_inst|tennm_ph2_iopll~pll_ctrl_reg}] \
-    -to [get_registers {*u_ts|pout_r *u_ts|plv_f *u_ts|pen_m1 *u_ts|pen_f}]
+    -to [get_registers {*u_ts|u_perout|pout_r *u_ts|u_perout|plv_f *u_ts|u_perout|pen_m1 *u_ts|u_perout|pen_f}]
 # Held values: a channel's timestamp (with its edge) and the counter snapshot are taken two system clocks or
 # more after the toggle that announces them reaches the system side; a divider is read by the
 # counter side once its channel's enable has passed two counter clocks.
-set_false_path -from [get_registers {*u_ts|ts_f*}]    -to $SYS_CLK
-set_false_path -from [get_registers {*u_ts|edg_f[*]}] -to $SYS_CLK
-set_false_path -from [get_registers {*u_ts|now_f[*]}] -to $SYS_CLK
+set_false_path -from [get_registers {*u_ts|u_capture|ts_f*}]    -to $SYS_CLK
+set_false_path -from [get_registers {*u_ts|u_capture|edg_f[*]}] -to $SYS_CLK
+set_false_path -from [get_registers {*u_ts|u_snapshot|now_f[*]}] -to $SYS_CLK
 set_false_path -from [get_registers {*u_ts|div_s*}]   -to $CNT_CLK
 # The periodic output's target and target + width are read by the counter side only while the
 # output is armed, and are written only while it is not; armed reaches the counter side's
 # first stage a system clock or more after the last write.
-set_false_path -from [get_registers {*u_ts|pt_s[*]}]  -to $CNT_CLK
-set_false_path -from [get_registers {*u_ts|pf_s[*]}]  -to $CNT_CLK
+set_false_path -from [get_registers {*u_ts|u_perout|pt_s[*]}]  -to $CNT_CLK
+set_false_path -from [get_registers {*u_ts|u_perout|pf_s[*]}]  -to $CNT_CLK
 
 # The fake grounds are constant 0: no timing.
 set_false_path -to   [get_ports {jp1_gnd[*] jp2_gnd[*]}]

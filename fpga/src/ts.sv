@@ -187,23 +187,14 @@ module ts #(
 );
     localparam int MW = (NCH + 3) / 4;        // MISSED words
     initial assert (NCH >= 1 && NCH <= 32) else $fatal(1, "NCH must be 1 to 32");
-    localparam int CW = (NCH > 1) ? $clog2(NCH) : 1;
     initial assert (NREF >= 0 && NREF <= 7) else $fatal(1, "NREF must be 0 to 7");
     localparam logic [NCH-1:0] PRE = NCH'(PRESCALE);
 
     // System side registers that the fast side reads (declared here, before their first use).
     logic [NCH-1:0] en_s = '0;            // ENABLE: rising edges
     logic [NCH-1:0] fall_s = '0;          // FALLING: falling edges
-    logic [NCH-1:0] ack_s = '0;           // never reset: it must stay in step with req_f
-    logic           snap_req_s = 1'b0;    // never reset: the fast side follows its level
     logic [DIV_W-1:0] div_s [NCH];        // read by the fast side: written only while disabled
     initial for (int i = 0; i < NCH; i++) div_s[i] = PRE[i] ? DIV_W'(DIV_DEF) : '0;
-    // The periodic output's: the target and target + width are read by the fast side only
-    // while armed, and change only while it is not.
-    logic [63:0] pt_s = '0, pw_s = '0;    // PEROUT_T, PEROUT_W
-    logic [61:0] pf_s = '0;               // target + width, in counter clocks
-    logic        parm_s = 1'b0;           // armed, to the fast side: up until acknowledged
-    logic        pen_s = 1'b0;            // EN
 
     // ---------------------------------------------------------------- fast side
     logic [63:0] cnt_f = '0;
@@ -219,8 +210,8 @@ module ts #(
     // real and calibration edges. The oscillator is data, never a clock.
     localparam int STEPS = 4;
     initial assert ((PRESCALE >> 21) == 0) else $fatal(1, "DIV would overlap CAL");
-    logic [NCH-1:0] cal_mux_s = '0;
-    logic cal_run_s = 1'b0;
+    logic [NCH-1:0] cal_mux_s;
+    logic cal_run_s;
     logic cal_ring;
 `ifdef MCTC_RING
     // A gated inverter and 62 delay cells. Explicit LUTs so that synthesis
@@ -278,164 +269,7 @@ module ts #(
                 a0[i] = qa0[gpos(i)]; a1[i] = qa1[gpos(i)];
                 a2[i] = qa2[gpos(i)]; a3[i] = qa3[gpos(i)];
             end
-    // Into clk_f's domain, all four samples of one period arriving on the same clock.
-    logic [NCH-1:0] b3 = '0;
-    always_ff @(posedge clk_f90) b3 <= a3;                    // 270 -> 90: 180 degrees
-    logic [NCH-1:0] a0d = '0, a0dd = '0, b1 = '0, b1d = '0, b2 = '0, b2d = '0, c3 = '0;
-    always_ff @(posedge clk_f) begin
-        a0d <= a0; a0dd <= a0d;                               //   0 -> 0: 360 degrees
-        b1 <= a1;  b1d <= b1;                                 //  90 -> 0: 270 degrees
-        b2 <= a2;  b2d <= b2;                                 // 180 -> 0: 180 degrees
-        c3 <= b3;                                             //  90 -> 0: 270 degrees
-    end
-    // v1, v2: the samples of one period in time order (bit 0 = 0 degrees), two more stages.
-    logic [3:0]     v1 [NCH], v2 [NCH];
-    logic [NCH-1:0] last_f = '0;          // the 270 degree sample of the period before v2's
-    always_ff @(posedge clk_f)
-        for (int i = 0; i < NCH; i++) begin
-            v1[i] <= {c3[i], b2d[i], b1d[i], a0dd[i]};
-            v2[i] <= v1[i];
-            last_f[i] <= v2[i][3];
-        end
-    function automatic logic [1:0] quarter(input logic [3:0] x);   // x[3] = 1: 4 - popcount
-        return 2'(3'd4 - (3'(x[0]) + 3'(x[1]) + 3'(x[2]) + 3'(x[3])));
-    endfunction
-
-    // Tap the same samples and edge detector as the timestamp path. Pipeline
-    // channel selection and decoding so that neither limits the counter clock.
-    // The one-hot selection settles well before the gate opens. The gate's
-    // falling edge freezes the counts until the next burst.
-    logic [NCH-1:0] cal_sel_m1 = '0, cal_sel_f = '0;
-    logic cal_gate_s = 1'b0, cal_gate_m1 = 1'b0, cal_gate_f = 1'b0, cal_ack_f = 1'b0;
-    logic [NCH-1:0] cal_hit [STEPS];
-    logic [STEPS-1:0] cal_inc;
-    logic [18:0] cal_count_f [STEPS];
-    always_ff @(posedge clk_f) begin
-        cal_sel_m1 <= cal_mux_s;
-        cal_sel_f <= cal_sel_m1;
-        cal_gate_m1 <= cal_gate_s;
-        cal_gate_f <= cal_gate_m1;
-        cal_ack_f <= cal_gate_f;
-        for (int k = 0; k < STEPS; k++) begin
-            for (int i = 0; i < NCH; i++)
-                cal_hit[k][i] <= cal_sel_f[i] && !last_f[i] && v2[i][3]
-                                  && quarter(v2[i]) == 2'(k + 1);
-            cal_inc[k] <= |cal_hit[k];
-            if (cal_gate_f && !cal_ack_f)
-                cal_count_f[k] <= 19'(cal_inc[k]);
-            else if (cal_gate_f && cal_inc[k])
-                cal_count_f[k] <= cal_count_f[k] + 1'b1;
-        end
-    end
-
-    // Signals from the system side, synchronised.
-    logic [NCH-1:0] en_m1 = '0, en_f = '0;
-    logic [NCH-1:0] fall_m1 = '0, fall_f = '0;
-    logic [NCH-1:0] ack_m1 = '0, ack_f = '0;
-    logic           snap_m1 = 1'b0, snap_f = 1'b0;
-
-    // Per channel: edge detect, held timestamp.
-    logic [NCH-1:0] req_f = '0;           // toggles when a timestamp is captured
-    logic [NCH-1:0] miss_f = '0;          // toggles when an edge is missed
-    logic [63:0]    ts_f [NCH];
-    logic [NCH-1:0] edg_f = '0;           // the held timestamp's edge (1: falling), held as ts_f
-    logic [63:0]    now_f = '0;
-    logic           snap_ack_f = 1'b0;
-    logic [DIV_W-1:0] pre_f [NCH];        // edges still to pass before the next timestamp
-    initial for (int i = 0; i < NCH; i++) pre_f[i] = '0;
-
-    always_ff @(posedge clk_f) begin
-        en_m1  <= en_s;   en_f  <= en_m1;
-        fall_m1 <= fall_s; fall_f <= fall_m1;
-        ack_m1 <= ack_s;  ack_f <= ack_m1;
-        snap_m1 <= snap_req_s; snap_f <= snap_m1;
-
-        // An edge: the period's last sample differs from the one before's, which says which
-        // edge it is (0: rising, 1: falling). A falling edge's quarter is that of the samples
-        // inverted.
-        for (int i = 0; i < NCH; i++) begin
-            if (v2[i][3] != last_f[i] && (last_f[i] ? fall_f[i] : en_f[i])) begin
-                if (!PRE[i] || pre_f[i] == '0) begin
-                    if (req_f[i] == ack_f[i]) begin
-                        ts_f[i]  <= {cnt_f[61:0], quarter(last_f[i] ? ~v2[i] : v2[i])};
-                        edg_f[i] <= last_f[i];
-                        req_f[i] <= ~req_f[i];
-                    end else begin
-                        miss_f[i] <= ~miss_f[i];
-                    end
-                    if (PRE[i]) pre_f[i] <= div_s[i];    // held still while the channel is enabled
-                end else
-                    pre_f[i] <= pre_f[i] - 1'b1;
-            end else if (!en_f[i] && !fall_f[i])
-                pre_f[i] <= '0;
-        end
-
-        // The snapshot: the acknowledgement follows the request's level, so the two can be
-        // out of step only while a snapshot is in flight.
-        if (snap_f != snap_ack_f) begin
-            now_f      <= {cnt_f[61:0], 2'b00};
-            snap_ack_f <= snap_f;
-        end
-    end
-
-    // The periodic output. cnt_p is always cnt_f + 3: a comparison takes two clocks (eight
-    // parts, then all of them) and the output register one, so the output changes on the clock
-    // edge that loads the compared value into cnt_f.
-    logic [61:0] cnt_p = 62'd3;
-    always_ff @(posedge clk_f) cnt_p <= cnt_p + 62'd1;
-    function automatic logic [7:0] eq8(input logic [61:0] a, input logic [61:0] b);
-        logic [63:0] x;
-        x = {2'b00, a ^ b};
-        for (int j = 0; j < 8; j++) eq8[j] = (x[8*j +: 8] == 8'd0);
-    endfunction
-    logic        parm_m1 = 1'b0, parm_f = 1'b0, pen_m1 = 1'b0, pen_f = 1'b0;
-    logic [7:0]  eqr = '0, eqf = '0;
-    logic        rise_hit = 1'b0, fall_hit = 1'b0;
-    logic [61:0] pf_f = '0;               // when the pulse under way ends
-    logic        pdone_f = 1'b0;          // this arming has fired
-    logic        pfire_f = 1'b0;          // toggles when a pulse begins
-    wire         fire = rise_hit && parm_f && pen_f && !pdone_f;
-    always_ff @(posedge clk_f) begin
-        parm_m1 <= parm_s; parm_f <= parm_m1;
-        eqr      <= eq8(cnt_p, pt_s[63:2]);
-        rise_hit <= &eqr;
-        // A pulse that begins drops any fall still in the pipeline: it was the pulse before's.
-        eqf      <= fire ? 8'd0 : eq8(cnt_p, pf_f);
-        fall_hit <= !fire && (&eqf);
-        if (!parm_f)   pdone_f <= 1'b0;
-        else if (fire) pdone_f <= 1'b1;
-        if (fire) begin
-            pf_f    <= pf_s;
-            pfire_f <= ~pfire_f;
-        end
-    end
-    // Two registers, always equal: pout_r drives the pin and nothing else, plv_f is the level
-    // that PEROUT[4] reads. Low at once when the PLL is not locked, whether or not the clock runs; the
-    // enable's synchroniser too, so that a stopped clock leaves no enable behind in it.
-    (* preserve, dont_merge *) logic pout_r = 1'b0;
-    (* preserve, dont_merge *) logic plv_f = 1'b0;
-    always_ff @(posedge clk_f or negedge pll_locked)
-        if (!pll_locked) begin
-            pen_m1 <= 1'b0; pen_f <= 1'b0;
-        end else begin
-            pen_m1 <= pen_s; pen_f <= pen_m1;
-        end
-    always_ff @(posedge clk_f or negedge pll_locked)
-        if (!pll_locked) begin
-            pout_r <= 1'b0; plv_f <= 1'b0;
-        end else if (!pen_f) begin
-            pout_r <= 1'b0; plv_f <= 1'b0;
-        end else if (fire) begin
-            pout_r <= 1'b1; plv_f <= 1'b1;
-        end else if (fall_hit) begin
-            pout_r <= 1'b0; plv_f <= 1'b0;
-        end
-    assign pout = pout_r;
-
     // ---------------------------------------------------------------- system side
-    logic [NCH-1:0] req_m1 = '0, req_s = '0;
-    logic [NCH-1:0] miss_m1 = '0, miss_m2 = '0, miss_s = '0;
-    logic           snap_ack_m1 = 1'b0, snap_ack_s = 1'b0;
     logic [1:0]     lock_m;
     // From the clock controller: a toggle (cd_*), and values set before it toggles, at the
     // latest together with it (*_m1, *_s). The toggle is used after three stages (cd_s), the
@@ -451,70 +285,23 @@ module ts #(
     logic [1:0]     cst_m1 = '0, cst_s = '0;  // {ref_valid, clk_lost}
     logic [2:0]     cur_l = '0;           // the reference and failure of the last switch to end
     logic           fail_l = 1'b0;
-    // From the periodic output: the fast side's armed level back again (the acknowledgement),
-    // four stages, and its pulse toggle, three, so that a pulse that began as the output was
-    // disarmed is counted before BUSY clears; the output's level. parm_s rises only with
-    // everything from it to pack_d low, and falls only with pack_d high, so each change passes
-    // the whole way before the next: with parm_p, parm_s and pack_d low, the fast side is not
-    // armed and no pulse's toggle is on its way.
-    logic           pack_m1 = 1'b0, pack_m2 = 1'b0, pack_s = 1'b0, pack_d = 1'b0;
-    logic           pfr_m1 = 1'b0, pfr_s = 1'b0, pfr_d = 1'b0;
-    logic           plv_m1 = 1'b0, plv_s = 1'b0;
-
     always_ff @(posedge clk_s) begin
-        req_m1 <= req_f;  req_s <= req_m1;
-        miss_m1 <= miss_f; miss_m2 <= miss_m1; miss_s <= miss_m2;
-        snap_ack_m1 <= snap_ack_f; snap_ack_s <= snap_ack_m1;
         lock_m <= {lock_m[0], pll_locked};
         cd_m1 <= clk_done; cd_m2 <= cd_m1; cd_s <= cd_m2; cd_d <= cd_s;
         cur_m1 <= clk_cur;   cur_s <= cur_m1;
         fail_m1 <= clk_fail; fail_s <= fail_m1;
         rok_m1 <= ref_ok;    rok_s <= rok_m1;
         cst_m1 <= {ref_valid, clk_lost}; cst_s <= cst_m1;
-        pack_m1 <= parm_f; pack_m2 <= pack_m1; pack_s <= pack_m2; pack_d <= pack_s;
-        pfr_m1 <= pfire_f; pfr_s <= pfr_m1; pfr_d <= pfr_s;
-        plv_m1 <= plv_f;   plv_s <= plv_m1;
     end
 
-    // FIFO of {channel, edge, timestamp}.
-    localparam int DEPTH = 1 << FIFO_AW;
-    logic [CW+64:0]    fifo_mem [DEPTH];
-    logic [FIFO_AW:0]  wp, rp;
-    wire  [FIFO_AW:0]  level = wp - rp;
-    wire               full  = level[FIFO_AW];
-    wire               empty = (level == '0);
-
-    // Lowest channel with a timestamp waiting; none is taken during a counter clock switch.
-    logic          take;
-    logic [CW-1:0] take_ch;
-    always_comb begin
-        take = 1'b0; take_ch = '0;
-        for (int i = NCH - 1; i >= 0; i--)
-            if (req_s[i] != ack_s[i]) begin take = 1'b1; take_ch = CW'(i); end
-    end
-
-    logic [7:0]  missed [NCH];
     logic [2:0]  clksel = '0;
     logic        creq = 1'b0;             // never reset: in step with the controller's done
     wire         clk_busy = (creq != cd_d);   // until after the resync (cd_d != cd_s)
     wire         resync = (cd_d != cd_s);
-    wire         take_ok = take && !full && !clk_busy;
     assign clk_sel = clksel;
     assign clk_req = creq;
     logic [31:0] rdata;
-    logic [63:0] evt_ts, now_s;
-    logic        snap_busy;
     logic        irq_en;
-    localparam int NTW = $clog2(NOW_TO + 1);
-    logic [NTW-1:0] now_w = '0;           // clocks the NOW_LO read under way has waited
-    logic        now_bad = 1'b0;          // STATUS[7]
-    logic        parm_p = 1'b0;           // PEROUT ARM
-    logic        pfired = 1'b0;           // PEROUT FIRED
-    logic [7:0]  pcount = '0;             // PEROUT COUNT
-    logic        pie = 1'b0;              // PEROUT IE
-    logic        ppend = 1'b0;            // PEROUT PEND
-    wire         p_idle = !parm_p && !parm_s && !pack_d;
-    wire [61:0]  pw_clk = (pw_s[63:2] < 62'd4) ? 62'd4 : pw_s[63:2];
 
     wire [5:0] reg_i = avs_address[7:2];
     localparam logic [5:0] R_ID = 6'h00, R_INFO = 6'h01, R_FREQ = 6'h02, R_STATUS = 6'h03,
@@ -528,100 +315,52 @@ module ts #(
     wire rd_now = avs_read && reg_i == R_NOW_LO;
     wire rd_evt = avs_read && reg_i == R_EVT;
     wire clear  = avs_write && reg_i == R_CLEAR && avs_byteenable[0] && avs_writedata[0];
-    wire now_ok = snap_busy && snap_ack_s == snap_req_s;   // the snapshot is in
-    wire now_to = 32'(now_w) >= NOW_TO;                     // given up
-    assign avs_waitrequest = rd_now && !now_ok && !now_to;
-
-    // Burst timing uses the system clock, so even a stopped counter clock
-    // cannot leave the ring running. Allow 16 clocks for the mux and sampler
-    // pipeline at each end. Check that the gate reached the fast side and
-    // came back down before publishing the held counts.
-    localparam int CAL_OPEN = 16, CAL_CLOSE = CAL_OPEN + 65536;
-    localparam int CAL_RESTORE = CAL_CLOSE + 8, CAL_FINISH = CAL_RESTORE + 16;
-    logic [4:0] cal_ch = '0;
-    logic [NCH-1:0] cal_mask = '0;
-    logic cal_busy = 1'b0, cal_done = 1'b0;
-    logic cal_ack_m1 = 1'b0, cal_ack_s = 1'b0;
-    logic [16:0] cal_time = '0;
-    logic [18:0] cal_count [STEPS];
-    wire [4:0] cal_wch = avs_writedata[4:0];
-    wire [NCH-1:0] cal_wmask = NCH'(1) << cal_wch;
-    always_ff @(posedge clk_s) begin
-        cal_ack_m1 <= cal_ack_f;
-        cal_ack_s <= cal_ack_m1;
-        if (cal_busy) begin
-            cal_time <= cal_time + 1'b1;
-            if (cal_time == 17'(CAL_OPEN)) cal_gate_s <= 1'b1;
-            if (cal_time == 17'(CAL_CLOSE)) cal_gate_s <= 1'b0;
-            if (cal_time == 17'(CAL_RESTORE)) begin
-                cal_run_s <= 1'b0;
-                cal_mux_s <= '0;
-            end
-            if (cal_time == 17'(CAL_FINISH)) begin
-                cal_busy <= 1'b0;
-                cal_mask <= '0;
-                cal_done <= !cal_ack_s;
-                for (int k = 0; k < STEPS; k++) cal_count[k] <= cal_count_f[k];
-            end
-            if (clk_busy || !lock_m[1] || (cal_time == 17'(CAL_CLOSE) && !cal_ack_s)) begin
-                cal_gate_s <= 1'b0;
-                cal_run_s <= 1'b0;
-                cal_mux_s <= '0;
-                cal_mask <= '0;
-                cal_busy <= 1'b0;
-                cal_done <= 1'b0;
-            end
-        end else if (avs_write && reg_i == R_CAL && &avs_byteenable[1:0] &&
-                     avs_writedata[8] && !clk_busy && lock_m[1] && !cal_ack_s &&
-                     |cal_wmask && ~|(cal_wmask & (en_s | fall_s))) begin
-            cal_ch <= cal_wch;
-            cal_mask <= cal_wmask;
-            cal_mux_s <= cal_wmask;
-            cal_time <= '0;
-            cal_run_s <= 1'b1;
-            cal_busy <= 1'b1;
-            cal_done <= 1'b0;
-        end
-        if (!rst_s_n) begin
-            cal_ch <= '0;
-            cal_mask <= '0;
-            cal_mux_s <= '0;
-            cal_gate_s <= 1'b0;
-            cal_run_s <= 1'b0;
-            cal_busy <= 1'b0;
-            cal_done <= 1'b0;
-            for (int k = 0; k < STEPS; k++) cal_count[k] <= '0;
-        end
-    end
 
     // ENABLE written byte by byte as the byte enables say.
     logic [31:0] en_mask;
     always_comb for (int b = 0; b < 4; b++) en_mask[8*b +: 8] = {8{avs_byteenable[b]}};
 
+
+    logic [NCH-1:0] hit, falling, edg_f, req_s, ack_s, miss, cal_mask;
+    logic [1:0] phase [NCH];
+    logic [63:0] ts_f [NCH];
+    logic [7:0] missed [NCH];
+    logic [FIFO_AW:0] level;
+    logic empty, now_bad, pending, cal_busy, cal_done;
+    logic [31:0] evt, now_lo, now_hi, pout_status;
+    logic [63:0] evt_ts, pt_s, pw_s;
+    logic [4:0] cal_ch;
+    logic [18:0] cal_count [STEPS];
+
+    ts_decode #(.NCH(NCH)) u_decode (
+        .clk_f, .clk_f90, .a0, .a1, .a2, .a3, .hit, .falling, .phase);
+
+    ts_capture #(.NCH(NCH), .DIV_W(DIV_W), .PRE(PRE)) u_capture (
+        .clk_f, .clk_s, .en_s, .fall_s, .ack_s, .hit, .falling, .div_s,
+        .tick(cnt_f[61:0]), .phase, .ts_f, .edg_f, .req_s, .miss);
+
+    ts_fifo #(.NCH(NCH), .FIFO_AW(FIFO_AW)) u_fifo (
+        .clk_s, .rst_s_n, .clear, .clk_busy, .resync, .rd_evt,
+        .req_s, .edg_f, .miss, .ts_f, .ack_s, .missed, .level, .empty, .evt, .evt_ts);
+
+    ts_snapshot #(.NOW_TO(NOW_TO)) u_snapshot (
+        .clk_s, .clk_f, .rst_s_n, .clk_busy, .clear, .rd_now,
+        .tick(cnt_f[61:0]), .avs_waitrequest, .now_bad, .now_lo, .now_hi);
+
+    ts_cal #(.NCH(NCH), .STEPS(STEPS)) u_cal (
+        .clk_s, .clk_f, .rst_s_n, .clk_busy, .locked(lock_m[1]),
+        .start(avs_write && reg_i == R_CAL && &avs_byteenable[1:0] && avs_writedata[8]),
+        .cal_wch(avs_writedata[4:0]), .en_s, .fall_s, .hit, .falling, .phase,
+        .cal_mux_s, .cal_mask, .cal_run_s, .cal_busy, .cal_done, .cal_ch, .cal_count);
+
+    ts_perout #(.HAS_PEROUT(HAS_PEROUT)) u_perout (
+        .clk_s, .clk_f, .rst_s_n, .pll_locked, .clk_busy,
+        .wr_ctrl(avs_write && reg_i == R_PEROUT && avs_byteenable[0]),
+        .wr_pt_lo(avs_write && reg_i == R_PT_LO), .wr_pt_hi(avs_write && reg_i == R_PT_HI),
+        .wr_pw_lo(avs_write && reg_i == R_PW_LO), .wr_pw_hi(avs_write && reg_i == R_PW_HI),
+        .avs_writedata, .en_mask, .pt_s, .pw_s, .status(pout_status), .pending, .pout);
+
     always_ff @(posedge clk_s) begin
-        // Take one waiting timestamp per clock (ts_f and edg_f are stable: they are not
-        // changed again until this side's ack reaches the fast side).
-        if (take_ok) begin
-            fifo_mem[wp[FIFO_AW-1:0]] <= {take_ch, edg_f[take_ch], ts_f[take_ch]};
-            ack_s[take_ch] <= ~ack_s[take_ch];
-        end
-
-        // The counter snapshot for NOW_LO: started only when the last one is in (after a
-        // timeout one may still be on its way) and no switch is under way; given up after
-        // NOW_TO clocks.
-        now_w <= (rd_now && !now_ok && !now_to) ? now_w + 1'b1 : '0;
-        if (rd_now && now_to) begin
-            now_s     <= '1;
-            now_bad   <= 1'b1;
-            snap_busy <= 1'b0;
-        end else if (rd_now && now_ok) begin
-            now_s     <= now_f;
-            snap_busy <= 1'b0;
-        end else if (rd_now && rst_s_n && !snap_busy && !clk_busy && snap_ack_s == snap_req_s) begin
-            snap_req_s <= ~snap_req_s;
-            snap_busy  <= 1'b1;
-        end
-
         avs_readdatavalid <= avs_read && !avs_waitrequest;
         avs_readdata      <= rdata;
 
@@ -633,69 +372,18 @@ module ts #(
             creq   <= ~creq;
         end
         if (resync) begin
-            ack_s  <= req_s;                  // dropped: counted as missed below
             cur_l  <= cur_s;
             fail_l <= fail_s;
         end
 
-        // The periodic output. ARM reaches the fast side a clock after it is set, so the
-        // target and target + width have been still for a clock or more by then.
-        if (!parm_s)                    parm_s <= parm_p;
-        else if (!parm_p && pack_d)     parm_s <= 1'b0;
-        pf_s   <= pt_s[63:2] + pw_clk;
-        // A write with [6] set clears PEND and does nothing else: the
-        // driver can clear it without knowing whether the output is still armed.
-        if (HAS_PEROUT && avs_write && reg_i == R_PEROUT && avs_byteenable[0]) begin
-            if (avs_writedata[6]) begin
-                ppend <= 1'b0;
-            end else begin
-                pen_s <= avs_writedata[1];
-                pie   <= avs_writedata[5];
-                if (avs_writedata[1:0] != 2'b11) begin
-                    parm_p <= 1'b0;
-                end else if (p_idle && !clk_busy) begin
-                    parm_p <= 1'b1;
-                    pfired <= 1'b0;
-                end
-            end
-        end
-        if (HAS_PEROUT && p_idle && avs_write) begin
-            if (reg_i == R_PT_LO) pt_s[31:0]  <= (pt_s[31:0]  & ~en_mask) | (avs_writedata & en_mask);
-            if (reg_i == R_PT_HI) pt_s[63:32] <= (pt_s[63:32] & ~en_mask) | (avs_writedata & en_mask);
-            if (reg_i == R_PW_LO) pw_s[31:0]  <= (pw_s[31:0]  & ~en_mask) | (avs_writedata & en_mask);
-            if (reg_i == R_PW_HI) pw_s[63:32] <= (pw_s[63:32] & ~en_mask) | (avs_writedata & en_mask);
-        end
-        if (pfr_s != pfr_d) begin             // a pulse has begun: disarmed until armed again
-            pcount <= pcount + 1'b1;
-            pfired <= 1'b1;
-            parm_p <= 1'b0;
-            ppend  <= 1'b1;                   // after the write above: a pulse is not lost
-        end
-        if (!pen_s) ppend <= 1'b0;            // with EN clear (so after a switch too): none
-        if (clk_busy || !rst_s_n) begin       // a switch (or a reset): off
-            parm_p <= 1'b0; pen_s <= 1'b0;
-        end
-
         if (!rst_s_n) begin
-            wp <= '0; rp <= '0;
             en_s <= '0;
             fall_s <= '0;
             irq_en <= 1'b0;
             irq <= 1'b0;
-            snap_busy <= 1'b0;
-            now_w <= '0;
             avs_readdatavalid <= 1'b0;
-            evt_ts <= '0; now_s <= '0;
-            pt_s <= '0; pw_s <= '0; pfired <= 1'b0; pcount <= '0;
-            pie <= 1'b0; ppend <= 1'b0;
-            for (int i = 0; i < NCH; i++) missed[i] <= '0;
             for (int i = 0; i < NCH; i++) div_s[i] <= PRE[i] ? DIV_W'(DIV_DEF) : '0;
         end else begin
-            if (take_ok) wp <= wp + 1'b1;
-            if (rd_evt && !empty) begin
-                evt_ts <= fifo_mem[rp[FIFO_AW-1:0]][63:0];
-                rp <= rp + 1'b1;
-            end
             if (avs_write && reg_i == R_CTRL && avs_byteenable[0])
                 irq_en <= avs_writedata[0];
             if (avs_write && reg_i == R_ENABLE)
@@ -705,15 +393,7 @@ module ts #(
             for (int i = 0; i < NCH; i++)
                 if (PRE[i] && !en_s[i] && !fall_s[i] && avs_write && reg_i == R_DIV + 6'(i))
                     div_s[i] <= DIV_W'((32'(div_s[i]) & ~en_mask) | (avs_writedata & en_mask));
-            for (int i = 0; i < NCH; i++)             // wraps; a drop at the resync is a miss
-                missed[i] <= missed[i] + 8'(miss_s[i] != miss_m2[i])
-                                       + 8'(resync && req_s[i] != ack_s[i]);
-            if (clear) begin
-                rp <= wp + {{FIFO_AW{1'b0}}, take_ok};
-                for (int i = 0; i < NCH; i++) missed[i] <= '0;
-                now_bad <= 1'b0;
-            end
-            irq <= irq_en && (!empty || (pie && ppend));
+            irq <= irq_en && (!empty || pending);
         end
     end
 
@@ -738,9 +418,7 @@ module ts #(
             R_REFINFO:  rdata = REF_INFO;
             R_REFFREQ:  rdata = (NREF > 0) ? 32'(REF_HZ) : 32'd0;
             R_DIVMASK:  rdata = 32'(PRE);
-            R_PEROUT:   rdata = !HAS_PEROUT ? 32'd0 :
-                                {1'b1, 7'd0, pcount, 9'd0, ppend, pie, plv_s, pfired,
-                                 !parm_p && !p_idle, pen_s, parm_p};
+            R_PEROUT:   rdata = pout_status;
             R_PT_LO:    rdata = pt_s[31:0];
             R_PT_HI:    rdata = pt_s[63:32];
             R_PW_LO:    rdata = pw_s[31:0];
@@ -750,10 +428,9 @@ module ts #(
             R_ENABLE:   rdata = 32'(en_s);
             R_FALLING:  rdata = 32'(fall_s);
             R_INTERNAL: rdata = INTERNAL & 32'((64'd1 << NCH) - 1);
-            R_NOW_LO:   rdata = now_to ? '1 : now_f[31:0];  // when the read completes (see waitrequest)
-            R_NOW_HI:   rdata = now_s[63:32];
-            R_EVT:      rdata = empty ? 32'd0 : {1'b1, 22'd0, fifo_mem[rp[FIFO_AW-1:0]][64],
-                                                  8'(fifo_mem[rp[FIFO_AW-1:0]][CW+64:65])};
+            R_NOW_LO:   rdata = now_lo;
+            R_NOW_HI:   rdata = now_hi;
+            R_EVT:      rdata = evt;
             R_EVT_LO:   rdata = evt_ts[31:0];
             R_EVT_HI:   rdata = evt_ts[63:32];
             default: begin

@@ -1,0 +1,68 @@
+// Arbitrate held records on clk_s. Return the old head on pop even
+// when accepting another record. CLEAR also discards that insertion.
+module ts_fifo #(
+    parameter int NCH = 1, FIFO_AW = 6
+) (
+    input logic clk_s, rst_s_n, clear, clk_busy, resync, rd_evt,
+    input logic [NCH-1:0] req_s, edg_f, miss,
+    input logic [63:0] ts_f [NCH],
+    output logic [NCH-1:0] ack_s,
+    output logic [7:0] missed [NCH],
+    output logic [FIFO_AW:0] level,
+    output logic empty,
+    output logic [31:0] evt,
+    output logic [63:0] evt_ts
+);
+    initial ack_s = '0;
+    localparam int CW = (NCH > 1) ? $clog2(NCH) : 1;
+    // FIFO of {channel, edge, timestamp}.
+    localparam int DEPTH = 1 << FIFO_AW;
+    logic [CW+64:0]    fifo_mem [DEPTH];
+    logic [FIFO_AW:0]  wp, rp;
+    assign level = wp - rp;
+    wire               full  = level[FIFO_AW];
+    assign empty = (level == '0);
+
+    // Lowest channel with a timestamp waiting; none is taken during a counter clock switch.
+    logic          take;
+    logic [CW-1:0] take_ch;
+    always_comb begin
+        take = 1'b0; take_ch = '0;
+        for (int i = NCH - 1; i >= 0; i--)
+            if (req_s[i] != ack_s[i]) begin take = 1'b1; take_ch = CW'(i); end
+    end
+
+    wire         take_ok = take && !full && !clk_busy;
+    always_ff @(posedge clk_s) begin
+        // Take one waiting timestamp per clock (ts_f and edg_f are stable: they are not
+        // changed again until this side's ack reaches the fast side).
+        if (take_ok) begin
+            fifo_mem[wp[FIFO_AW-1:0]] <= {take_ch, edg_f[take_ch], ts_f[take_ch]};
+            ack_s[take_ch] <= ~ack_s[take_ch];
+        end
+        if (resync) begin
+            ack_s  <= req_s;                  // dropped: counted as missed below
+        end
+        if (!rst_s_n) begin
+            wp <= '0; rp <= '0;
+            evt_ts <= '0;
+            for (int i = 0; i < NCH; i++) missed[i] <= '0;
+        end else begin
+            if (take_ok) wp <= wp + 1'b1;
+            if (rd_evt && !empty) begin
+                evt_ts <= fifo_mem[rp[FIFO_AW-1:0]][63:0];
+                rp <= rp + 1'b1;
+            end
+            for (int i = 0; i < NCH; i++)             // wraps; a drop at the resync is a miss
+                missed[i] <= missed[i] + 8'(miss[i])
+                                       + 8'(resync && req_s[i] != ack_s[i]);
+            if (clear) begin
+                rp <= wp + {{FIFO_AW{1'b0}}, take_ok};
+                for (int i = 0; i < NCH; i++) missed[i] <= '0;
+            end
+        end
+    end
+
+    assign evt = empty ? 32'd0 : {1'b1, 22'd0, fifo_mem[rp[FIFO_AW-1:0]][64],
+                                 8'(fifo_mem[rp[FIFO_AW-1:0]][CW+64:65])};
+endmodule
