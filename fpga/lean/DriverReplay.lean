@@ -27,7 +27,7 @@ def masks (c : Config) : IO Unit := do
   wr ENABLE c.rise
   wr FALLING c.fall
 
-def emit (k edges mode : Nat) : IO Unit := do
+def emit (k edges mode : Nat) (depth := device.depth) : IO Unit := do
   let up := edges % 2 == 1
   let down := edges ≥ 2
   let initial : Config := ⟨1 <<< ((k+1)%8), 0, fun _ => 0, fun _ => 0⟩
@@ -35,11 +35,13 @@ def emit (k edges mode : Nat) : IO Unit := do
   let tick := 0x100000010#64
   let missed := 0x87654321#32
   let cfg := initial.set k up down tick missed
-  IO.println s!"T {k} {edges} {mode}"
+  IO.println s!"T {k} {edges} {mode} {depth}"
   if mode == 6 then
     masks (initial.off k)
     return
   rd STATUS 1
+  let cal : Calibration := { busy := mode == 8, channel := (k+2)%8 }
+  rd CAL cal.word
   if mode == 7 then return
   masks (initial.off k)
   rd IDLE 0
@@ -56,7 +58,7 @@ def emit (k edges mode : Nat) : IO Unit := do
   IO.println s!"S {tick.toNat} {(cfg.missed k).toNat}"
   rd STATUS 1
   let mut invalid := false
-  for j in [:2 * device.depth] do
+  for j in [:drainLimit depth] do
     if mode == 3 && j == 3 then
       rd EVT 0
       break
@@ -159,9 +161,11 @@ def main : IO Unit := do
   for k in [:8] do
     for edges in [1,2,3] do
       for mode in [:8] do emit k edges mode
+  emit 2 3 0 4096
+  emit 2 1 8
   for mode in [:10] do periodic mode
   for mode in [:4] do adjustTest mode
-  for mode in [:8] do
+  for mode in [:9] do
     let hist : List Nat := match mode with
       | 4 => [0,0,1024,3072]
       | 5 => [1024,0,0,3072]
@@ -172,12 +176,13 @@ def main : IO Unit := do
     let some (t,_) := Setup.reserve device s 2 0 0 | throw (IO.userError "reserve")
     let done := finishCal t (if mode == 1 then none else
       some (fun k => BitVec.ofNat 32 hist[k]!))
-    let final := if mode == 2 then {done with cal := {done.cal with channel := 3}} else done
+    let final := if mode == 8 then t else
+      if mode == 2 then {done with cal := {done.cal with channel := 3}} else done
     let result := Setup.counts device final 2
     let table := result.bind fun counts =>
       Setup.binCenters (2^32) ((List.finRange 4).map fun k => (counts k).toNat)
     let good := mode != 3
-    IO.println s!"C {if good && table.isSome then 0 else 1}"
+    IO.println s!"C {if mode == 8 then 2 else if good && table.isSome then 0 else 1}"
     rd STATUS s.status
     rd CAL s.cal.word
     rd IDLE (s.idle device)
@@ -194,6 +199,18 @@ def main : IO Unit := do
     if mode == 3 then masks ⟨0,0,fun _ => 0,fun _ => 0⟩
     for center in Setup.install [1,2,3,4] table false true good do
       IO.println center
+    if calBusy final.cal.word 2 then
+      -- The poll timed out. Retry the same enable before and after completion.
+      rd STATUS 1
+      rd CAL final.cal.word
+      rd STATUS 1
+      rd CAL done.cal.word
+      let off : Config := ⟨0,0,fun _ => 0,fun _ => 0⟩
+      masks off
+      rd IDLE (done.idle device)
+      rd MISSED 0
+      snap 100
+      masks (off.set 2 true false 100 0)
   for result in [SwitchResult.success, .failure true true] do
     let d := {device with refs := 1, refsOK := by decide}
     let s : State := { locked := true, disabled := 255, resetSeen := false }

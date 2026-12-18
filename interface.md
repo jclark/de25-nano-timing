@@ -83,11 +83,14 @@ nonexistent channels read zero and ignore writes.
 
 MCT1 identifies the register family. VERSION gives the interface version.
 Check the mapping covers 256 bytes, then read ID and VERSION in order.
-Reject a short mapping, unknown ID or unsupported major version before
-writing anything. A minor revision may add optional
+Reject a short mapping, unknown ID or unsupported version before
+writing anything. Ignore unknown read bits.
+
+Before 1.0, require an exact version match (currently 0.1). From 1.0
+onward, a change requiring driver participation needs a new major
+version. Minor revisions within a stable major version may add optional
 features in reserved space while preserving all defined operations and
-zero writes to old reserved bits. Ignore unknown read bits. A change
-requiring driver participation needs a new major version.
+zero writes to old reserved bits.
 
 INFO, FREQ, INTERNAL, DIVMASK, REFINFO, REFFREQ and each channel's
 CHINFO are constant for the lifetime of the device. Validate them before

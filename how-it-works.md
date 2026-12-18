@@ -109,6 +109,7 @@ The FPGA counts them for 65536 system clocks (655.36 µs), before the channel di
 It allows time for the samplers to settle at each change of input and stops the oscillator even if the counter clock stops.
 The driver rejects a failed burst or fewer than 4096 edges in total.
 A failure leaves the old table in place.
+If calibration times out while the hardware is still busy, enabling that channel returns `-EBUSY` until the hardware releases it.
 For a bin containing `n` of `N` edges, with `s` edges in all preceding bins, its centre is `2.5 × (s + n/2) / N` ns.
 An empty bin has zero measured width, so its centre is the boundary after the preceding bins.
 Consecutive empty bins share that boundary. If a centre rounds to the end of the tick,
@@ -238,6 +239,7 @@ An empty `EVT` leaves the latch alone. A reset invalidates the entire operation.
 The interrupt is level-triggered on GIC SPI 49, the first FPGA-to-SoC interrupt line.
 It stays high while `CTRL[0]` is set and either the FIFO holds an event or the periodic output's interrupt is pending (`PEROUT`'s `IE` and `PEND` both set).
 Reading `EVT` until bit 31 is `0`, and clearing `PEND`, lowers the interrupt.
+The driver reads at most twice the FIFO depth per interrupt, capped at 128 records. Any remaining records keep the interrupt asserted.
 Because the bridge posts writes, read `STATUS` back before relying on a write having taken effect.
 
 The device tree node in `fpga/overlay/mctc.dtso` (with binding `kernel/binding/jclark,mctc.yaml`) is:
@@ -335,7 +337,7 @@ The hub's own fixed delay between its two captures (at most a few counts) has no
 The driver has no programmable pins: the channel number in an `extts` request is the MCTC channel, and periodic output 0 is JP2 pin 6.
 
 It reads the channel count, internal channel mask and tick frequency from `INFO`, `INTERNAL` and `FREQ`.
-It requires a 256-byte mapping, ID `MCT1`, major version 0 and minor version at least 1.
+It requires a 256-byte mapping, ID `MCT1` and interface version exactly 0.1.
 The driver supports counter rates from 1 MHz through 1 GHz and 1 through 128 bins per channel.
 These limits bound the Q32 arithmetic and keep each sysfs table within a page.
 

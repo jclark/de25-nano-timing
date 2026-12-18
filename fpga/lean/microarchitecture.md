@@ -204,13 +204,15 @@ It gives no deterministic upper bound on resolution time.
 
 [Driver](TsSpec/Driver.lean) models the capture paths under the driver
 lock. Other software cannot change the latch or masks between accesses.
-Autonomous actions and sticky reset can intervene. A changed selection
+Autonomous actions and sticky reset can intervene. `cal_available` shows
+that checking CAL excludes a channel still reserved by hardware after
+a driver timeout. A changed selection
 clears the masks, polls IDLE, reads MISSED and NOW, checks STATUS and
 installs the new cutoff and masks. `WriteEdges.applied` proves agreement
 with the hardware bits for a writable channel in the absence of reset.
 An IDLE timeout or failed NOW leaves the driver selection off.
 The interrupt checks status even when empty and pops at most twice the
-advertised depth. A failed check suppresses further reports. Timestamp
+advertised depth, capped at 128 records. A failed check suppresses further reports. Timestamp
 conversion can discard a record.
 
 [History](TsSpec/Epoch.lean) dates each queued or held record strictly

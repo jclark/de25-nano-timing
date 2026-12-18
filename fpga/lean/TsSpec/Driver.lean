@@ -258,12 +258,21 @@ theorem Drain.sound {c : Config} {n bad count out}
       · exact ih.2.2 e tail
     · exact ⟨by omega, by omega, ih.2.2⟩
 
+def drainLimit (depth : Nat) := min (2 * depth) 128
+
 /-- The pre-drain STATUS check also runs on an empty interrupt.
 Periodic output service is independent of the event latch. -/
 def irq (d : Device) (c : Config) (bad : Bool) (entry t : State)
     (count : Nat) (out : List Event.Event) :=
   ∃ start, During d (read d entry STATUS).2 start ∧
-    Drain d c (2 * d.depth) (bad || !readStatus d entry) start t count out
+    Drain d c (drainLimit d.depth) (bad || !readStatus d entry) start t count out
+
+theorem irq_bound {c : Config} {count : Nat} {bad : Bool} {out : List Event.Event}
+    (run : irq d c bad s t count out) : count ≤ 2 * d.depth ∧ count ≤ 128 := by
+  obtain ⟨_,_,drain⟩ := run
+  have limit := drain.sound.1
+  unfold drainLimit at limit
+  omega
 
 theorem irq_after_change {c c' : Config} {k count : Nat} {up down bad : Bool}
     {w : Interval} {atIdle : State} {entry final : State} {out : List Event.Event}
@@ -274,7 +283,7 @@ theorem irq_after_change {c c' : Config} {k count : Nat} {up down bad : Bool}
         (if r.header.falling then down else up) ∧ w.tick.toNat ≤ r.tick.toNat ∧ ¬w.old r := by
   obtain ⟨_,_,drain⟩ := run
   obtain ⟨fuel, len, good⟩ := drain.sound
-  refine ⟨fuel, len, ?_⟩
+  refine ⟨Nat.le_trans fuel (Nat.min_le_left ..), len, ?_⟩
   intro r sent ch
   have pass := (good r sent).1
   have sel := (change.installed (Nat.lt_of_lt_of_le bound d.channelsOK.2)).1
@@ -301,6 +310,23 @@ theorem irq_bad {c : Config} {count : Nat} {bad : Bool} {out : List Event.Event}
   | cons r xs =>
     have pass := (drain.sound.2.2 r (List.mem_cons_self ..)).1
     simp [report, fault] at pass
+
+def calBusy (st : Word) (k : Nat) :=
+  st.getLsbD 9 && st.extractLsb' 0 5 == BitVec.ofNat 5 k
+
+/-- Even after a software timeout the hardware can still mask writes. -/
+theorem cal_available {k : Nat} (bound : k < d.channels) (present : d.mask.getLsbD k)
+    (free : calBusy (read d s CAL).1 k = false) : (s.allowed d).getLsbD k := by
+  unfold calBusy at free
+  rw [(cal_flags ..).1, (cal_flags ..).2.2] at free
+  by_cases busy : s.cal.busy
+  · have ne : k ≠ s.cal.channel := by
+      intro eq
+      simp [busy, eq] at free
+    have size := d.channelsOK
+    simp [State.allowed, busy, present, BitVec.getLsbD_shiftLeft]
+    omega
+  · simp [State.allowed, busy, present]
 
 /-- Background activity may release a calibration reservation but
 cannot acquire a new one while the lock is held. -/

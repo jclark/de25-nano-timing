@@ -248,11 +248,12 @@ adapter's byte offsets. It expects the existing decoder syntax.
 `driver.py` checks the register and timeout of every poll site, then compiles
 functions extracted from the production driver with a host shim and Linux
 PTP headers. Replay checks lock coverage, MMIO order, selection and cutoff
-changes, the drain limit, reported ticks, missed counts and warnings.
+changes, the drain limit at depths 4 and 4096, reported ticks, missed counts and warnings.
 It also exercises periodic output cancellation, interrupts and late retries,
 clock adjustments, calibration and reference switching. Replay compares
 the installed centres with Lean for empty bins and checks that failed
-calibration preserves the old table. Capture uses
+calibration preserves the old table. It retries an enable after a calibration
+timeout, first while the hardware is busy and again when it finishes. Capture uses
 identity timestamp conversion. The clock adjustment cases check the Q32
 mapping separately.
 

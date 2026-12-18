@@ -263,6 +263,13 @@ int mctc_smtg_probe(struct device *dev, struct mctc_capture **op)
 	if (IS_ERR(rst))
 		return dev_err_probe(dev, PTR_ERR(rst),
 				     "SMTG MAC %pOF: no resets\n", np);
+	/* The boot loader may have left the MAC running. */
+	ret = reset_control_assert(rst);
+	if (ret) {
+		reset_control_put(rst);
+		return dev_err_probe(dev, ret,
+				     "SMTG MAC %pOF: reset assertion failed\n", np);
+	}
 	ret = reset_control_deassert(rst);
 	if (ret) {
 		reset_control_put(rst);

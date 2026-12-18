@@ -21,6 +21,7 @@ typedef int irqreturn_t;
 #define PTP_CLOCK_EXTTS 1
 #define container_of(ptr, type, member) ((type *)(ptr))
 #define dev_err(...) ((void)0)
+#define dev_err_probe(dev, err, ...) (err)
 #define ptp_read_system_prets(x) ((void)0)
 #define ptp_read_system_postts(x) ((void)0)
 #define spin_lock(x) do { assert(!locked); locked = true; } while (0)
@@ -80,6 +81,7 @@ typedef int64_t s64;
 #define U64_MAX UINT64_MAX
 #define NSEC_PER_USEC 1000
 #define max(a,b) ((a) > (b) ? (a) : (b))
+#define min(a,b) ((a) < (b) ? (a) : (b))
 #define max_t(type,a,b) max((type)(a),(type)(b))
 #define lower_32_bits(x) ((u32)(x))
 #define upper_32_bits(x) ((u32)((x) >> 32))
@@ -115,7 +117,7 @@ static void release(int *g) { spin_unlock(NULL); }
 int main(void)
 {
     char op;
-    unsigned k, edges, mode;
+    unsigned k, edges, mode, depth;
     while (scanf(" %c", &op) == 1) {
         if (op == 'C') {
             assert(scanf("%u", &mode) == 1);
@@ -125,11 +127,19 @@ int main(void)
             for (unsigned j = 0; j < 4; j++)
                 m.channels[2].bin_center_q32[j] = j+1;
             int rc = mctc_calibrate_bins(&m, 2, false);
-            assert(rc == (mode ? -EIO : 0) && !locked && !m.calibrating_bins);
+            assert(rc == (mode == 2 ? -ETIMEDOUT : mode ? -EIO : 0) && !locked && !m.calibrating_bins);
             for (unsigned j = 0; j < 4; j++) {
                 int64_t center;
                 assert(scanf("%" SCNd64, &center) == 1);
                 assert(m.channels[2].bin_center_q32[j] == center);
+            }
+            if (mode == 2) {
+                struct ptp_clock_request rq = { .type = PTP_CLK_REQ_EXTTS,
+                    .extts = { .index = 2, .flags = PTP_RISING_EDGE } };
+                assert(mctc_enable(&m.info, &rq, 1) == -EBUSY && !locked);
+                assert(!m.enabled && !m.rising && !m.falling);
+                assert(!mctc_enable(&m.info, &rq, 1) && !locked);
+                assert(m.enabled == BIT(2) && m.rising == BIT(2));
             }
             ++trial;
             continue;
@@ -180,16 +190,16 @@ int main(void)
             ++trial;
             continue;
         }
-        assert(op == 'T' && scanf("%u%u%u", &k, &edges, &mode) == 3);
+        assert(op == 'T' && scanf("%u%u%u%u", &k, &edges, &mode, &depth) == 4);
         ++trial;
         struct mctc m = { .ready = true, .has_falling = true, .base = regs,
-                          .nch = 8, .fifo_depth = 4 };
+                          .nch = 8, .fifo_depth = depth };
         m.channels[k].bins = 4;
         struct ptp_clock_request rq = { .type = PTP_CLK_REQ_EXTTS,
             .extts = { .index = k, .flags = edges << 1 } };
         unsigned other = BIT((k + 1) % 8);
         m.enabled = m.rising = other;
-        if (mode >= 5) {
+        if (mode >= 5 && mode <= 7) {
             unsigned old = mode == 7 ? edges : (edges == 1 ? 2 : 1);
             m.enabled |= BIT(k);
             if (old & 1) m.rising |= BIT(k);

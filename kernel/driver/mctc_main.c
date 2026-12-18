@@ -819,7 +819,7 @@ static int mctc_enable(struct ptp_clock_info *info,
 	struct mctc *mctc = container_of(info, struct mctc, info);
 	unsigned int ch, edges, cur;
 	unsigned long flags;
-	u32 missed;
+	u32 cal, missed;
 	u64 now;
 
 	if (rq->type == PTP_CLK_REQ_PEROUT && mctc->has_pout)
@@ -848,9 +848,14 @@ static int mctc_enable(struct ptp_clock_info *info,
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return -EIO;
 	}
-	if (on && (mctc->calibrating_bins & BIT(ch))) {
-		spin_unlock_irqrestore(&mctc->lock, flags);
-		return -EBUSY;
+	if (on) {
+		/* A timed-out calibration may still mask this channel's writes. */
+		cal = mctc_read(mctc, MCTC_CAL);
+		if ((mctc->calibrating_bins & BIT(ch)) ||
+		    ((cal & MCTC_CAL_BUSY) && FIELD_GET(MCTC_CAL_CHAN, cal) == ch)) {
+			spin_unlock_irqrestore(&mctc->lock, flags);
+			return -EBUSY;
+		}
 	}
 	cur = (mctc->rising & BIT(ch) ? PTP_RISING_EDGE : 0) |
 	      (mctc->falling & BIT(ch) ? PTP_FALLING_EDGE : 0);
@@ -945,6 +950,7 @@ static irqreturn_t mctc_irq(int irq, void *data)
 {
 	struct ptp_clock_event event = { .type = PTP_CLOCK_EXTTS };
 	struct mctc *mctc = data;
+	unsigned int limit = min(2 * mctc->fifo_depth, 128U);
 	irqreturn_t ret = IRQ_NONE;
 	bool events = false;
 	unsigned int i, ch;
@@ -968,7 +974,7 @@ static irqreturn_t mctc_irq(int irq, void *data)
 	 * Bound the drain. The level interrupt stays asserted while the
 	 * FIFO has more work, including arrivals during service.
 	 */
-	for (i = 0; i < 2 * mctc->fifo_depth; i++) {
+	for (i = 0; i < limit; i++) {
 		result = mctc_pop(mctc->base, &raw);
 		if (!result)
 			break;
@@ -1141,9 +1147,14 @@ static const char *mctc_ref_kind(u32 refinfo, unsigned int k)
 static int mctc_wait_idle(struct mctc *mctc)
 {
 	u32 idle, mask = GENMASK(mctc->nch - 1, 0);
+	int ret;
 
-	return readl_poll_timeout(mctc->base + MCTC_IDLE, idle,
-				  (idle & mask) == mask, 10, 1000);
+	ret = readl_poll_timeout(mctc->base + MCTC_IDLE, idle,
+				 (idle & mask) == mask, 10, 1000);
+	if (ret)
+		return dev_err_probe(mctc->dev, ret, "inputs not idle (IDLE %#x, need %#x)\n",
+				     idle, mask);
+	return 0;
 }
 
 /*
@@ -1161,8 +1172,8 @@ static int mctc_switch(struct mctc *mctc, unsigned int ref, u32 *st)
 	ret = readl_poll_timeout(mctc->base + MCTC_STATUS, *st,
 				 !(*st & MCTC_STATUS_SWITCHING), 1000, 200000);
 	if (ret)
-		dev_err(mctc->dev, "counter clock switch to reference %u did not end\n",
-			ref);
+		dev_err(mctc->dev, "counter clock switch to reference %u did not end (STATUS %#x)\n",
+			ref, *st);
 	return ret;
 }
 
@@ -1197,21 +1208,28 @@ static int mctc_clock_setup(struct mctc *mctc, unsigned int nref)
 				     "clock controller not ready (STATUS %#x)\n", st);
 
 	if (FIELD_GET(MCTC_STATUS_CLKCUR, st) > nref)
-		return -EINVAL;
+		return dev_err_probe(dev, -EINVAL,
+				     "invalid current reference (STATUS %#x, NREF %u)\n", st, nref);
 	ok = mctc_read(mctc, MCTC_REFOK) & (BIT(nref) - 1);
 	refinfo = mctc_read(mctc, MCTC_REFINFO);
 	divmask = mctc_read(mctc, MCTC_DIVMASK);
 	refhz = mctc_read(mctc, MCTC_REFFREQ);
-	if ((divmask & ~GENMASK(mctc->nch - 1, 0)) ||
-	    (nref ? !refhz : (refhz || refinfo)))
-		return -EINVAL;
+	if (divmask & ~GENMASK(mctc->nch - 1, 0))
+		return dev_err_probe(dev, -EINVAL, "invalid DIVMASK %#x for %u channels\n",
+				     divmask, mctc->nch);
+	if (nref ? !refhz : (refhz || refinfo))
+		return dev_err_probe(dev, -EINVAL,
+				     "inconsistent NREF %u, REFFREQ %u and REFINFO %#x\n",
+				     nref, refhz, refinfo);
 	for (k = 0; k < nref; k++) {
 		u32 byte = refinfo >> (8 * k);
 		u32 kind = FIELD_GET(MCTC_REFINFO_KIND, byte);
 
 		if (FIELD_GET(MCTC_REFINFO_CHAN, byte) >= mctc->nch ||
 		    (kind != MCTC_REF_EXTERNAL && kind != MCTC_REF_OSCILLATOR))
-			return -EINVAL;
+			return dev_err_probe(dev, -EINVAL,
+					     "invalid reference %u in REFINFO %#x (%u channels)\n",
+					     k + 1, refinfo, mctc->nch);
 	}
 	if (clock == -1) {
 		for (k = 1; k <= nref; k++)
@@ -1263,8 +1281,11 @@ static int mctc_clock_setup(struct mctc *mctc, unsigned int nref)
 	ret = readl_poll_timeout(mctc->base + MCTC_STATUS, st,
 				 (st & MCTC_STATUS_LOCKED) &&
 				 !(st & MCTC_STATUS_SWITCHING), 1000, 200000);
-	if (ret || mctc_wait_idle(mctc))
-		return dev_err_probe(dev, -ETIMEDOUT, "counter or inputs not ready\n");
+	if (ret)
+		return dev_err_probe(dev, ret, "counter not ready (STATUS %#x)\n", st);
+	ret = mctc_wait_idle(mctc);
+	if (ret)
+		return ret;
 
 	rate = ref_rate;
 	if (nref && !mctc_rate_ok(refhz, rate)) {
@@ -1273,7 +1294,7 @@ static int mctc_clock_setup(struct mctc *mctc, unsigned int nref)
 	}
 	for (k = 0; k < mctc->nch; k++) {
 		unsigned int i;
-		u32 div = 0;
+		u32 actual, div = 0;
 
 		if (!(divmask & BIT(k)))
 			continue;
@@ -1281,13 +1302,17 @@ static int mctc_clock_setup(struct mctc *mctc, unsigned int nref)
 			if (FIELD_GET(MCTC_REFINFO_CHAN, refinfo >> (8 * i)) != k)
 				continue;
 			if (!mctc_rate_ok(refhz, rate))
-				return -ERANGE;
+				return dev_err_probe(dev, -ERANGE,
+						     "channel %u cannot divide REFFREQ %u to %u Hz\n",
+						     k, refhz, rate);
 			div = refhz / rate - 1;
 		}
 		mctc_write(mctc, MCTC_CHSEL, k);
 		mctc_write(mctc, MCTC_DIV, div);
-		if ((mctc_read(mctc, MCTC_DIV) & MCTC_DIV_MAX) != div)
-			return -EIO;
+		actual = mctc_read(mctc, MCTC_DIV) & MCTC_DIV_MAX;
+		if (actual != div)
+			return dev_err_probe(dev, -EIO, "channel %u DIV read %u, wrote %u\n",
+					     k, actual, div);
 	}
 	dev_info(dev, "counter clock on reference %u (%s), inputs present %#x\n",
 		 cur, mctc_ref_kind(refinfo, cur), ok);
@@ -1478,24 +1503,14 @@ static ssize_t bin_centers_show(struct device *dev, struct device_attribute *att
 	return len;
 }
 
-static ssize_t bin_centers_store(struct device *dev, struct device_attribute *attr,
-				 const char *buf, size_t len)
+/* Keep the manual table off the stack during hardware calibration. */
+static noinline_for_stack int mctc_set_bin_centers(struct mctc *mctc, unsigned int ch,
+						   const char *buf)
 {
-	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
-	struct mctc *mctc = dev_get_drvdata(dev);
-	unsigned int ch = chan - mctc->channels;
+	struct mctc_channel *chan = &mctc->channels[ch];
 	unsigned int bins = chan->bins;
 	s64 centers[MCTC_MAX_BINS];
 	int ret;
-
-	if (memchr(buf, '\0', len))
-		return -EINVAL;
-	if (sysfs_streq(buf, "calibrate")) {
-		ret = mctc_calibrate_bins(mctc, ch, false);
-		if (ret)
-			return ret;
-		return len;
-	}
 
 	ret = mctc_parse_bin_centers(centers, buf, bins, mctc->base_mult);
 	if (ret)
@@ -1504,6 +1519,25 @@ static ssize_t bin_centers_store(struct device *dev, struct device_attribute *at
 	if ((mctc->calibrating_bins | mctc->enabled) & BIT(ch))
 		return -EBUSY;
 	memcpy(chan->bin_center_q32, centers, bins * sizeof(*centers));
+	return 0;
+}
+
+static ssize_t bin_centers_store(struct device *dev, struct device_attribute *attr,
+				 const char *buf, size_t len)
+{
+	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
+	struct mctc *mctc = dev_get_drvdata(dev);
+	unsigned int ch = chan - mctc->channels;
+	int ret;
+
+	if (memchr(buf, '\0', len))
+		return -EINVAL;
+	if (sysfs_streq(buf, "calibrate"))
+		ret = mctc_calibrate_bins(mctc, ch, false);
+	else
+		ret = mctc_set_bin_centers(mctc, ch, buf);
+	if (ret)
+		return ret;
 	return len;
 }
 
@@ -1582,8 +1616,9 @@ static int mctc_probe(struct platform_device *pdev)
 				     val);
 
 	val = mctc_read(mctc, MCTC_VERSION);
-	if (val < 1 || val >> 16)
-		return dev_err_probe(dev, -ENODEV, "unsupported MCTC version %#x\n", val);
+	/* Before 1.0 even a minor revision can break compatibility. */
+	if (val != 0x00000001)
+		return dev_err_probe(dev, -ENODEV, "unsupported VERSION %#x, need 0.1\n", val);
 	val = mctc_read(mctc, MCTC_INFO);
 	nref = FIELD_GET(MCTC_INFO_NREF, val);
 	mctc->nch = FIELD_GET(MCTC_INFO_NCH, val);
@@ -1602,7 +1637,8 @@ static int mctc_probe(struct platform_device *pdev)
 #endif
 	mctc->internal = mctc_read(mctc, MCTC_INTERNAL);
 	if (mctc->internal & ~GENMASK(mctc->nch - 1, 0))
-		return -EINVAL;
+		return dev_err_probe(dev, -EINVAL, "invalid INTERNAL %#x for %u channels\n",
+				     mctc->internal, mctc->nch);
 
 	freq = mctc_read(mctc, MCTC_FREQ);
 	if (freq < 1000000 || freq > NSEC_PER_SEC)
@@ -1628,14 +1664,16 @@ static int mctc_probe(struct platform_device *pdev)
 	ret = readl_poll_timeout(mctc->base + MCTC_CAL, val,
 				 !(val & MCTC_CAL_BUSY), 100, 200000);
 	if (ret)
-		return ret;
+		return dev_err_probe(dev, ret, "calibration still busy (CAL %#x)\n", val);
 	ret = mctc_clock_setup(mctc, nref);
 	if (ret)
 		return ret;
 
 	mctc_write(mctc, MCTC_CLEAR, MCTC_CLEAR_ALL);
-	if (!mctc_healthy(mctc_read(mctc, MCTC_STATUS)))
-		return dev_err_probe(dev, -EIO, "unhealthy counter after CLEAR\n");
+	val = mctc_read(mctc, MCTC_STATUS);
+	if (!mctc_healthy(val))
+		return dev_err_probe(dev, -EIO, "unhealthy counter after CLEAR (STATUS %#x)\n",
+				     val);
 
 	for (ch = 0; ch < mctc->nch; ch++) {
 		if (!mctc->channels[ch].can_calibrate)

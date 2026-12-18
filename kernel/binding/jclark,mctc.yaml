@@ -16,6 +16,9 @@ description:
   the channel is set) puts the 64-bit tick, bin, channel and direction into a
   FIFO. Each channel advertises its own bin count. The level interrupt
   signals queued records and enabled periodic output notifications.
+  The FPGA manages the counter clock internally and reports its rate in
+  FREQ. The reference design uses an internal PLL. The MCTC node needs
+  no clocks property.
   An optional bin calibration engine measures the widths of the sampling
   bins within one counter period on a disabled channel. Its control and
   counts share the register block. It uses an internal oscillator and
@@ -45,8 +48,9 @@ properties:
       The HPS Ethernet MAC whose SMTG hub has its fabric counter input
       driven by this MCTC's counter. On a trigger from that MAC, the hub
       captures the MCTC's counter and the HPS system counter together. The
-      hub is reached through the MAC's own registers, so using it needs
-      the clocks and resets given in the MAC's node.
+      hub is reached through the MAC's own registers. The MAC node must
+      have status = "disabled" so the Ethernet driver leaves it free.
+      It must supply the stmmaceth and ptp_ref clocks and the MAC resets.
 
 required:
   - compatible
@@ -59,7 +63,7 @@ examples:
   - |
     #include <dt-bindings/interrupt-controller/arm-gic.h>
 
-    mctc@20011000 {
+    ptp@20011000 {
         compatible = "jclark,mctc";
         reg = <0x20011000 0x100>;
         interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
