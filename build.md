@@ -201,6 +201,7 @@ It fails on any error, warning or unfinished proof.
 - `TsSpec/Missed.lean` specifies packed counters and sticky uncertainty and proves the driver's modulo-256 difference across an interval of transfers.
 - `TsSpec/OutputDriver.lean` covers cancellation, scheduling, programming, retry and interrupt acknowledgement. `TsSpec/Adjust.lean` covers changes to the clock mapping and the effect of rearming failure.
 - `TsSpec/Setup.lean` covers reference selection, switch outcomes, divider programming and calibration.
+  It proves that a histogram with at least 4096 edges gives one centre per bin in nondecreasing order within the tick, including empty bins.
 
 The bus model describes accepted full-word accesses. Hardware transitions
 supply disable acknowledgements, snapshot replies, pulse starts, switch
@@ -249,7 +250,9 @@ functions extracted from the production driver with a host shim and Linux
 PTP headers. Replay checks lock coverage, MMIO order, selection and cutoff
 changes, the drain limit, reported ticks, missed counts and warnings.
 It also exercises periodic output cancellation, interrupts and late retries,
-clock adjustments, calibration and reference switching. Capture uses
+clock adjustments, calibration and reference switching. Replay compares
+the installed centres with Lean for empty bins and checks that failed
+calibration preserves the old table. Capture uses
 identity timestamp conversion. The clock adjustment cases check the Q32
 mapping separately.
 

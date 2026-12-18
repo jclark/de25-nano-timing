@@ -35,7 +35,7 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
 
 ## Register interface
 
-- Exercise reset and recovery on hardware with core 0.14 and module 0.13.
+- Exercise reset and recovery on hardware with core 0.14 and module 0.13.1.
   Verify that RESET invalidates the old anchor, input selections and output.
 - Check fractional external timestamps through the patched kernel with a PPS
   source and an application that requests `PTP_TIMESTAMP_FRAC`.

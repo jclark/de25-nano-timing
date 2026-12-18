@@ -126,6 +126,64 @@ theorem failed (busy : s.cal.busy) (ch : Nat) : counts d (finishCal s none) ch =
   simp only [counts,finished,(cal_flags ..).2.1]
   simp [finishCal,busy]
 
+/-- Round a position in half-edge units to Q32 ns. The end of the tick
+is exclusive, even for a run of empty bins at the end. -/
+def position (period total x : Nat) :=
+  min ((x * period + total) / (2 * total)) (period - 1)
+
+def centersFrom (period total s : Nat) : List Nat → List Nat
+  | [] => []
+  | n :: ns => position period total (2*s + n) :: centersFrom period total (s+n) ns
+
+def binCenters (period : Nat) (hist : List Nat) : Option (List Nat) :=
+  if hist.sum < 4096 then none else some (centersFrom period hist.sum 0 hist)
+
+theorem empty_bin (period total s : Nat) (ns : List Nat) :
+    centersFrom period total s (0 :: ns) =
+      position period total (2*s) :: centersFrom period total s ns := by
+  simp [centersFrom]
+
+theorem end_boundary (period total : Nat) (positive : 0 < total) :
+    position period total (2*total) = period - 1 := by
+  apply Nat.min_eq_right
+  apply (Nat.le_div_iff_mul_le (by omega : 0 < 2*total)).mpr
+  rw [Nat.mul_comm (period - 1)]
+  exact Nat.le_trans (Nat.mul_le_mul_left _ (Nat.sub_le ..)) (Nat.le_add_right ..)
+
+private theorem position_mono (period total a b : Nat) (h : a ≤ b) :
+    position period total a ≤ position period total b := by
+  unfold position
+  have le : (a * period + total) / (2 * total) ≤ (b * period + total) / (2 * total) :=
+    Nat.div_le_div_right (Nat.add_le_add_right (Nat.mul_le_mul_right period h) total)
+  omega
+
+private theorem centers_order (period total s : Nat) (ns : List Nat) (pos : 0 < period) :
+    let cs := centersFrom period total s ns
+    cs.length = ns.length ∧ cs.Pairwise (· ≤ ·) ∧
+      ∀ x ∈ cs, position period total (2*s) ≤ x ∧ x < period := by
+  induction ns generalizing s with
+  | nil => simp [centersFrom]
+  | cons n ns ih =>
+    obtain ⟨len,ord,bounds⟩ := ih (s+n)
+    have lo := position_mono period total (2*s) (2*s+n) (by omega)
+    have hi := position_mono period total (2*s+n) (2*(s+n)) (by omega)
+    simp only [centersFrom, List.length_cons, len, List.pairwise_cons, ord, List.mem_cons]
+    refine ⟨trivial, ⟨fun x hx => Nat.le_trans hi (bounds x hx).1, trivial⟩, ?_⟩
+    intro x hx
+    rcases hx with rfl | hx
+    · exact ⟨lo, by unfold position; omega⟩
+    · have := bounds x hx
+      omega
+
+/-- The table meets the length, ordering and range checks even when several
+bins share a measured boundary. Only the total needs a lower bound. -/
+theorem calibrated_table (period : Nat) (hist : List Nat) (pos : 0 < period)
+    (enough : 4096 ≤ hist.sum) :
+    ∃ cs, binCenters period hist = some cs ∧ cs.length = hist.length ∧
+      cs.Pairwise (· ≤ ·) ∧ ∀ x ∈ cs, x < period := by
+  obtain ⟨len,ord,bounds⟩ := centers_order period hist.sum 0 hist pos
+  exact ⟨_, by simp [binCenters, Nat.not_lt.mpr enough], len, ord, fun x hx => (bounds x hx).2⟩
+
 /-- The unlocked histogram read is followed by another health check
 under the lock. A failed check or invalid table keeps the old centers. -/
 def install (old : List Nat) (centers : Option (List Nat)) (probing ready good : Bool) :=

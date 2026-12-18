@@ -43,15 +43,17 @@ def check_time(a, ns, f, rate, tick, center, base, wanted):
             assert out.value == target
 
 
-def table(counts, ok=True):
+def table(counts, period=PERIOD):
     n = len(counts)
     out = (c_int64*n)()
-    ret = libs[0].centers(out, (c_uint32*n)(*counts), n, PERIOD)
-    assert (ret == 0) == ok
-    if ok:
-        total = sum(counts)
-        for i, count in enumerate(counts):
-            assert out[i] == ((2*sum(counts[:i]) + count)*PERIOD + total)//(2*total)
+    total = sum(counts)
+    for lib in libs:
+        ret = lib.centers(out, (c_uint32*n)(*counts), n, period)
+        assert (ret == 0) == (total >= 4096)
+        if ret == 0:
+            for i, count in enumerate(counts):
+                center = ((2*sum(counts[:i]) + count)*period + total)//(2*total)
+                assert out[i] == min(center, period-1)
     return out
 
 
@@ -61,8 +63,16 @@ with tempfile.TemporaryDirectory() as tmp:
     eight = table([512]*8)
     for n in [1, 3, 100, 128]:
         table([S-1-i for i in range(n)])
-    table([1024, 0, 4096], False)
-    table([1, 2, 3], False)
+    table([0]*4)
+    table([1, 2, 3])
+    table([0, 4095, 0])
+    table([1024, 0, 4096])
+    sparse = table([0, 0, 1024, 0, 0, 3072, 0, 0])
+    assert sparse[:] == [0, 0, PERIOD//8, PERIOD//4, PERIOD//4, 5*PERIOD//8, PERIOD-1, PERIOD-1]
+    table([4096] + [0]*127)
+    table([S-1, S-1, 1], S)  # A nonempty final bin can also round to the end.
+    for center in sparse:
+        check_time(100, 999999998, 0, PERIOD, 100, center, PERIOD, 10**9)
     check_time(100, 999999998, 0, PERIOD, 100, four[3], PERIOD, 10**9)
     check_time(102, 1000000003, 0, PERIOD, 101, eight[5], PERIOD, 10**9)
     for frac in [0, S//2-1, S//2, S//2+1, S-1]:

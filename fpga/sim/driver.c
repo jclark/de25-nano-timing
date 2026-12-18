@@ -122,11 +122,15 @@ int main(void)
             struct mctc m = { .base = regs, .ready = true, .has_falling = true, .base_mult = MCTC_NS_Q32 };
             m.channels[2].bins = 4;
             m.channels[2].can_calibrate = true;
+            for (unsigned j = 0; j < 4; j++)
+                m.channels[2].bin_center_q32[j] = j+1;
             int rc = mctc_calibrate_bins(&m, 2, false);
             assert(rc == (mode ? -EIO : 0) && !locked && !m.calibrating_bins);
-            for (unsigned j = 0; j < 4; j++)
-                assert(m.channels[2].bin_center_q32[j] ==
-                       (mode ? 0 : (int64_t)(2*j+1) << 29));
+            for (unsigned j = 0; j < 4; j++) {
+                int64_t center;
+                assert(scanf("%" SCNd64, &center) == 1);
+                assert(m.channels[2].bin_center_q32[j] == center);
+            }
             ++trial;
             continue;
         }

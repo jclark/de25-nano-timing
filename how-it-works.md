@@ -107,9 +107,12 @@ The edges of the oscillator drift through the phases of the counter clock.
 Assuming that they sample all phases uniformly, the number of rising edges in each bin is proportional to its width (code density).
 The FPGA counts them for 65536 system clocks (655.36 µs), before the channel divider, without using the event FIFO.
 It allows time for the samplers to settle at each change of input and stops the oscillator even if the counter clock stops.
-The driver rejects a failed burst, fewer than 4096 edges in total, an empty bin or centres that cannot be represented in order.
+The driver rejects a failed burst or fewer than 4096 edges in total.
 A failure leaves the old table in place.
 For a bin containing `n` of `N` edges, with `s` edges in all preceding bins, its centre is `2.5 × (s + n/2) / N` ns.
+An empty bin has zero measured width, so its centre is the boundary after the preceding bins.
+Consecutive empty bins share that boundary. If a centre rounds to the end of the tick,
+the driver uses the last representable value inside it, 2.5 ns minus 2⁻³² ns.
 The driver stores the result as a signed 64-bit integer in units of 2⁻³² ns. Ten decimal places suffice to recover every stored value on writeback.
 
 For both rising and falling events the driver replaces the nominal position within the period with this centre.

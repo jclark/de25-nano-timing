@@ -66,7 +66,8 @@ static inline bool mctc_target(u64 anchor_cyc, u64 anchor_ns, u32 frac,
 
 /*
  * Each count measures a bin width. Calculate the centers from the cumulative
- * counts, rounding to the nearest unit of 2^-32 ns.
+ * counts, rounding to the nearest unit of 2^-32 ns. An empty bin
+ * lies on the boundary, so consecutive empty bins share a center.
  */
 static inline int mctc_bin_centers(s64 *centers, const u32 *counts, unsigned int bins,
 				   u64 period)
@@ -74,19 +75,17 @@ static inline int mctc_bin_centers(s64 *centers, const u32 *counts, unsigned int
 	unsigned int k;
 	u64 total = 0, sum = 0;
 
-	for (k = 0; k < bins; k++) {
-		if (!counts[k])
-			return -EIO;
+	for (k = 0; k < bins; k++)
 		total += counts[k];
-	}
 	if (total < MCTC_MIN_EDGES)
 		return -EIO;
 
 	for (k = 0; k < bins; k++) {
-		centers[k] = mul_u64_add_u64_div_u64(2 * sum + counts[k], period,
-						      total, 2 * total);
-		if ((u64)centers[k] >= period || (k && centers[k] <= centers[k - 1]))
-			return -EIO;
+		u64 center = mul_u64_add_u64_div_u64(2 * sum + counts[k], period,
+						     total, 2 * total);
+
+		/* The end boundary belongs to the next tick. */
+		centers[k] = center < period ? center : period - 1;
 		sum += counts[k];
 	}
 	return 0;

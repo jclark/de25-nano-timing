@@ -161,26 +161,39 @@ def main : IO Unit := do
       for mode in [:8] do emit k edges mode
   for mode in [:10] do periodic mode
   for mode in [:4] do adjustTest mode
-  for mode in [:4] do
-    IO.println s!"C {mode}"
+  for mode in [:8] do
+    let hist : List Nat := match mode with
+      | 4 => [0,0,1024,3072]
+      | 5 => [1024,0,0,3072]
+      | 6 => [1024,3072,0,0]
+      | 7 => [4095,0,0,0]
+      | _ => [1024,1024,1024,1024]
     let s : State := { locked := true, disabled := 255, resetSeen := false }
     let some (t,_) := Setup.reserve device s 2 0 0 | throw (IO.userError "reserve")
-    let done := finishCal t (if mode == 1 then none else some (fun _ => 1024))
+    let done := finishCal t (if mode == 1 then none else
+      some (fun k => BitVec.ofNat 32 hist[k]!))
+    let final := if mode == 2 then {done with cal := {done.cal with channel := 3}} else done
+    let result := Setup.counts device final 2
+    let table := result.bind fun counts =>
+      Setup.binCenters (2^32) ((List.finRange 4).map fun k => (counts k).toNat)
+    let good := mode != 3
+    IO.println s!"C {if good && table.isSome then 0 else 1}"
     rd STATUS s.status
     rd CAL s.cal.word
     rd IDLE (s.idle device)
     IO.println s!"W {CAL} 258"
     rd CAL t.cal.word
     IO.println s!"r {CAL} {t.cal.word.toNat}"
-    let final := if mode == 2 then {done with cal := {done.cal with channel := 3}} else done
     IO.println s!"r {CAL} {final.cal.word.toNat}"
-    if let some counts := Setup.counts device final 2 then
+    if let some counts := result then
       for k in List.finRange 4 do
         IO.println s!"w {CALBIN} {k.val}"
         IO.println s!"r {STATUS} 1"
         IO.println s!"r {CAL_COUNT} {(counts k).toNat}"
     rd STATUS (if mode == 3 then 513 else 1)
     if mode == 3 then masks ⟨0,0,fun _ => 0,fun _ => 0⟩
+    for center in Setup.install [1,2,3,4] table false true good do
+      IO.println center
   for result in [SwitchResult.success, .failure true true] do
     let d := {device with refs := 1, refsOK := by decide}
     let s : State := { locked := true, disabled := 255, resetSeen := false }

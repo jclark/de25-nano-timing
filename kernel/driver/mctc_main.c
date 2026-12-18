@@ -1433,7 +1433,7 @@ static int mctc_parse_bin_centers(s64 *centers, const char *buf, unsigned int bi
 			buf += strspn(buf, " \t");
 		}
 		if (*buf == '-' || mctc_parse_ns(&buf, &centers[k]) ||
-		    centers[k] >= period || (k && centers[k] <= centers[k - 1]))
+		    centers[k] >= period || (k && centers[k] < centers[k - 1]))
 			return -EINVAL;
 	}
 	return sysfs_streq(buf, "") ? 0 : -EINVAL;
