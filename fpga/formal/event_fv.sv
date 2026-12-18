@@ -1,34 +1,65 @@
-// One system clock, arbitrary held-port inputs. Model a pending record
-// as a difference between a request and its acknowledgement. It need
+// Two independent checks. At the fast port, drive arbitrary sampler
+// events and acknowledgement sequences. At the system port, drive
+// arbitrary held records. ts10m.sby checks the handshake between them.
+// A pending record is a mismatch between request and ack. It need
 // only have valid data on the cycle that accepts it. Compare the ring
 // buffer with a separate two-entry shift queue of complete bus records.
-module event_fv (
+module event_fv #(parameter int BIN_W = 2) (
     input logic clk, rst_n, clear, busy, sync, pop,
     input logic [1:0] req, falling,
-    input logic [65:0] data [2],
+    input logic hit, rise_en, fall_en, ack_in,
+    input logic [64+BIN_W-1:0] data [2],
     input logic [3:0] miss [2]
 );
+    // One channel without a divider. Check the decision at the actual
+    // fast-domain masks and ack, after their synchronisers.
+    wire [63:0] tick [1];
+    wire [BIN_W-1:0] bin [1];
+    assign {bin[0], tick[0]} = data[0];
+    wire [64+BIN_W-1:0] held [1];
+    wire direction;
+    ts_capture #(.NCH(1), .BIN_W(BIN_W)) cap (
+        .clk_s(clk), .clk_f(clk), .rst_s_n(rst_n), .en_s(rise_en), .fall_s(fall_en),
+        .ack_s(ack_in), .hit, .falling(falling[0]), .div_s('{default: '0}),
+        .tick, .bin, .ts_f(held), .edg_f(direction), .req_s(), .idle(), .miss());
+
+    wire selected = hit && (falling[0] ? cap.fall_f : cap.en_f);
+    wire free_slot = cap.req_f == cap.ack_f;
+    logic started = 0;
+    always_ff @(posedge clk) begin
+        if (started) begin
+            New_request: assert ((cap.req_f != $past(cap.req_f)) == $past(selected && free_slot));
+            if ($past(selected && free_slot))
+                Payload: assert ({direction, held[0]} == $past({falling[0], data[0]}));
+            else
+                Stable: assert ($stable({direction, held[0]}));
+            Count_miss: assert (cap.miss_f[0] == $past(cap.miss_f[0]) +
+                                4'($past(selected && !free_slot)));
+            C_busy: cover (selected && !free_slot && direction && held[0][64+BIN_W-1]);
+        end
+    end
+
     logic [1:0] ack, level;
     logic [7:0] missed [2];
     logic empty;
     logic [31:0] header;
     logic [63:0] latch;
-    ts_fifo #(.NCH(2), .FIFO_AW(1)) dut (
+    ts_fifo #(.NCH(2), .FIFO_AW(1), .BIN_W(BIN_W)) dut (
         .clk_s(clk), .rst_s_n(rst_n), .clear, .clk_busy(busy), .resync(sync),
         .rd_evt(pop), .req_s(req), .edg_f(falling), .miss, .ts_f(data),
         .ack_s(ack), .missed, .level, .empty, .evt(header), .evt_ts(latch));
 
+    localparam logic [31:0] FORMAT_MASK = {16'hbffe, {(16-BIN_W){1'b1}}, {BIN_W{1'b0}}};
     logic [95:0] q0, q1;
     logic [1:0] size, accepted = 0;
     logic [7:0] total [2];
     logic [63:0] saved;
-    logic started = 0;
     wire [1:0] pending = req ^ accepted;
     wire ch = !pending[0];
     wire put = !busy && |pending && size < 2;
     wire get = pop && size != 0;
     wire [95:0] record_in = {1'b1, falling[ch], 13'd0, ch,
-                             14'd0, data[ch][65:64], data[ch][63:0]};
+                             {(16-BIN_W){1'b0}}, data[ch]};
 
     always_ff @(posedge clk) begin
         // At power-up req_s starts at zero. Later resets can interrupt any transfer.
@@ -63,10 +94,11 @@ module event_fv (
             Missed: assert (missed[0] == total[0] && missed[1] == total[1]);
             // Strengthen induction with the complete unread contents.
             if (size != 0) First: assert (dut.head ==
-                {q0[80], q0[94], q0[65:64], q0[63:0]});
+                {q0[80], q0[94], q0[64+BIN_W-1:0]});
             if (size == 2) Second: assert (dut.fifo_mem[!dut.rp[0]] ==
-                {q1[80], q1[94], q1[65:64], q1[63:0]});
-            if (size == 2) Format: assert ((q1[95:64] & 32'hbffe_fffc) == 32'h8000_0000);
+                {q1[80], q1[94], q1[64+BIN_W-1:0]});
+            if (size == 2) Format: assert ((q1[95:64] & FORMAT_MASK) == 32'h8000_0000);
+            C_high_bin: cover (rst_n && get && header[BIN_W-1]);
             C_empty: cover (rst_n && pop && !get && put);
             C_replace: cover (rst_n && get && put && saved != q0[63:0]);
             C_full: cover (rst_n && size == 2 && pop && |pending);

@@ -40,6 +40,13 @@ module tb_ts;
     logic [NCH-1:0] tin = 0;
     logic        irq, pout;
 
+    wire [NCH-1:0] sample_data, hit, direction;
+    wire [63:0] cnt_f, tick [NCH];
+    wire [1:0] bin [NCH];
+    ts_fourphase #(.NCH(NCH), .CAP_B(CAP_B)) sampler (
+        .clk_f, .clk_f90, .clk_a0(clk_f), .clk_a90(clk_f90),
+        .sample_in(sample_data), .cnt_f, .hit, .falling(direction), .tick, .bin);
+
 `ifdef WITH_BRIDGE
     // The design's path: the bench drives the slave side of Platform Designer's generated
     // ts_bridge (an altera_avalon_mm_bridge, as fpga/tcl/ts_fabric.tcl makes it), whose
@@ -57,21 +64,23 @@ module tb_ts;
         .m0_readdatavalid(m_readdatavalid), .m0_burstcount(), .m0_writedata(m_writedata),
         .m0_address(m_address), .m0_write(m_write), .m0_read(m_read),
         .m0_byteenable(m_byteenable), .m0_debugaccess());
-    ts #(.NCH(NCH), .INTERNAL(INTERNAL), .CAP_B(CAP_B), .HAS_PEROUT(1'b1)) dut (
+    ts #(.NCH(NCH), .INTERNAL(INTERNAL), .HAS_PEROUT(1'b1)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(m_address), .avs_read(m_read), .avs_write(m_write),
         .avs_writedata(m_writedata), .avs_byteenable(m_byteenable), .avs_readdata(m_readdata),
         .avs_readdatavalid(m_readdatavalid), .avs_waitrequest(m_waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
+        .clk_f, .cnt_f, .sample_data, .hit, .falling(direction), .tick, .bin,
+        .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 `else
-    ts #(.NCH(NCH), .INTERNAL(INTERNAL), .CAP_B(CAP_B), .HAS_PEROUT(1'b1)) dut (
+    ts #(.NCH(NCH), .INTERNAL(INTERNAL), .HAS_PEROUT(1'b1)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
+        .clk_f, .cnt_f, .sample_data, .hit, .falling(direction), .tick, .bin,
+        .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 `endif
@@ -469,11 +478,22 @@ module tb_ts;
         if (!irq) fail("no interrupt after IRQ_CTRL = 1 with a full FIFO");
         // Phase 3: read again.
         repeat (200) begin drain(); #1_000_000; end
-        // Stop the edges, let the last ones through, and read everything.
+        // Let every generator exit, drain pending records and freeze
+        // the expected miss totals before the final pulse.
         stop_edges = 1;
-        #4_000_000;
+        #8_000_000;
         drain();
         read_missed(nmiss);
+        // check_event infers misses from gaps before a received event.
+        // A last, short random pulse can itself lose its falling edge.
+        // End each stream with a pulse that must get through both ways
+        // where enabled, so even a trailing gap is checked against MISSED.
+        @(posedge clk_f); #1;
+        for (int i = 0; i <= 16; i++) drive(i, 1);
+        #1_000_000;
+        for (int i = 0; i <= 16; i++) drive(i, 0);
+        #1_000_000;
+        drain();
         for (int i = 0; i < NCH; i++) begin
             if (qsize(i) != 0) fail($sformatf("ch%0d: %0d edges never arrived", i, qsize(i)));
             if (skipped[i] % 256 != nmiss[i])

@@ -1,0 +1,92 @@
+# Replacing the timestamp sampler
+
+[`ts`](fpga/src/ts.sv) owns the counter, calibration input switch,
+capture, registers and output. [`ts_fourphase`](fpga/src/ts_fourphase.sv)
+owns the input registers, phase alignment and decoder. The two are
+connected in [the board wiring](fpga/ext/logic.svh). Neither instantiates
+the other. A sampler may have its own clocks and placement parameters.
+
+## Signals at the boundary
+
+The core and sampler share `clk_f` and the same channel numbering.
+The core supplies the following two signals.
+
+| Core output | Meaning |
+|---|---|
+| `sample_data[i]` | Asynchronous input after the calibration switch, wired to `sample_in[i]` |
+| `cnt_f[63:0]` | Free-running tick, modulo 2⁶⁴. The edge loading t starts tick t |
+
+The core consumes these sampler outputs on each rising edge of `clk_f`.
+
+| Sampler output | Meaning |
+|---|---|
+| `hit[i]` | One resolved edge on channel i. Consecutive high cycles mean consecutive events |
+| `falling[i]` | 1 for falling, 0 for rising |
+| `tick[i][63:0]` | The tick containing the edge, corrected for sampler latency |
+| `bin[i]` | The interval within that tick, in increasing time order from 0 to BINS − 1 |
+
+Only `hit` matters on a cycle without an event. There is no backpressure.
+Emit each resolved edge once, in order within its channel, at most one per
+channel per cycle. Emit both directions regardless of enables, dividers
+and FIFO space. Capture handles those decisions and accounts for misses.
+Calibration counts rising hits using exactly the same tick subdivision.
+
+The core takes one build-time `BINS` for all channels. It uses
+`max(1, ceil(log₂ BINS))` bits internally and zero-extends the bin in EVT.
+The [register interface](interface.md) allows 1 to 65,535 bins and
+different counts per channel. The current driver accepts up to 128.
+The core has one histogram counter per bin, so resource use and timing
+can limit a build well before the field width does.
+
+## Trying a different sampler
+
+1. Implement the outputs above. Define the minimum resolvable pulse and
+   spacing, what ambiguous samples mean, and when the pipeline has filled.
+   For a carry chain, translate raw taps and any bubbles to ordered bins.
+   A new sampler may use a different latency. Take the tick from the
+   corresponding counter history and account for the boundary between ticks.
+   For example, with eight phases the interval ending at phase 0 of tick 101
+   has tick 100 and bin 7. This also applies at counter wrap.
+2. In `fpga/ext/logic.svh`, replace `u_sampler` and set `TS_BINS` to match.
+   Connect any extra clocks there. Update the source list, PLL configuration,
+   placement, sampler timing constraints and post-fit checks for that hardware.
+   Preserve the shared input path from the calibration switch.
+3. Check the sampler against independent reference samples, including both
+   polarities, tick boundaries, counter wrap and channel mapping.
+   [decode_fv.sv](fpga/formal/decode_fv.sv) does this for the four-phase
+   sampler with two placement groups. Its proof compiles no core RTL.
+   [FourPhase.lean](fpga/lean/TsSpec/FourPhase.lean) shows how a sampler
+   proof uses the common [event_timestamp theorem](fpga/lean/TsSpec/Timestamp.lean).
+4. Check the integrated design at the chosen frequency, including simulation,
+   a clean fit, timing, placement and calibration. Adapt the physical stimulus
+   and expected sampling instants in the integration benches for a new sampler.
+   A proof over resolved inputs cannot establish physical resolution.
+
+## What can be reused
+
+The following checks compile without a sampler. A change confined to the
+sampler leaves their logic and assumptions intact.
+
+| Check | Scope |
+|---|---|
+| `event.sby` | Fast-side capture and held payload on an undivided channel, and separately a two-channel FIFO. All 1–16 bit bin widths, arbitrary data |
+| `ts10m.sby` | Event handshakes, accounting and divider with arbitrary hits, plus snapshot and switch checks |
+| `cal.sby`, `pout.sby` | Calibration control and periodic output with arbitrary sampler events |
+| `fpga/sim/run-bins.sh` | Register discovery, both edge directions, tick and bin readout, and distinct histogram counts for 1, 5, 8 and 128 bins |
+| Lean `event_timestamp` | A valid event at the queue head through a healthy read to a representable calibrated timestamp, for any advertised bin count |
+
+For a new bin count, include it in `tb_bins.sv` and check the resource
+cost and paths of the wider capture, FIFO and histogram. The control
+proofs use reduced configurations. See [the verification guide](build.md#formal-verification)
+for their assumptions.
+
+A change of frequency or latency needs a separate review of physical
+bounds. The calibration switch has 16 system clocks at each end of a burst
+for settling and pipeline delay. The 19-bit histogram counters must hold
+the maximum number of rising hits during 65,536 system clocks. The
+four-bit Gray counters require fewer than 16 misses between successive
+synchronised observations and a skew constraint below one fast period.
+The current 2.4 ns constraint is for 400 MHz. A faster clock requires
+revisiting that constraint and its post-fit check. Update `FREQ_HZ` when
+changing the counter frequency. Increasing only the bin count leaves
+the tick, snapshot, timestamp hub and output units unchanged.

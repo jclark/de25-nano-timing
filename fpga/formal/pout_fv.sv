@@ -48,9 +48,12 @@
 // empty; PEND set again by a pulse counted on the clock that clears it; the interrupt from
 // the FIFO alone.
 module pout_fv (
+    // Independent of sampler implementation, latency and input spacing.
+    input logic [0:0] hit, falling,
+    input logic [63:0] tick [1],
+    input logic [1:0] bin [1],
     input logic        step_s, step_f,    // the clocks' enables
     input logic        lock,              // the PLL's locked signal
-    input logic        tin,               // the channel's input
     input logic        m_go, m_wr,        // the bus master's choices
     input logic [2:0]  m_reg,
     input logic [31:0] m_data,
@@ -87,8 +90,9 @@ module pout_fv (
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(lock),
-        .tin(tin), .cnt_out(), .pout(pout), .irq(irq),
+        .clk_f(clk_f), .cnt_f(), .sample_data(), .hit, .falling, .tick, .bin,
+        .pll_locked(lock),
+        .tin('0), .cnt_out(), .pout(pout), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(c_done), .clk_cur(3'd0),
         .clk_fail(1'b0), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1));
 

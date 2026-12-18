@@ -18,7 +18,7 @@ set_false_path -to   [get_registers {*u_ts|u_capture|en_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|u_capture|fall_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|u_capture|ack_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|u_snapshot|snap_m1}]
-set_false_path -to   [get_registers {*u_ts|*u_cap_*|r*}]
+set_false_path -to   [get_registers {*u_sampler|*u_cap_*|r*}]
 set_false_path -to   [get_registers {*u_ts|u_capture|req_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|u_capture|miss_m1*}]
 # One Gray bit can change per fast edge. Keep all bit delays within

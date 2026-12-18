@@ -18,24 +18,29 @@
 // may read or write any of the registers below at any time, holding a transfer while
 // waitrequest is high.
 //
-// Properties (bmc task):
+// Event properties (prove task):
 //  R1 Each channel's timestamp handshake (req_f -> req_m1 -> req_s -> ack_s -> ack_m1 ->
-//     ack_f) has at most one change in flight; so has the snapshot handshake.
+//     ack_f) has at most one change in flight. The bmc task checks the snapshot handshake.
 //  R2 Conservation, per channel (mod 16): captures - acknowledgements = 1 while one is in
 //     flight, else 0; every acknowledgement is an event taken into the FIFO or a drop at a
 //     resync, which is counted as missed.
+// Snapshot and status properties (bmc task):
 //  F1 A NOW_LO read that completes returns zero (and NOW_HI too) with NOW_FAILED, or a snapshot of the
 //     counter taken between the read's start and its end.
 //  F2 A NOW_LO read never waits more than NOW_TO + 2 system clocks.
 //  S1 A STATUS read that shows no switch under way shows the last switch's reference and
 //     failure, as the controller set them.
+// Divider property (prove task):
 //  D1 A divided channel (channel 1), enabled with a divider N - 1 that does not change while
 //     it is enabled, captures exactly the edges 1, 1+N, 1+2N, ... after it is enabled.
 module ts10m_fv (
+    // Independent of sampler implementation, latency and input spacing.
+    input logic [1:0] hit, falling,
+    input logic [63:0] tick [2],
+    input logic [1:0] bin [2],
     input logic       step_s, step_f,     // the clocks' enables
     input logic       garble,             // the counter clock runs on while the PLL is in reset
     input logic       sysrst,             // a system reset now
-    input logic [1:0] tin,                // the inputs: anything
     // the bus master's choices
     input logic       m_go, m_wr,
     input logic [3:0] m_reg,
@@ -105,8 +110,9 @@ module ts10m_fv (
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(!c_rst_eff),
-        .tin(tin), .cnt_out(), .irq(irq),
+        .clk_f(clk_f), .cnt_f(), .sample_data(), .hit, .falling, .tick, .bin,
+        .pll_locked(!c_rst_eff),
+        .tin('0), .cnt_out(), .pout(), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(x_done), .clk_cur(x_cur),
         .clk_fail(x_fail), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1));
 
@@ -190,18 +196,29 @@ module ts10m_fv (
     end
 
     // ------------------------------------------------------------ D1: the divider
-    logic [5:0]       edges = '0;          // channel 1's edges seen since it was enabled
-    logic [DIV_W-1:0] n1 = '0;             // its divider when enabled
-    logic             en1_d = 1'b0, d1_off = 1'b0;   // d1_off: the divider changed meanwhile
-    wire edge1 = dut.u_decode.v2[1][3] && !dut.u_decode.last_f[1];
+    // Count up modulo N independently of the production down-counter.
+    // Only ENABLE is writable in this harness, so all selected edges rise.
+    logic [DIV_W-1:0] position = '0, n1 = '0;
+    logic en1_d = 0, changed = 0, saw_edge = 0;
+    wire edge1 = hit[1] && !falling[1];
+    wire enabled = dut.u_capture.en_f[1];
+    wire same_div = !en1_d || (!changed && dut.div_s[1] == n1);
     always_ff @(posedge clk_f) begin
-        en1_d <= dut.u_capture.en_f[1];
-        if (dut.u_capture.en_f[1] && !en1_d) begin n1 <= dut.div_s[1]; d1_off <= 1'b0; end
-        else if (dut.div_s[1] != n1) d1_off <= 1'b1;
-        if (!dut.u_capture.en_f[1]) edges <= '0;
-        else if (edge1 && edges != 6'h3f) edges <= edges + 1'b1;
-        if (dut.u_capture.en_f[1] && en1_d && edge1 && !d1_off && edges != 6'h3f && dut.div_s[1] == n1)
-            D1_div: assert ((dut.u_capture.pre_f[1] == '0) == (edges % (6'(n1) + 6'd1) == '0));
+        en1_d <= enabled;
+        if (!enabled) begin
+            position <= '0;
+            changed <= 0;
+            saw_edge <= 0;
+        end else begin
+            if (!en1_d) n1 <= dut.div_s[1];
+            else if (dut.div_s[1] != n1) changed <= 1;
+            if (edge1) begin
+                if (same_div)
+                    D1_div: assert ((dut.u_capture.pre_f[1] == '0) == (position == '0));
+                position <= position == dut.div_s[1] ? '0 : position + 1'b1;
+                saw_edge <= 1;
+            end
+        end
     end
 
     // ------------------------------------------------------------ covers
@@ -225,5 +242,5 @@ module ts10m_fv (
         C_reset_snap:  cover (reset_with_snap && now_ret && readdatavalid && !timed_out);
     end
     always_ff @(posedge clk_f)
-        C_div_second:  cover (dut.u_capture.en_f[1] && edge1 && dut.u_capture.pre_f[1] == '0 && edges != '0 && n1 == 3'd1);
+        C_div_second:  cover (enabled && edge1 && saw_edge && same_div && position == '0 && n1 == 3'd1);
 endmodule

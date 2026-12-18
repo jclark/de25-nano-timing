@@ -1,15 +1,15 @@
 // Select edges and hold each record unchanged until its request has
 // been acknowledged. The two sides of a toggle must survive bus reset.
 module ts_capture #(
-    parameter int NCH = 1, DIV_W = 24,
+    parameter int NCH = 1, DIV_W = 24, BIN_W = 2,
     parameter logic [NCH-1:0] PRE = '0
 ) (
     input logic clk_f, clk_s, rst_s_n,
     input logic [NCH-1:0] en_s, fall_s, ack_s, hit, falling,
     input logic [DIV_W-1:0] div_s [NCH],
     input logic [63:0] tick [NCH],
-    input logic [1:0] bin [NCH],
-    output logic [65:0] ts_f [NCH],
+    input logic [BIN_W-1:0] bin [NCH],
+    output logic [64+BIN_W-1:0] ts_f [NCH],
     output logic [NCH-1:0] edg_f, req_s, idle,
     output logic [3:0] miss [NCH]
 );

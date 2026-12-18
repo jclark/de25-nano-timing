@@ -14,7 +14,7 @@ smtbmc bitwuzla
 
 [script]
 plugin -i slang
-read_slang --top cal_fv cal_fv.sv ts.sv ts_decode.sv ts_capture.sv ts_fifo.sv ts_snapshot.sv ts_cal.sv ts_perout.sv
+read_slang --top cal_fv cal_fv.sv ts.sv ts_capture.sv ts_fifo.sv ts_snapshot.sv ts_cal.sv ts_perout.sv
 prep -top cal_fv
 flatten
 select -assert-count 1 w:dut.u_cal.cal_ack_s
@@ -24,7 +24,6 @@ opt_clean
 [files]
 cal_fv.sv
 ../src/ts.sv
-../src/ts_decode.sv
 ../src/ts_capture.sv
 ../src/ts_fifo.sv
 ../src/ts_snapshot.sv

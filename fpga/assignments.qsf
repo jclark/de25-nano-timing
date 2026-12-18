@@ -158,14 +158,15 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to jp2_34_uart3_rx
 # 10 MHz pins).
 # A LAB takes at most 20 of these registers (10 channels on one sampler clock): each group
 # (JP1's 11 channels, JP2's 10) has four LABs, two rows.
-set_instance_assignment -name PLACE_REGION "X119 Y49 X120 Y50" -to "u_ts|u_cap_a"
-set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|u_cap_a"
-set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|u_cap_a"
-set_instance_assignment -name PLACE_REGION "X119 Y8 X120 Y9" -to "u_ts|g_b.u_cap_b"
-set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_ts|g_b.u_cap_b"
-set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_ts|g_b.u_cap_b"
+set_instance_assignment -name PLACE_REGION "X119 Y49 X120 Y50" -to "u_sampler|u_cap_a"
+set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_sampler|u_cap_a"
+set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_sampler|u_cap_a"
+set_instance_assignment -name PLACE_REGION "X119 Y8 X120 Y9" -to "u_sampler|g_b.u_cap_b"
+set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_sampler|g_b.u_cap_b"
+set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_sampler|g_b.u_cap_b"
 set_global_assignment -name VERILOG_MACRO "MCTC_RING=1"
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_decode.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/ts_fourphase.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_capture.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_fifo.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_snapshot.sv

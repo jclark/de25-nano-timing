@@ -46,6 +46,7 @@ This is a working prototype, not a release.
 - [install.md](install.md): installing the packages on a board running de25-nano-debian and using the clock
 - [build.md](build.md): building the FPGA core image and kernel module from source
 - [how-it-works.md](how-it-works.md): hardware architecture, register map, cross-timestamping and accuracy limits
+- [sampler.md](sampler.md): sampler signals and verification for resolution experiments
 - [NOTES.md](NOTES.md): design notes and rationale
 
 ## Repository layout
@@ -53,7 +54,8 @@ This is a working prototype, not a release.
 | Path | Description |
 |---|---|
 | `fpga/` | FPGA design directory, built through de25-nano-debian's hooks for derived designs |
-| `fpga/src/ts.sv` | Counter, four-phase samplers, registers and connections to the `ts_*.sv` modules |
+| `fpga/src/ts.sv` | Counter, calibration switch, registers and connections to the core modules |
+| `fpga/src/ts_fourphase.sv`, `fpga/src/ts_decode.sv` | Four-phase sampler and decoder |
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
 | `fpga/sim/` | Verilator simulation testbenches |
 | `fpga/formal/` | SymbiYosys formal verification harnesses |

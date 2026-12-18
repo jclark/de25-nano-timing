@@ -73,8 +73,9 @@ Bump it whenever a changed core image leaves the build machine.
 | Path | Role |
 |---|---|
 | `fpga/core.conf` | Core name (`timing`) |
-| `fpga/src/ts.sv` | Bus, counter, calibration input switch, ring oscillator and placement-sensitive samplers |
-| `fpga/src/ts_decode.sv`, `ts_capture.sv`, `ts_fifo.sv` | Sample alignment, tick and bin, held transfers, missed counts and queue |
+| `fpga/src/ts.sv` | Bus, counter, calibration input switch and ring oscillator |
+| `fpga/src/ts_fourphase.sv`, `ts_decode.sv` | Four-phase sampling, channel grouping, sample alignment and latency-corrected tick and bin |
+| `fpga/src/ts_capture.sv`, `ts_fifo.sv` | Held transfers, missed counts and queue |
 | `fpga/src/ts_snapshot.sv`, `ts_cal.sv`, `ts_perout.sv` | Snapshot, calibration and output handshakes |
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
 | `fpga/ext/ports.svh`, `fpga/ext/logic.svh`, `fpga/ext/connections.svh` | Additions to the base top-level module via its three hooks |
@@ -87,8 +88,17 @@ Bump it whenever a changed core image leaves the build machine.
 
 ### Simulation
 
-Two Verilator 5 testbenches run without Quartus or a board.
-Both exit non-zero on failure.
+Three Verilator 5 testbenches run without Quartus or a board.
+All exit non-zero on failure.
+
+To test the core with synthetic [sampler events](sampler.md), run
+
+```
+fpga/sim/run-bins.sh
+```
+
+This checks CHINFO, both edge directions, all bins and the histogram
+through the register bus with 1, 5, 8 and 128 bins. It compiles no sampler RTL.
 
 To test the timestamper and periodic output (`ts.sv`):
 
@@ -124,9 +134,11 @@ for job in decode event cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; do
 ```
 
 - `decode.sby` proves the alignment of the production samplers and decoder against serial samples by induction.
-  It assumes ideal quarter-cycle clocks and arbitrary resolved input values.
+  It assumes ideal quarter-cycle clocks and independent resolved inputs on four channels split between both placement groups.
   Once the pipeline fills, a window with at most one transition gives the correct hit, direction, tick and bin, including the borrow at counter wrap.
-- `event.sby` proves the production FIFO against a separate shift queue by induction with two channels and depth two.
+- `event.sby` runs induction and cover tasks for each bin width from 1 to 16 bits.
+  It checks selection, held data and misses for one undivided channel with arbitrary events and acknowledgements.
+  It separately proves the production FIFO against a shift queue with two channels and depth two.
   It checks header, latch, occupancy, acknowledgements and missed counts. A reset can occur during service.
   Covers include pop and insertion on one clock, full and empty reads, CLEAR and reset.
 - `cal.sby` proves by induction that bin calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
@@ -135,7 +147,8 @@ for job in decode event cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; do
 - `tsclk.sby` proves clock controller properties by unbounded k-induction: the PLL reference mux changes only while the PLL is held in reset (with the required wait before and after), `ts_done` toggles once per request, a successful switch ends on the requested reference with a settled PLL lock, a failed switch stays on the previous reference or falls back to reference 0, the PLL input always matches the mux selection (with reference 0 from the divide-by-5 counter), and a steady input is reported not present.
   Its `bmc` task bounds how long a switch can take, and its `cover` task shows every outcome can happen.
 - `ts10m.sby` checks the timestamper across independent clocks, with the counter clock stopped or running during switches and a system reset at any cycle.
-  It checks the handshakes, event conservation, `NOW_LO`, `STATUS` and the dividers.
+  The `prove` task uses ABC PDR to check the event handshakes, conservation and a rising-edge divider with arbitrary sampler events.
+  The `bmc` task checks the snapshot handshake, `NOW_LO` and `STATUS` for 50 steps.
 - `pout.sby` checks the periodic output across independent clocks, with PLL lock free to drop on any cycle.
   It checks that a pulse rises only on the clock edge that loads the target into the counter (once per arming), falls at `target + width` and cannot stay high, stays low when disabled or unlocked, and leaves the counter side disarmed with every pulse counted once `ARM` and `BUSY` are clear (which is what the driver relies on when cancelling an edge).
   Its `cover` task shows a full pulse, two consecutive pulses, cancellation and other cases can happen.
@@ -159,7 +172,8 @@ It fails on any error, warning or unfinished proof.
 - `TsSpec/Event.lean` proves FIFO order and progress given continued service without CLEAR or reset. `TsSpec/Registers.lean` checks the [0.1 offsets](interface.md#access-and-discovery) and proves the packed header round trip.
 - `TsSpec/Protocol.lean` proves that a locked EVT, LO, HI, STATUS transaction returns the head intact or rejects the read. It permits arbitrary insertions between words and requires sticky RESET through the final check. CLEAR is excluded by the reader lock. Its separate recovery rule shows what survives CLEAR.
 - `TsSpec/Accounting.lean` proves that selected edges equal pending plus queued plus popped plus missed events for any sequence of actions. CLEAR starts a new interval with the held requests. This is a count invariant. Given space and a grant, continued service retrieves the held event after its predecessors. The byte difference gives an exact count with reliable transfer, fewer than 256 misses and no counter reset.
-- `TsSpec/Timestamp.lean` connects a resolved edge (samples inverted for a fall) to the calibrated Q32 time returned for its tick and bin. It assumes the aligned counter history, delivery to the head, exclusive reading, good status and a representable time. It proves the residual range and exact reconstruction after rounding, and continuity at a rate change.
+- `TsSpec/Timestamp.lean` proves exact reconstruction of calibrated Q32 time from the rounded time and residual for any valid event. It assumes delivery to the head, exclusive reading, good status and a representable time. It also proves the residual range and continuity at a rate change.
+- `TsSpec/FourPhase.lean` connects the resolved edge to that theorem using the four-phase sampler, aligned counter history and inverted samples for a fall.
 - `TsSpec/Window.lean` proves the frequency window for 10 MHz presence.
 - `TsSpec/Target.lean` proves nearest-tick rounding with a fractional anchor, monotonicity and separation of targets at least a tick apart.
 

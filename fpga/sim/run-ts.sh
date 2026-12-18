@@ -6,7 +6,8 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
-verilator --lint-only -Wall ../src/ts.sv ../src/ts_*.sv
+verilator --lint-only -Wall --top-module ts_fourphase -GNCH=21 "-GCAP_B=32'h000c_ff00" ../src/ts_fourphase.sv ../src/ts_decode.sv
+verilator --lint-only -Wall --top-module ts ../src/ts.sv ../src/ts_*.sv
 extra=
 if [ -n "${BRIDGE:-}" ]; then
     extra="-DWITH_BRIDGE $BRIDGE/sim/ts_bridge.v $(ls "$BRIDGE"/altera_avalon_mm_bridge_*/sim/*.v)"

@@ -38,7 +38,7 @@ CLOCKS = {
 }
 # What names this design's logic (in the fitter's ignored assignments), and its constraint
 # files (the Design Assistant gives each ignored constraint's file).
-OURS = re.compile(r'u_ts\||u_tsclk|ts_pll|u_uart[123]')
+OURS = re.compile(r'u_ts\||u_sampler\||u_tsclk|ts_pll|u_uart[123]')
 OUR_SDC = set(os.listdir(os.path.join(HERE, 'constraints')))
 # Ignored or overridden, and expected: (pattern, why).
 KNOWN_IGNORED = [

@@ -1,34 +1,43 @@
-# Formal checks of src/ts.sv's 10 MHz parts (harness ts10m_fv.sv): multiclock, bounded.
+# Formal checks of src/ts.sv's 10 MHz parts (harness ts10m_fv.sv): multiclock.
 # Run: sby -f ts10m.sby
-#   bmc:   the properties hold on every run of DEPTH global clock steps
+#   prove: event transfers, conservation and divider for arbitrary sampler events
+#   bmc:   snapshot and clock status on every run of DEPTH global clock steps
 #   cover: the switch (failed and successful), an event after it, a divided timestamp
 [tasks]
 bmc
+prove
 cover
 
 [options]
 multiclock on
+prove: mode prove
 bmc: mode bmc
 bmc: depth 50
 cover: mode cover
 cover: depth 70
 
 [engines]
+prove: abc pdr
 bmc: abc bmc3
 cover: smtbmc bitwuzla
 
 [script]
 plugin -i slang
 read_verilog -formal fv_step.v
-read_slang --top ts10m_fv ts10m_fv.sv ts.sv ts_decode.sv ts_capture.sv ts_fifo.sv ts_snapshot.sv ts_cal.sv ts_perout.sv
+read_slang --top ts10m_fv ts10m_fv.sv ts.sv ts_capture.sv ts_fifo.sv ts_snapshot.sv ts_cal.sv ts_perout.sv
 prep -top ts10m_fv
 flatten
+# Partition assertions only. Preserve the controller and bus assumptions.
+select -set events c:*.R1_evt c:*.R2_inflight c:D1_div
+select -assert-count 5 @events
+prove: chformal -assert -remove @events %n
+bmc: chformal -assert -remove @events
+opt_clean
 
 [files]
 ts10m_fv.sv
 fv_step.v
 ../src/ts.sv
-../src/ts_decode.sv
 ../src/ts_capture.sv
 ../src/ts_fifo.sv
 ../src/ts_snapshot.sv

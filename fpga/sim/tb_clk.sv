@@ -99,13 +99,21 @@ module tb_clk;
     logic        readdatavalid, waitrequest, irq;
     logic [NCH-1:0] tin;
     assign tin = {refs[1], refs[0], 1'b0};
+    wire [NCH-1:0] sample_data, hit, direction;
+    wire [63:0] cnt_f, tick [NCH];
+    wire [1:0] bin [NCH];
+    ts_fourphase #(.NCH(NCH)) sampler (
+        .clk_f, .clk_f90, .clk_a0(clk_f), .clk_a90(clk_f90),
+        .sample_in(sample_data), .cnt_f, .hit, .falling(direction), .tick, .bin);
+
     ts #(.NCH(NCH), .INTERNAL(32'd0), .NREF(4), .REF_INFO(32'h9453_9251),
          .PRESCALE(32'h6)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(ts_lk),
+        .clk_f, .cnt_f, .sample_data, .hit, .falling(direction), .tick, .bin,
+        .pll_locked(ts_lk),
         .tin(tin), .cnt_out(), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(clk_done), .clk_cur(ts_cur),
         .clk_fail(clk_fail), .clk_lost(clk_lost), .ref_ok({3'd0, ref_ok}), .ref_valid(ref_valid));

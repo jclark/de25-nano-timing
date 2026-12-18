@@ -5,6 +5,10 @@
 // Verilator exercises full bursts. Covers here reach the counting window,
 // a competing enable, a refused start and aborts by reset and loss of lock.
 module cal_fv (
+    // Independent of sampler implementation, latency and input spacing.
+    input logic [1:0] hit, falling,
+    input logic [63:0] tick [2],
+    input logic [1:0] bin [2],
     input logic clk, rst_n, lock, clk_done, wr,
     input logic [7:0] addr,
     input logic [31:0] data,
@@ -14,7 +18,8 @@ module cal_fv (
         .clk_s(clk), .rst_s_n(rst_n), .avs_address(addr), .avs_read(1'b0),
         .avs_write(wr), .avs_writedata(data), .avs_byteenable(be),
         .avs_readdata(), .avs_readdatavalid(), .avs_waitrequest(),
-        .clk_f(clk), .clk_f90(clk), .clk_a0(clk), .clk_a90(clk), .pll_locked(lock),
+        .clk_f(clk), .cnt_f(), .sample_data(), .hit, .falling, .tick, .bin,
+        .pll_locked(lock),
         .tin(2'd0), .cnt_out(), .pout(), .irq(), .clk_sel(), .clk_req(),
         .clk_done(clk_done), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));

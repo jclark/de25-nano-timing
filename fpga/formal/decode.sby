@@ -15,12 +15,12 @@ smtbmc bitwuzla
 [script]
 plugin -i slang
 read_verilog -formal fv_step.v
-read_slang --top decode_fv decode_fv.sv ts.sv ts_decode.sv
+read_slang --top decode_fv decode_fv.sv ts_fourphase.sv ts_decode.sv
 prep -top decode_fv
 flatten
 
 [files]
 decode_fv.sv
 fv_step.v
-../src/ts.sv
+../src/ts_fourphase.sv
 ../src/ts_decode.sv

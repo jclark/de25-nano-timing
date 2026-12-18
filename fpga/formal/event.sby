@@ -1,6 +1,10 @@
 [tasks]
-prove
-cover
+# All storage widths possible with the 16-bit EVT bin field.
+--pycode-begin--
+for width in range(1, 17):
+    for mode in ("prove", "cover"):
+        output(f"{mode}_{width} {mode}")
+--pycode-end--
 
 [options]
 prove: mode prove
@@ -13,10 +17,14 @@ smtbmc bitwuzla
 
 [script]
 plugin -i slang
-read_slang --top event_fv event_fv.sv ts_fifo.sv
+--pycode-begin--
+width = int(task.split("_")[1]) if task else 2
+output(f"read_slang --top event_fv -G BIN_W={width} event_fv.sv ts_fifo.sv ts_capture.sv")
+--pycode-end--
 prep -top event_fv
 flatten
 
 [files]
 event_fv.sv
 ../src/ts_fifo.sv
+../src/ts_capture.sv

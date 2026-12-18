@@ -133,8 +133,8 @@ the new snapshot within one counter epoch.
 
 * **Sampler.** In the four-phase design `ts_capv` samples the input.
   After alignment, a change from `last_f` to `v2[i][3]` selects an edge.
-  `quarter` counts zeros for a rise and ones for a fall. Keep the input
-  switch, placement-sensitive registers and phase alignment together.
+  `quarter` counts zeros for a rise and ones for a fall. The [sampler](../sampler.md)
+  receives the switched input and owns placement and phase alignment.
   Associate the sample group with its original period and apply the
   borrow above in hardware. A shared pair of delayed counter values
   for `p` and `p − 1` avoids a subtractor per channel. The sampler

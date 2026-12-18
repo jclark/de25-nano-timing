@@ -1,14 +1,15 @@
 // One system-clock timed burst. Use the same decoded transitions as
 // normal capture, before edge selection and division.
-module ts_cal #(parameter int NCH = 1, STEPS = 4) (
+module ts_cal #(parameter int NCH = 1, BINS = 4,
+                localparam int BIN_W = BINS > 1 ? $clog2(BINS) : 1) (
     input logic clk_s, clk_f, rst_s_n, clk_busy, locked, start,
     input logic [4:0] cal_wch,
     input logic [NCH-1:0] idle, hit, falling,
-    input logic [1:0] bin [NCH],
+    input logic [BIN_W-1:0] bin [NCH],
     output logic [NCH-1:0] cal_mux_s, cal_mask,
     output logic cal_run_s, cal_busy, cal_done,
     output logic [4:0] cal_ch,
-    output logic [18:0] cal_count [STEPS]
+    output logic [18:0] cal_count [BINS]
 );
     initial begin
         cal_mux_s = '0; cal_mask = '0; cal_ch = '0;
@@ -20,19 +21,19 @@ module ts_cal #(parameter int NCH = 1, STEPS = 4) (
     // falling edge freezes the counts until the next burst.
     logic [NCH-1:0] cal_sel_m1 = '0, cal_sel_f = '0;
     logic cal_gate_s = 1'b0, cal_gate_m1 = 1'b0, cal_gate_f = 1'b0, cal_ack_f = 1'b0;
-    logic [NCH-1:0] cal_hit [STEPS];
-    logic [STEPS-1:0] cal_inc;
-    logic [18:0] cal_count_f [STEPS];
+    logic [NCH-1:0] cal_hit [BINS];
+    logic [BINS-1:0] cal_inc;
+    logic [18:0] cal_count_f [BINS];
     always_ff @(posedge clk_f) begin
         cal_sel_m1 <= cal_mux_s;
         cal_sel_f <= cal_sel_m1;
         cal_gate_m1 <= cal_gate_s;
         cal_gate_f <= cal_gate_m1;
         cal_ack_f <= cal_gate_f;
-        for (int k = 0; k < STEPS; k++) begin
+        for (int k = 0; k < BINS; k++) begin
             for (int i = 0; i < NCH; i++)
                 cal_hit[k][i] <= cal_sel_f[i] && hit[i] && !falling[i]
-                                  && bin[i] == 2'(k);
+                                  && bin[i] == BIN_W'(k);
             cal_inc[k] <= |cal_hit[k];
             if (cal_gate_f && !cal_ack_f)
                 cal_count_f[k] <= 19'(cal_inc[k]);
@@ -65,7 +66,7 @@ module ts_cal #(parameter int NCH = 1, STEPS = 4) (
                 cal_busy <= 1'b0;
                 cal_mask <= '0;
                 cal_done <= !cal_ack_s;
-                for (int k = 0; k < STEPS; k++) cal_count[k] <= cal_count_f[k];
+                for (int k = 0; k < BINS; k++) cal_count[k] <= cal_count_f[k];
             end
             if (clk_busy || !locked || (cal_time == 17'(CAL_CLOSE) && !cal_ack_s)) begin
                 cal_gate_s <= 1'b0;
@@ -93,7 +94,7 @@ module ts_cal #(parameter int NCH = 1, STEPS = 4) (
             cal_run_s <= 1'b0;
             cal_busy <= 1'b0;
             cal_done <= 1'b0;
-            for (int k = 0; k < STEPS; k++) cal_count[k] <= '0;
+            for (int k = 0; k < BINS; k++) cal_count[k] <= '0;
         end
     end
 endmodule

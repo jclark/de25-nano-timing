@@ -1,12 +1,12 @@
 // Arbitrate held records on clk_s. Return the old head on pop even
 // when accepting another record. CLEAR also discards that insertion.
 module ts_fifo #(
-    parameter int NCH = 1, FIFO_AW = 6
+    parameter int NCH = 1, FIFO_AW = 6, BIN_W = 2
 ) (
     input logic clk_s, rst_s_n, clear, clk_busy, resync, rd_evt,
     input logic [NCH-1:0] req_s, edg_f,
     input logic [3:0] miss [NCH],
-    input logic [65:0] ts_f [NCH],
+    input logic [64+BIN_W-1:0] ts_f [NCH],
     output logic [NCH-1:0] ack_s,
     output logic [7:0] missed [NCH],
     output logic [FIFO_AW:0] level,
@@ -16,9 +16,10 @@ module ts_fifo #(
 );
     initial ack_s = '0;
     localparam int CW = (NCH > 1) ? $clog2(NCH) : 1;
+    localparam int TW = 64 + BIN_W;
     // FIFO of {channel, edge, timestamp}.
     localparam int DEPTH = 1 << FIFO_AW;
-    logic [CW+66:0]    fifo_mem [DEPTH];
+    logic [CW+TW:0]    fifo_mem [DEPTH];
     logic [FIFO_AW:0]  wp, rp;
     assign level = wp - rp;
     wire               full  = level[FIFO_AW];
@@ -33,7 +34,7 @@ module ts_fifo #(
             if (req_s[i] != ack_s[i]) begin take = 1'b1; take_ch = CW'(i); end
     end
 
-    wire [CW+66:0] head = fifo_mem[rp[FIFO_AW-1:0]];
+    wire [CW+TW:0] head = fifo_mem[rp[FIFO_AW-1:0]];
     wire         take_ok = take && !full && !clk_busy;
     always_ff @(posedge clk_s) begin
         // Take one waiting timestamp per clock (ts_f and edg_f are stable: they are not
@@ -65,6 +66,6 @@ module ts_fifo #(
         end
     end
 
-    assign evt = empty ? 32'd0 : {1'b1, head[66], 6'd0, 8'(head[CW+66:67]),
-                                  14'd0, head[65:64]};
+    assign evt = empty ? 32'd0 : {1'b1, head[TW], 6'd0, 8'(head[CW+TW:TW+1]),
+                                  16'(head[TW-1:64])};
 endmodule

@@ -33,7 +33,7 @@ foreach_in_collection oc [get_available_operating_conditions] {
   report_max_skew -detail summary -stdout
   foreach c $chans {
     lassign $c ch p g i
-    if {$g eq "a"} { set reg "u_ts|u_cap_a|r%d\[$i\]" } else { set reg "u_ts|g_b.u_cap_b|r%d\[$i\]" }
+    if {$g eq "a"} { set reg "u_sampler|u_cap_a|r%d\[$i\]" } else { set reg "u_sampler|g_b.u_cap_b|r%d\[$i\]" }
     foreach k {0 1 2 3} {
       foreach t {setup hold} {
         report_timing -rise_from [get_ports $p] -to [get_registers [format $reg $k]] -$t -false_path \

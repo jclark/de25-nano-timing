@@ -55,8 +55,16 @@ tsclk #(.NREF(4)) u_tsclk (
     // Four bins per tick of the 400 MHz counter.
     assign jp1_gnd = '0;
     assign jp2_gnd = '0;
-    ts #(.NCH(21), .FREQ_HZ(400_000_000), .INTERNAL(32'h0010_0000),
-         .CAP_B(32'h000c_ff00),           // JP2's channels sampled apart: placement regions in assignments.qsf
+    localparam int TS_NCH = 21, TS_BINS = 4;
+    wire [TS_NCH-1:0] ts_sample, ts_hit, ts_falling;
+    wire [63:0] ts_tick [TS_NCH], ts_cnt_f;
+    wire [$clog2(TS_BINS)-1:0] ts_bin [TS_NCH];
+    ts_fourphase #(.NCH(TS_NCH), .CAP_B(32'h000c_ff00)) u_sampler (
+        .clk_f(ts_clk), .clk_f90(ts_clk90), .clk_a0(ts_sclk0), .clk_a90(ts_sclk90),
+        .sample_in(ts_sample), .cnt_f(ts_cnt_f), .hit(ts_hit), .falling(ts_falling),
+        .tick(ts_tick), .bin(ts_bin));
+
+    ts #(.NCH(TS_NCH), .BINS(TS_BINS), .FREQ_HZ(400_000_000), .INTERNAL(32'h0010_0000),
          .NREF(4), .REF_INFO(32'h9352_9150), // references 1-4: channels 16-19; external, oscillator, external, oscillator
          .PRESCALE(32'h000f_0000), .HAS_PEROUT(1'b1)) u_ts (
         .clk_s             (sys_clk_100),
@@ -70,9 +78,12 @@ tsclk #(.NREF(4)) u_tsclk (
         .avs_readdatavalid (ts_csr_readdatavalid),
         .avs_waitrequest   (ts_csr_waitrequest),
         .clk_f             (ts_clk),
-        .clk_f90           (ts_clk90),
-        .clk_a0            (ts_sclk0),
-        .clk_a90           (ts_sclk90),
+        .cnt_f             (ts_cnt_f),
+        .sample_data       (ts_sample),
+        .hit               (ts_hit),
+        .falling           (ts_falling),
+        .tick              (ts_tick),
+        .bin               (ts_bin),
         .pll_locked        (ts_pll_locked),
         .tin               ({jp1_6_ptp_pps,
                              jp2_3_10m, jp2_1_10m, jp1_3_10m, jp1_1_10m,

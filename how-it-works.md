@@ -35,7 +35,9 @@ The clock's time is kept in software as a counter value, the time at that counte
 Setting or adjusting the clock changes only those three numbers and nothing in the FPGA, so timestamps from all channels always come from one undisturbed counter.
 
 The [0.1 register specification](interface.md) defines the hardware/software interface.
-[`ts.sv`](fpga/src/ts.sv) connects the samplers and counter to the register bus and the modules described below.
+[`ts.sv`](fpga/src/ts.sv) supplies the counter and switched inputs to
+[`ts_fourphase`](fpga/src/ts_fourphase.sv). The [sampler interface](sampler.md)
+returns a hit, direction, tick and bin per channel to capture and calibration.
 
 ## Timestamps and 625 ps resolution
 
