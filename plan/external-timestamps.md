@@ -122,7 +122,7 @@ even though both ticks are unsigned.
 ## Who guarantees what?
 
 The following trace starts from [ts.sv](../fpga/src/ts.sv) and the
-[Linux driver](../kernel/driver/ptp_jclark_mctc.c). Each section gives the
+[Linux driver](../kernel/driver/mctc_main.c). Each section gives the
 proposed rule where the prototype leaves a gap.
 
 ### Enabling an input

@@ -1,5 +1,5 @@
 /-!
-# The periodic output's target (`kernel/driver/ptp_jclark_mctc.c`, `mctc_ns2cyc`)
+# The periodic output's target (`kernel/driver/mctc_main.c`, `mctc_ns2cyc`)
 
 The clock's time is an anchor and a rate: `d` nanoseconds after the anchor is
 `c × m / 2^32` for a count `c` after it (`toNs`), where `m` is the rate (nanoseconds per

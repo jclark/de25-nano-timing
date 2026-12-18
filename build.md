@@ -162,7 +162,11 @@ flowchart LR
   m --> o1[/"ptp_jclark_mctc.ko"/] --> o2[/"jclark-mctc-modules-&lt;release&gt;_&lt;version&gt;_arm64.deb"/]
 ```
 
-The driver is a single file, `kernel/driver/ptp_jclark_mctc.c`, built out of tree for one kernel release.
+The driver builds as one module for one kernel release.
+`kernel/driver/mctc_main.c` implements the PHC and register access.
+`mctc_time.h` contains the timestamp arithmetic.
+On systems with the ARM architected timer, `mctc_smtg.c` provides the optional
+Agilex capture operation in `mctc_capture.h`.
 The package holds the compiled module and depends on that kernel package.
 
 ### Prerequisites
@@ -187,4 +191,4 @@ The build takes a few seconds and puts its outputs in `kernel/out/`:
 The script stops if the module's version string does not match the kernel release.
 The package version is in `kernel/VERSION`.
 
-The driver is written to go into `drivers/ptp/` of a Linux kernel tree unchanged, together with the device tree binding in `kernel/binding/`.
+The driver sources are intended for `drivers/ptp/` in a Linux kernel tree, together with the device tree binding in `kernel/binding/`.

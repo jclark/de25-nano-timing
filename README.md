@@ -65,4 +65,4 @@ This is a working prototype, not a release.
 ## Licence
 
 The files in this repository are under the MIT licence ([LICENSE](LICENSE)), except where a file specifies otherwise.
-In particular, the kernel driver (`kernel/driver/ptp_jclark_mctc.c`) is under the GNU General Public License version 2.
+In particular, the kernel driver (`kernel/driver/`) is under the GNU General Public License version 2.

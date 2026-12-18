@@ -56,9 +56,7 @@
 #include <linux/bitfield.h>
 #include <linux/bits.h>
 #include <linux/cleanup.h>
-#include <linux/clk.h>
 #include <linux/ctype.h>
-#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -66,18 +64,15 @@
 #include <linux/kstrtox.h>
 #include <linux/math64.h>
 #include <linux/module.h>
-#include <linux/mutex.h>
 #include <linux/of.h>
-#include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/ptp_clock_kernel.h>
-#include <linux/reset.h>
 #include <linux/spinlock.h>
 #include <linux/sysfs.h>
 #include <linux/timekeeping.h>
 #include <linux/workqueue.h>
 
-#include <clocksource/arm_arch_timer.h>
+#include "mctc_capture.h"
 
 /* MCTC registers. Every access is one 32-bit read or write. */
 #define MCTC_ID			0x00
@@ -196,27 +191,7 @@
 #define MCTC_NS_Q32		(1LL << MCTC_SHIFT)
 #define MCTC_PERIOD_Q32		(5 * MCTC_NS_Q32 / 2)	/* 2.5 ns */
 
-/* XGMAC registers used for the SMTG hub (see dwxgmac2.h, stmmac_mdio.c). */
-#define XGMAC_VERSION		0x110
-#define XGMAC_VERSION_SNPSVER	GENMASK(7, 0)
-#define XGMAC_CORE_2_20		0x22
-#define XGMAC_MDIO_ADDR		0x200
-#define XGMAC_MDIO_ADDR_PA	GENMASK(20, 16)
-#define XGMAC_MDIO_ADDR_REG	GENMASK(4, 0)
-#define XGMAC_MDIO_DATA		0x204
-#define XGMAC_MDIO_DATA_BUSY	BIT(22)
-#define XGMAC_MDIO_DATA_CR	GENMASK(21, 19)
-#define XGMAC_MDIO_DATA_CMD	GENMASK(17, 16)
-#define XGMAC_MDIO_CMD_READ	3
-#define XGMAC_MDIO_DATA_DATA	GENMASK(15, 0)
-#define XGMAC_MDIO_C22P		0x220
-#define XGMAC_GPIO_STATUS	0x27c
-#define XGMAC_GPIO_GPO0		BIT(16)
-
-/* SMTG hub registers, 16 bits each, lowest register lowest bits. */
-#define SMTG_PORT		0x15
-#define SMTG_SYS_COUNTER	0x0c	/* HPS system counter, 0x0c-0x0f */
-#define SMTG_FABRIC_COUNTER	0x10	/* fabric (MCTC) counter, 0x10-0x13 */
+#include "mctc_time.h"
 
 static int clock = -1;
 module_param(clock, int, 0444);
@@ -227,12 +202,6 @@ static unsigned int ref_rate = 1;
 module_param(ref_rate, uint, 0444);
 MODULE_PARM_DESC(ref_rate,
 	"Timestamps per second on a 10 MHz input's channel (it timestamps every Nth edge): 1 to 1000, dividing the input's frequency exactly; default 1");
-
-struct mctc_hub {
-	void __iomem *base;
-	u32 mdio_cr;
-	struct mutex lock;	/* one trigger and its readout at a time */
-};
 
 struct mctc_channel {
 	struct device_attribute attr;
@@ -293,7 +262,7 @@ struct mctc {
 	struct attribute_group bin_centers_group;
 
 	struct delayed_work check;	/* the counter's clock, once a second */
-	struct mctc_hub *hub;
+	struct mctc_capture *capture;
 };
 
 static u32 mctc_read(struct mctc *mctc, unsigned int off)
@@ -404,44 +373,17 @@ static u64 mctc_now(struct mctc *mctc, struct ptp_system_timestamp *sts)
 	return now;
 }
 
-/* Called with mctc->lock held. The counter does not wrap (365 years). */
 static u64 mctc_cyc2ns(struct mctc *mctc, u64 cyc)
 {
-	if (cyc >= mctc->anchor_cyc)
-		return mctc->anchor_ns + mul_u64_u64_shr(cyc - mctc->anchor_cyc,
-							mctc->mult, MCTC_SHIFT);
-
-	return mctc->anchor_ns - mul_u64_u64_shr(mctc->anchor_cyc - cyc,
-						mctc->mult, MCTC_SHIFT);
+	return mctc_ticks_ns(mctc->anchor_cyc, mctc->anchor_ns, mctc->mult, cyc);
 }
 
-/*
- * cyc is already corrected for MCTC_EVT_DELAY. Its low bits name the
- * interval starting at that sample, including bin 3 after a borrow.
- * Keep the fraction discarded by cyc2ns (signed, since an event may
- * precede the anchor), apply the same rate to the bin center and round
- * just once to the nanoseconds that PTP accepts.
- */
 static u64 mctc_event_ns(struct mctc *mctc, unsigned int ch, u64 cyc)
 {
-	unsigned int bin;
-	u64 ns, offset;
-	s64 frac;
+	const s64 *centers = mctc->channels ? mctc->channels[ch].bin_center_q32 : NULL;
 
-	if (!mctc->channels)
-		return mctc_cyc2ns(mctc, cyc);
-
-	bin = cyc & (MCTC_BINS - 1);
-	cyc -= bin;
-	ns = mctc_cyc2ns(mctc, cyc);
-	if (cyc >= mctc->anchor_cyc)
-		frac = lower_32_bits((cyc - mctc->anchor_cyc) * mctc->mult);
-	else
-		frac = -(s64)lower_32_bits((mctc->anchor_cyc - cyc) * mctc->mult);
-
-	offset = mctc->channels[ch].bin_center_q32[bin];
-	frac += mul_u64_u64_div_u64(offset, mctc->mult, mctc->base_mult);
-	return ns + ((frac + (1LL << (MCTC_SHIFT - 1))) >> MCTC_SHIFT);
+	return mctc_bin_ns(mctc->anchor_cyc, mctc->anchor_ns, mctc->mult,
+			   mctc->base_mult, centers, cyc);
 }
 
 /*
@@ -1107,147 +1049,17 @@ static irqreturn_t mctc_irq(int irq, void *data)
 	return ret;
 }
 
-/* SMTG hub */
-
-static int mctc_hub_mdio_wait(struct mctc_hub *hub)
+int mctc_read_tick(struct mctc *mctc, u64 *tick)
 {
-	u32 val;
-
-	return readl_poll_timeout(hub->base + XGMAC_MDIO_DATA, val,
-				  !(val & XGMAC_MDIO_DATA_BUSY), 5, 10000);
-}
-
-static int mctc_hub_mdio_read(struct mctc_hub *hub, unsigned int reg)
-{
-	int ret;
-
-	ret = mctc_hub_mdio_wait(hub);
-	if (ret)
-		return ret;
-
-	writel(FIELD_PREP(XGMAC_MDIO_ADDR_PA, SMTG_PORT) |
-	       FIELD_PREP(XGMAC_MDIO_ADDR_REG, reg),
-	       hub->base + XGMAC_MDIO_ADDR);
-	writel(FIELD_PREP(XGMAC_MDIO_DATA_CR, hub->mdio_cr) |
-	       FIELD_PREP(XGMAC_MDIO_DATA_CMD, XGMAC_MDIO_CMD_READ) |
-	       XGMAC_MDIO_DATA_BUSY,
-	       hub->base + XGMAC_MDIO_DATA);
-
-	ret = mctc_hub_mdio_wait(hub);
-	if (ret)
-		return ret;
-
-	return FIELD_GET(XGMAC_MDIO_DATA_DATA,
-			 readl(hub->base + XGMAC_MDIO_DATA));
-}
-
-/* Read a 64-bit capture: four 16-bit registers, lowest bits first. */
-static int mctc_hub_read64(struct mctc_hub *hub, unsigned int first, u64 *val)
-{
-	int i, ret;
-
-	*val = 0;
-	for (i = 0; i < 4; i++) {
-		ret = mctc_hub_mdio_read(hub, first + i);
-		if (ret < 0)
-			return ret;
-		*val |= (u64)ret << (16 * i);
-	}
-
-	return 0;
-}
-
-static void mctc_hub_gpo0(struct mctc_hub *hub, bool high)
-{
-	u32 val;
-
-	val = readl(hub->base + XGMAC_GPIO_STATUS);
-	if (high)
-		val |= XGMAC_GPIO_GPO0;
-	else
-		val &= ~XGMAC_GPIO_GPO0;
-	writel(val, hub->base + XGMAC_GPIO_STATUS);
-	readl(hub->base + XGMAC_GPIO_STATUS);
+	guard(spinlock_irqsave)(&mctc->lock);
+	*tick = mctc_now(mctc, NULL);
+	return *tick == MCTC_NOW_NONE ? -EIO : 0;
 }
 
 struct mctc_xtstamp {
 	ktime_t device;
 	struct system_counterval_t system;
 };
-
-/* Trigger the hub and read its captures. */
-static int mctc_hub_capture(struct mctc *mctc, struct mctc_xtstamp *xt)
-{
-	struct mctc_hub *hub = mctc->hub;
-	u64 sys0, sys1, sys_cap, mctc0, mctc1, mctc_cap;
-	unsigned long flags;
-	int ret;
-
-	guard(mutex)(&hub->lock);
-
-	mctc_hub_gpo0(hub, false);
-
-	spin_lock_irqsave(&mctc->lock, flags);
-	mctc0 = mctc_now(mctc, NULL);
-	spin_unlock_irqrestore(&mctc->lock, flags);
-	if (mctc0 == MCTC_NOW_NONE)
-		return -EIO;
-	sys0 = arch_timer_read_counter();
-
-	/* The rising edge of GPO0 triggers the capture. */
-	mctc_hub_gpo0(hub, true);
-	udelay(1);
-
-	sys1 = arch_timer_read_counter();
-	spin_lock_irqsave(&mctc->lock, flags);
-	mctc1 = mctc_now(mctc, NULL);
-	spin_unlock_irqrestore(&mctc->lock, flags);
-	if (mctc1 == MCTC_NOW_NONE) {
-		mctc_hub_gpo0(hub, false);
-		return -EIO;
-	}
-
-	ret = mctc_hub_read64(hub, SMTG_SYS_COUNTER, &sys_cap);
-	if (!ret)
-		ret = mctc_hub_read64(hub, SMTG_FABRIC_COUNTER, &mctc_cap);
-
-	mctc_hub_gpo0(hub, false);
-
-	if (ret) {
-		dev_err_ratelimited(mctc->dev, "SMTG hub: MDIO read failed: %d\n",
-				    ret);
-		return ret;
-	}
-
-	/*
-	 * Each capture must lie between readings of its own counter taken
-	 * before and after the trigger; otherwise the hub did not capture on
-	 * this trigger.
-	 */
-	if (sys_cap < sys0 || sys_cap > sys1 ||
-	    mctc_cap < mctc0 || mctc_cap > mctc1) {
-		dev_err_ratelimited(mctc->dev,
-				    "SMTG hub: capture outside its bracket: system counter %llu not in [%llu, %llu] or MCTC %llu not in [%llu, %llu]\n",
-				    sys_cap, sys0, sys1, mctc_cap, mctc0, mctc1);
-		return -EIO;
-	}
-
-	/* The counter's clock may have failed since mctc1. */
-	spin_lock_irqsave(&mctc->lock, flags);
-	if (mctc_failed(mctc)) {
-		spin_unlock_irqrestore(&mctc->lock, flags);
-		return -EIO;
-	}
-	xt->device = ns_to_ktime(mctc_cyc2ns(mctc, mctc_cap));
-	spin_unlock_irqrestore(&mctc->lock, flags);
-
-	xt->system = (struct system_counterval_t) {
-		.cycles = sys_cap,
-		.cs_id = CSID_ARM_ARCH_COUNTER,
-	};
-
-	return 0;
-}
 
 static int mctc_xtstamp_get_time(ktime_t *device,
 				 struct system_counterval_t *system, void *ctx)
@@ -1266,6 +1078,7 @@ static int mctc_getcrosststamp(struct ptp_clock_info *info,
 	struct mctc *mctc = container_of(info, struct mctc, info);
 	struct system_time_snapshot snap;
 	struct mctc_xtstamp xt;
+	struct mctc_pair pair;
 	int ret;
 
 	/*
@@ -1278,135 +1091,19 @@ static int mctc_getcrosststamp(struct ptp_clock_info *info,
 	 */
 	ktime_get_snapshot_id(cts->clock_id, &snap);
 
-	ret = mctc_hub_capture(mctc, &xt);
+	ret = mctc->capture->read(mctc->capture, mctc, &pair);
 	if (ret)
 		return ret;
+
+	scoped_guard(spinlock_irqsave, &mctc->lock) {
+		if (mctc_failed(mctc))
+			return -EIO;
+		xt.device = ns_to_ktime(mctc_cyc2ns(mctc, pair.tick));
+	}
+	xt.system = pair.system;
 
 	return get_device_system_crosststamp(mctc_xtstamp_get_time, &xt, &snap,
 					     cts);
-}
-
-static void mctc_hub_clk_put(void *data)
-{
-	struct clk *clk = data;
-
-	clk_disable_unprepare(clk);
-	clk_put(clk);
-}
-
-/* Take one of the MAC's clocks, so that clk_disable_unused leaves it on. */
-static int mctc_hub_clk_get(struct device *dev, struct device_node *np,
-			    const char *name)
-{
-	struct clk *clk;
-	int ret;
-
-	clk = of_clk_get_by_name(np, name);
-	if (IS_ERR(clk))
-		return dev_err_probe(dev, PTR_ERR(clk),
-				     "SMTG MAC %pOF: no %s clock\n", np, name);
-	ret = clk_prepare_enable(clk);
-	if (ret) {
-		clk_put(clk);
-		return dev_err_probe(dev, ret,
-				     "SMTG MAC %pOF: %s clock enable failed\n",
-				     np, name);
-	}
-
-	return devm_add_action_or_reset(dev, mctc_hub_clk_put, clk);
-}
-
-static void mctc_hub_reset_put(void *data)
-{
-	struct reset_control *rst = data;
-
-	reset_control_assert(rst);
-	reset_control_put(rst);
-}
-
-static int mctc_hub_probe(struct mctc *mctc)
-{
-	struct device *dev = mctc->dev;
-	struct device_node *np __free(device_node) =
-		of_parse_phandle(dev->of_node, "jclark,smtg-mac", 0);
-	struct reset_control *rst;
-	struct mctc_hub *hub;
-	struct resource res;
-	u32 val;
-	int ret;
-
-	if (!np) {
-		dev_info(dev, "no SMTG MAC: no cross timestamps\n");
-		return 0;
-	}
-
-	/* An enabled MAC belongs to its own driver. */
-	if (of_device_is_available(np))
-		return dev_err_probe(dev, -EBUSY,
-				     "SMTG MAC %pOF is enabled\n", np);
-
-	hub = devm_kzalloc(dev, sizeof(*hub), GFP_KERNEL);
-	if (!hub)
-		return -ENOMEM;
-	ret = devm_mutex_init(dev, &hub->lock);
-	if (ret)
-		return ret;
-
-	ret = of_address_to_resource(np, 0, &res);
-	if (ret)
-		return dev_err_probe(dev, ret, "SMTG MAC %pOF: no registers\n",
-				     np);
-	hub->base = devm_ioremap_resource(dev, &res);
-	if (IS_ERR(hub->base))
-		return PTR_ERR(hub->base);
-
-	val = 0;
-	of_property_read_u32(np, "snps,clk-csr", &val);
-	if (val > FIELD_MAX(XGMAC_MDIO_DATA_CR))
-		return dev_err_probe(dev, -EINVAL,
-				     "SMTG MAC %pOF: snps,clk-csr %u\n",
-				     np, val);
-	hub->mdio_cr = val;
-
-	/* The clocks first, then out of reset. */
-	ret = mctc_hub_clk_get(dev, np, "stmmaceth");
-	if (ret)
-		return ret;
-	ret = mctc_hub_clk_get(dev, np, "ptp_ref");
-	if (ret)
-		return ret;
-
-	rst = of_reset_control_array_get_exclusive(np);
-	if (IS_ERR(rst))
-		return dev_err_probe(dev, PTR_ERR(rst),
-				     "SMTG MAC %pOF: no resets\n", np);
-	ret = reset_control_deassert(rst);
-	if (ret) {
-		reset_control_put(rst);
-		return dev_err_probe(dev, ret,
-				     "SMTG MAC %pOF: reset release failed\n",
-				     np);
-	}
-	ret = devm_add_action_or_reset(dev, mctc_hub_reset_put, rst);
-	if (ret)
-		return ret;
-	fsleep(10000);
-
-	/* Ports above 3 can be clause 22 ports from core 2.20 on. */
-	val = readl(hub->base + XGMAC_VERSION);
-	if (FIELD_GET(XGMAC_VERSION_SNPSVER, val) < XGMAC_CORE_2_20)
-		return dev_err_probe(dev, -ENODEV,
-				     "SMTG MAC %pOF: XGMAC version %#x\n",
-				     np, val);
-	val = readl(hub->base + XGMAC_MDIO_C22P);
-	writel(val | BIT(SMTG_PORT), hub->base + XGMAC_MDIO_C22P);
-	readl(hub->base + XGMAC_MDIO_C22P);
-
-	mctc->hub = hub;
-	mctc->info.getcrosststamp = mctc_getcrosststamp;
-	dev_info(dev, "SMTG hub of %pOF: cross timestamps\n", np);
-
-	return 0;
 }
 
 static const struct ptp_clock_info mctc_info = {
@@ -1986,9 +1683,12 @@ static int mctc_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -EIO, "no counter snapshot\n");
 	mctc->anchor_ns = ktime_get_real_ns();
 
-	ret = mctc_hub_probe(mctc);
+	ret = mctc_smtg_probe(dev, &mctc->capture);
 	if (ret)
 		return ret;
+
+	if (mctc->capture)
+		mctc->info.getcrosststamp = mctc_getcrosststamp;
 
 	ret = platform_get_irq(pdev, 0);
 	if (ret < 0)

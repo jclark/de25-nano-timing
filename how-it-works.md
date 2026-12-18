@@ -306,7 +306,7 @@ The hub's own fixed delay between its two captures (at most a few counts) has no
 
 ## Linux driver
 
-`kernel/driver/ptp_jclark_mctc.c` registers a PTP hardware clock named `jclark MCTC` with:
+`kernel/driver/mctc_main.c` registers a PTP hardware clock named `jclark MCTC` with:
 
 - one `extts` channel per MCTC channel, delivered from the interrupt handler: rising edges, falling edges or both (`PTP_RISING_EDGE`, `PTP_FALLING_EDGE`; falling only when the hardware says in `INFO[20]` that it can), rising when a request names no edge.
   Linux's event does not say which edge it is, so on a channel that timestamps both a program tells them apart by their times

@@ -1,1 +1,3 @@
 obj-m := ptp_jclark_mctc.o
+ptp_jclark_mctc-y := mctc_main.o
+ptp_jclark_mctc-$(CONFIG_ARM_ARCH_TIMER) += mctc_smtg.o
