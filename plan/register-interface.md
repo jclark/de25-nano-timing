@@ -49,9 +49,12 @@ not a build dependency; see [archive/correct-verilog.md](archive/correct-verilog
   invariants directly on the SystemVerilog; the executable Lean model can also generate
   sequences of bus operations and expected responses to replay against the RTL in
   Verilator (differential testing).
-- **Driver against the RTL**: verify the real C driver logic against the real Verilog by
+- **Driver against the RTL**: test the real C driver logic against the real Verilog by
   wiring `readl`/`writel` in a small test harness to Verilator's compiled RTL, testing
   register accesses, IRQ draining, `MISSED` wrap accounting and timestamp conversion on
-  the build host without a board or Quartus run. Do not try to formally verify Linux
-  kernel C code in Lean; for isolated C arithmetic functions (such as `tic_cyc2ns`), a C
-  bounded model checker (such as CBMC) is an optional extra.
+  the build host without a board or Quartus run.
+
+The [architecture plan](architecture.md) sets out the first protocol to model
+and prove before publication. Testing the implementations against the model
+leaves formal correspondence as a separate, incremental goal. For example,
+a later proof could target the production C for timestamp conversion.

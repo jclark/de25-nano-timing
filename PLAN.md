@@ -1,8 +1,11 @@
 # Plan
 
-The larger pieces of work: those that need designing. In order; each has its own page in
-[plan/](plan/), with what has been worked out and decided for it. Jobs that only need
-doing are in [TODO.md](TODO.md).
+Start with [MCTC architecture before publication](plan/architecture.md).
+It brings together the register interface, RTL and driver factoring, and
+the first Lean proof of a protocol used by the driver.
+
+The topic plans below record what has been worked out and decided.
+Jobs that only need doing are in [TODO.md](TODO.md).
 
 1. **The 10 MHz inputs**: support in the FPGA design and the driver for the timing
    board's 10 MHz inputs ([plan/10mhz.md](plan/10mhz.md)).
