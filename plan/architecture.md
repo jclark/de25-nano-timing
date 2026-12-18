@@ -14,25 +14,14 @@ Another FPGA should be able to implement the interface and use the same driver.
 
 ## Start here
 
-After README.md and build.md, read [the register interface plan](register-interface.md),
-[how it works](../how-it-works.md) and [the calibration plan](calibration.md).
-The first task is to draft the design of the external timestamp path, from
-a sampled edge to a PTP event. Work through one example with unequal bins
-and a second with a different number of bins. Use the existing four-phase
-and experimental eight-phase designs to expose assumptions.
+Review [the external timestamp path](external-timestamps.md) before
+choosing register offsets or starting a large refactor. The draft traces
+an edge through the FPGA and driver, works through four unequal bins and
+eight equal bins, and gives the first [Lean model](../fpga/lean/TsSpec/Event.lean)
+of reading the FIFO.
 
-1. Trace the event through [ts.sv](../fpga/src/ts.sv) and through
-   `mctc_enable`, `mctc_irq` and `mctc_event_ns` in the
-   [driver](../kernel/driver/ptp_jclark_mctc.c). List what the driver
-   relies on and which component should guarantee each property.
-2. Propose the event representation and the boundary between sampler,
-   queue, registers and driver. Compare a counter value plus a bin index
-   with the current combined count. Decide who removes pipeline delay and
-   who applies calibration. Explain how NOW, output targets and the counter
-   sent to the timestamp hub relate to that representation.
-3. Write the observable rules in English and sketch the corresponding Lean
-   operations. Review the proposed boundaries before committing to register
-   offsets or a large refactor.
+See also [the register interface plan](register-interface.md),
+[how it works](../how-it-works.md) and [the calibration plan](calibration.md).
 
 ## Design the interface and factor both implementations together
 

@@ -78,7 +78,7 @@ Bump it whenever a changed core image leaves the build machine.
 | `fpga/platform-designer.txt`, `fpga/tcl/` | Platform Designer scripts for the MCTC PLL, register bridge and three UARTs |
 | `fpga/assignments.qsf` | Pins, sampler placement regions, source files and constraint files |
 | `fpga/constraints/ts.sdc`, `fpga/constraints/ts_pll_in.sdc` | Timing constraints; `ts_pll_in.sdc` is read before the PLL's own constraints to define the 10 MHz reference clock on the counter PLL input |
-| `fpga/lean/` | Lean 4 proofs for edge detection, `tsclk`'s frequency window and periodic output target calculation |
+| `fpga/lean/` | Lean 4 proofs for edge detection, FIFO reads, `tsclk`'s frequency window and periodic output target calculation |
 | `fpga/overlay/mctc.dtso` | Device tree nodes for the MCTC and added UARTs |
 | `fpga/VERSION` | Core package version |
 
@@ -145,6 +145,7 @@ This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain
 It fails on any error, warning or unfinished proof.
 
 - `TsSpec/Edge.lean` proves that for every input, the four samples in a period produce one timestamp per rising edge accurate to the quarter period, and are off by at most one quarter (never dropping or duplicating an edge) when the sample closest to the edge goes the wrong way; and, for one period, the same for a falling edge.
+- `TsSpec/Event.lean` models the [proposed event reads](plan/external-timestamps.md#first-proof-and-review). It proves that a single reader retrieves complete entries in FIFO order even with insertions between reads, assuming continued service without CLEAR or reset.
 - `TsSpec/Window.lean` proves the band of frequencies `tsclk` accepts as 10 MHz and that its edge counter cannot overflow.
 - `TsSpec/Target.lean` proves the driver's conversion of a periodic output edge time into a hardware target: the result lies on the 2.5 ns grid, is within half a grid step of the exact count, and never moves earlier for a later time.
 

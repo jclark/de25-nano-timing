@@ -4,6 +4,13 @@ The task: a register interface specified in its own document, which any FPGA des
 implement, and a driver that depends only on it, so that one driver serves every such
 design. This would also make the driver fit to be upstreamed.
 
+The interface must be independent of the sampler. Four-phase sampling,
+eight-phase sampling and a [carry-chain TDC](subnanosecond.md#a-tdc-in-the-fpga-design)
+must all work with the same driver. Changing the sampler alone must leave
+the counter units, snapshot and event read protocols, timestamp hub and
+periodic output unchanged. The driver can discover different bin counts
+and calibration data without knowing how a channel samples its input.
+
 ## Where it stands
 
 The register map is defined only in the header of `fpga/src/ts.sv` (and copied into
@@ -17,9 +24,10 @@ the FIFO depth, the counter rate and which channels are internal. Built into it 
 ## What the interface has
 
 - An identifier and a version.
-- A description of the hardware, so that nothing is a constant in the driver: the
-  number of channels, the counter rate, the step (four-phase capture or a TDC), the fixed
-  delay, and which optional parts are there.
+- A description of the hardware including the number of channels, counter
+  rate, bin counts and optional features. The [external timestamp draft](external-timestamps.md)
+  proposes removing the pipeline delay in hardware and reporting a tick
+  and a bin separately.
 - The parts that depend on one SoC, such as the cross-timestamp through the Agilex 5
   timestamp hubs, kept apart from the core interface; the device tree binding kept apart
   too.
@@ -41,9 +49,9 @@ not a build dependency; see [archive/correct-verilog.md](archive/correct-verilog
   bitfields, access modes, with proofs that offsets and fields do not overlap) and an
   executable hardware state machine over 32-bit reads, writes and captured edges,
   together with an abstract driver model. Prove end-to-end protocol properties: untorn
-  `NOW_LO`/`NOW_HI` snapshots under locking, in-order event delivery and conservation
+  `NOW_LO`/`NOW_HI` snapshots under locking, FIFO delivery in insertion order and conservation
   across `EVT` reads, atomic `CLEAR` and `MISSED` wrap-around accounting, consistent
-  `EVT_DELAY` handling, and Q64.32 counts-to-time / `adjfine` re-anchoring (including
+  tick and bin numbering, and Q64.32 counts-to-time / `adjfine` re-anchoring (including
   events captured before a re-anchor).
 - **RTL against the specification**: SymbiYosys (`yosys-slang`) proves the same
   invariants directly on the SystemVerilog; the executable Lean model can also generate
