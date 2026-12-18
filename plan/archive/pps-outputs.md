@@ -1,5 +1,7 @@
 # The PPS outputs
 
+> Archived. The [periodic output](../../how-it-works.md#periodic-output) is implemented. Interface 0.1 uses whole ticks for targets and widths. See the [remaining measurements](../../TODO.md#periodic-output).
+
 Pin 6 of each header is a PPS output.
 
 - **JP1 pin 6** carries EMAC0's PHC's periodic output: EMAC0's PPS, controlled through

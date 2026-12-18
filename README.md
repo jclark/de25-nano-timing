@@ -33,7 +33,7 @@ This is a working prototype, not a release.
 | Area | Current state |
 |---|---|
 | FPGA design | Builds on de25-nano-debian v0.3.1 or later (its `main` branch) with Quartus 26.3, with timing met. It runs on the base HPS image using `de25-fpga select timing` without reflashing. |
-| Driver (`ptp_jclark_mctc`) | One out-of-tree module per kernel release. Stock PTP reports rounded nanoseconds. The [fractional PTP patch](plan/subnanosecond.md#fractional-external-timestamps) also provides the signed residual. |
+| Driver (`ptp_jclark_mctc`) | One out-of-tree module per kernel release. Stock PTP reports rounded nanoseconds. The [fractional PTP patch](install.md#reading-timestamps) also provides the signed residual. |
 | Remaining hardware tests | See [TODO.md](TODO.md) for the inputs, periodic output and serial ports. |
 | Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, bin calibration control and periodic output, and Lean 4 proofs (`fpga/lean/`). |
 | Bin calibration | The driver measures bin centres on all 21 channels once at load. You can [recalibrate an idle channel](install.md#bin-calibration) before a measurement. |
@@ -42,12 +42,14 @@ This is a working prototype, not a release.
 
 ## Documentation
 
-- [wiring.md](wiring.md): GPIO header pinouts and how to connect GNSS receivers
-- [install.md](install.md): installing the packages on a board running de25-nano-debian and using the clock
-- [build.md](build.md): building the FPGA core image and kernel module from source
-- [how-it-works.md](how-it-works.md): hardware architecture, register map, cross-timestamping and accuracy limits
-- [sampler.md](sampler.md): sampler signals and verification for resolution experiments
-- [NOTES.md](NOTES.md): design notes and rationale
+- [wiring.md](wiring.md) gives the header pinouts and GNSS receiver connections.
+- [install.md](install.md) covers installation and using the clock.
+- [build.md](build.md) explains how to build and verify the core and driver.
+- [how-it-works.md](how-it-works.md) describes the hardware, driver and accuracy limits.
+- [interface.md](interface.md) specifies the MCTC registers independently of the board and sampler.
+- [sampler.md](sampler.md) explains how to replace and verify the sampler.
+- [NOTES.md](NOTES.md) explains design choices and hardware findings.
+- [PLAN.md](PLAN.md) covers open design work and links to completed plans. [TODO.md](TODO.md) lists the remaining board checks.
 
 ## Repository layout
 

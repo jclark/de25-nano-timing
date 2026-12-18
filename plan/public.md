@@ -1,15 +1,23 @@
 # Making the repository public
 
-The task: get the repository fit to be public. More than removing private details; it
-needs substantial thought.
+Publish the working four-phase MCTC with its [register interface](../interface.md),
+portable Linux driver and a worked example of verification across the
+hardware and software boundary. Preserve the existing history.
 
-## To decide
+## Before publication
 
-- **How to describe what this is.** It can be used as a time interval counter, but it is
-  more than that: a clock with many timestamping inputs and a hardware cross-timestamp,
-  and with its 10 MHz inputs, a clock that can run from a better oscillator.
-- **What documentation a public reader needs**, and so which pages to write or rewrite.
-
-## To do
-
+- Check the factored core and driver together on a board, including
+  [reset and recovery](../TODO.md#register-interface).
+- Demonstrate [fractional external timestamps](subnanosecond.md#fractional-external-timestamps)
+  with the patched kernel and a userspace application. This is the use
+  case for proposing fractional timestamp support upstream.
+- Review the [event example](archive/external-timestamps.md#two-events)
+  alongside the [proofs and implementation checks](../build.md#comparing-implementations).
+  Make clear what each check establishes and what it assumes.
+- Review the [README](../README.md), wiring, installation and build guides
+  from the perspective of someone starting with a bare board. Explain
+  both uses, as a PTP hardware clock and as a time interval counter.
 - Check every file and the whole history for private details.
+
+Skew characterisation, faster samplers, further proofs, a second FPGA
+implementation and upstream submission can follow publication.

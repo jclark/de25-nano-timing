@@ -281,7 +281,7 @@ The driver builds as one module for one kernel release.
 `kernel/driver/mctc_main.c` implements the PHC and register access.
 `mctc_event.h` reads a complete event and checks STATUS.
 `mctc_time.h` contains the timestamp arithmetic.
-Set `KDIR` to the build tree of a kernel with the [fractional timestamp patch](plan/subnanosecond.md#fractional-external-timestamps)
+Set `KDIR` to the build tree of a kernel with the [fractional timestamp patch](install.md#reading-timestamps)
 to build the same module with `PTP_TIMESTAMP_FRAC` support. The kernel headers select the layout.
 On systems with the ARM architected timer, `mctc_smtg.c` provides the optional
 Agilex capture operation in `mctc_capture.h`.

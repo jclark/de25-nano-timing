@@ -45,7 +45,7 @@ can limit a build well before the field width does.
    The four-phase example is [Sampler.lean](fpga/lean/TsSpec/Micro/Sampler.lean).
    Define the minimum resolvable pulse and
    spacing, what ambiguous samples mean, and when the pipeline has filled.
-   For a carry chain, translate raw taps and any bubbles to ordered bins.
+   For a delay line, translate raw taps and any bubbles to ordered bins.
    A new sampler may use a different latency. Take the tick from the
    corresponding counter history and account for the boundary between ticks.
    For example, with eight phases the interval ending at phase 0 of tick 101

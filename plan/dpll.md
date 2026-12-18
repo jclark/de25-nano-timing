@@ -1,15 +1,13 @@
 # Linux's DPLL subsystem
 
-The task: make the clocks' references visible and controllable through Linux's DPLL
-subsystem, the kernel's standard interface for which reference a clock follows and whether
-it is locked, in place of the driver's own module parameter (`clock`) and log lines.
+Expose the MCTC counter's reference inputs, selected reference and lock
+status through Linux's DPLL subsystem. Decide how to let users select a
+reference through the same interface.
 
-## Where it stands
-
-In the reference implementation, the driver chooses the FPGA PHC's reference once, when it
-loads, from the module parameter `clock`; it reports what it chose in `dmesg`; a lost lock
-makes the FPGA PHC refuse to give the time until the driver is loaded again. Nothing about
-the references is visible to user space otherwise.
+The driver currently chooses a reference at load time using the
+[`clock` module parameter](../install.md#selecting-the-clock-reference)
+and logs the choice. After a loss of lock, time reads fail until the
+driver is reloaded.
 
 ## The subsystem
 
@@ -36,19 +34,21 @@ source through sysfs files of its own from v5.15 (`773bda964921`, `clock_source`
 
 ## How it maps onto the register interface
 
-The driver depends only on the register interface
-([register-interface.md](register-interface.md)), so it builds its DPLL objects from what
-the registers describe, not from knowledge of a board. The interface would describe:
+The [register interface](../interface.md#clock-references) already describes
+one counter PLL with manual selection. On the DE25-Nano the available
+references are the onboard 50 MHz clock divided by five and the four
+10 MHz header inputs.
 
-- **References**: how many, and for each its kind (internal oscillator or external input),
-  its nominal frequency and whether a signal is present.
-- **PLLs**: how many, and for each what it drives (the counter, or a clock output to
-  something outside the design), which references it can use, how its reference is chosen
-  (by software through a select register, or by the hardware itself), which one it is using,
-  and its lock status and lost-lock indication.
+- `INFO` gives the external reference count. `REFINFO` gives each input's
+  kind and timestamp channel. `REFFREQ` gives their common frequency.
+- `REFOK` reports presence. `STATUS` reports lock, loss of lock, the active
+  reference and the outcome of a switch. `CLKSEL` requests a switch.
+- The Ethernet PHC's PLL belongs to the base design. It can use the
+  same header pins independently of the MCTC.
 
-The driver registers one DPLL device per PLL and one DPLL pin per reference, connected as
-the registers say:
+Register one DPLL device for the counter PLL and one pin per reference.
+The proposed mapping also covers a possible future PLL with automatic
+selection.
 
 | The interface | DPLL |
 |---|---|
@@ -63,19 +63,12 @@ A reference that feeds several PLLs is a pin shared between their devices. Names
 and devices (what a connector or an output is called on the board) are in neither the
 registers nor the driver: DPLL's label fields would come from the device tree.
 
-What the reference implementation has today, in these terms: five references (the board's 50
-MHz divided by 5, and on each header an oscillator input and an external input), described by REFINFO,
-REFFREQ and REFOK; and one PLL, the counter's, chosen by software (CLKSEL, STATUS). EMAC0's
-PLL, which takes the same header pins, is the base's, not the MCTC's (since 2026-12-07), so
-it is not part of this interface.
-
 ## Open
 
-- **Switching while the clock is in use.** DPLL lets user space select a reference at any
-  time; the design so far switches only before the clock is registered ("nothing switches
-  under a running Linux"). Either the driver accepts a switch while the PHC is in use and
-  deals with the jump (re-anchoring, and saying so), or it refuses one once the clock is
-  in use.
+- **Switching while the clock is in use.** [Interface 0.1](../interface.md#initialisation-and-failure)
+  requires a new time mapping after a switch and forbids switching under
+  a running clock user. Decide how to enforce that restriction, or whether
+  to expose status alone initially.
 - **PLLs that choose for themselves**: whether the interface needs them at all (the
   reference implementation has none now); if so, report only, or let user space choose their
   reference too.

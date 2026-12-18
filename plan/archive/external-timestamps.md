@@ -1,10 +1,12 @@
 # From a sampled edge to a PTP event
 
-[Interface 0.1](../interface.md) gives the driver an event
+> Archived. The [sampler](../../sampler.md) now supplies whole ticks and bins. This plan retains the worked examples and the comparison with the prototypes.
+
+[Interface 0.1](../../interface.md) gives the driver an event
 `(channel, falling, tick, bin)`. The FPGA identifies the interval containing
 the edge. The driver estimates the time within that interval and converts it
 to PHC time. See the
-[register layout](../interface.md#access-and-discovery).
+[register layout](../../interface.md#access-and-discovery).
 
 ## What a tick and a bin mean
 
@@ -13,7 +15,7 @@ Each channel divides a tick into `B` intervals numbered from 0 to `B − 1`
 in order of increasing edge time. Widths may differ and `B` need not be
 a power of two. For each channel, the event bin, calibration histogram
 index and centre table index all name the same interval. A common shift
-of all the intervals belongs in [skew](calibration.md#skew-calibration).
+of all the intervals belongs in [skew](../calibration.md#skew-calibration).
 
 ### Four or eight phases
 
@@ -30,12 +32,12 @@ If the first sample at the new level is sample `q` of period `p`, report
 Use the same rule for either edge and for the calibration histogram.
 This assumes ordered samples and a resolvable transition. Which transitions
 a sampler can resolve, including its response to an uncertain sample, is
-a property of that sampler. The [four-phase proof](../fpga/lean/TsSpec/Edge.lean)
+a property of that sampler. The [four-phase proof](../../fpga/lean/TsSpec/Edge.lean)
 does not establish it for a different decoder.
 
-### Carry-chain TDC
+### Delay-line TDC
 
-A [delay line](subnanosecond.md#a-tdc-in-the-fpga-design) can measure
+A [delay line](../subnanosecond.md#a-tdc-in-the-fpga-design) can measure
 how far an edge has travelled by the next clock edge. An earlier edge
 has had more time to travel. The FPGA decoder must account for that
 direction, the actual order of tap delays and the tick boundary.
@@ -106,7 +108,7 @@ Subtracting 17 gives 403, or `4 × 100 + 3`.
 The new reads give `(valid, 2, rising, 3)` and tick 100. With tick 100
 anchored at 999,999,998 ns the event is at 1,000,000,000.03125 ns.
 Linux gets 1 s and 0 ns, with a signed correction of +134,217,728 if
-[fractional timestamps](subnanosecond.md#fractional-external-timestamps)
+[fractional timestamps](../subnanosecond.md#fractional-external-timestamps)
 are available. A channel enabled at tick 101 would discard this event.
 
 **Eight equal bins.** On channel 7 the previous period ended high and the
@@ -123,7 +125,7 @@ even though both ticks are unsigned.
 
 ### Enabling an input
 
-The [driver](../kernel/driver/mctc_main.c) disables both directions of a
+The [driver](../../kernel/driver/mctc_main.c) disables both directions of a
 changed channel under the lock, waits for IDLE, reads MISSED and takes
 NOW before enabling the new directions. A gap is allowed. Old records
 can remain in the queue. Accept only matching directions at or after
@@ -133,7 +135,7 @@ the new snapshot within one counter epoch.
 
 * **Sampler.** In the four-phase design `ts_capv` samples the input.
   After alignment, a change from `last_f` to `v2[i][3]` selects an edge.
-  `quarter` counts zeros for a rise and ones for a fall. The [sampler](../sampler.md)
+  `quarter` counts zeros for a rise and ones for a fall. The [sampler](../../sampler.md)
   receives the switched input and owns placement and phase alignment.
   Associate the sample group with its original period and apply the
   borrow above in hardware. A shared pair of delayed counter values
@@ -162,7 +164,7 @@ the new snapshot within one counter epoch.
   service. Preserve channel order. Across channels allow any arbitration
   order, including a later edge first.
 
-The [Gray counters](../how-it-works.md#timestamps-and-625-ps-resolution)
+The [Gray counters](../../how-it-works.md#timestamps-and-625-ps-resolution)
 preserve multiple misses between system clock samples. A difference of 1
 in a wrapping byte could still mean 257 misses.
 
@@ -222,7 +224,7 @@ Split into seconds and nanoseconds after rounding.
 
 ## First proof and review
 
-[TsSpec.Event](../fpga/lean/TsSpec/Event.lean) models the FIFO as a list
+[TsSpec.Event](../../fpga/lean/TsSpec/Event.lean) models the FIFO as a list
 and the latch as a 64-bit value. `evt` returns an optional header.
 `readOne` reads and rejoins the two 32-bit words, allowing arbitrary
 lists of successful insertions before either word. `read_empty` and
@@ -232,15 +234,15 @@ predecessors comes out on read `k + 1`, regardless of later insertions.
 It assumes the bus completes each operation, a single reader and no CLEAR
 or reset during the trace.
 
-[Protocol](../fpga/lean/TsSpec/Protocol.lean) executes the driver's
-offset reads on the [bus model](../fpga/lean/TsSpec/Bus.lean), deriving
+[Protocol](../../fpga/lean/TsSpec/Protocol.lean) executes the driver's
+offset reads on the [bus model](../../fpga/lean/TsSpec/Bus.lean), deriving
 the final status check across insertions, reset and lock loss. The
-channel and bin limits and FIFO depth come from discovery. [Accounting](../fpga/lean/TsSpec/Accounting.lean)
+channel and bin limits and FIFO depth come from discovery. [Accounting](../../fpga/lean/TsSpec/Accounting.lean)
 models pending requests, grants, misses and reconfiguration.
-[Arbitration](../fpga/lean/TsSpec/Arbitration.lean) proves the grant bound
-for any number of channels. The [timestamp theorem](../fpga/lean/TsSpec/FourPhase.lean)
+[Arbitration](../../fpga/lean/TsSpec/Arbitration.lean) proves the grant bound
+for any number of channels. The [timestamp theorem](../../fpga/lean/TsSpec/FourPhase.lean)
 relates resolved samples to PHC time. For a selected edge with a free
 slot, it derives insertion and arrival at the head given an intact
 crossing and continued space and reads in the same service interval.
-See the [verification guide](../build.md#comparing-implementations)
+See the [verification guide](../../build.md#comparing-implementations)
 for the RTL and C checks.

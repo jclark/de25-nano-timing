@@ -1,42 +1,53 @@
 # To do
 
-Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
-
-## Testing on a board
-
-- **Testing the 10 MHz inputs**: what [plan/10mhz.md](plan/10mhz.md), "Testing", lists has
-  been done (the counter and EMAC0's PHC on a pin 1 and on a pin 3 input, at the same rate;
-  the inputs on their channels at 1 Hz; nothing connected; the `clock` parameter). Still
-  to do:
-  - many power cycles;
-  - channels 16-19 at other values of `ref_rate`, ones that divide 10 MHz and ones that do
-    not (refused); REFOK over minutes with no signal on pin 1, and what pin 1 reads then;
-  - the 10 MHz signals near 50% duty, as the PLLs need;
-  - pulling each 10 MHz source while it is in use: the lost lock is
-    logged, the FPGA PHC gives no time, nothing hangs;
-  - the driver loaded with a `clock` value that names an absent reference, and a pulled one;
-  - the MCTC driver probing before EMAC0's driver;
-  - with Signal Tap once: the counter PLL's lock output against its reset, the lock time
-    against the 10 ms limit, the 400 MHz while relocking.
-- **Testing the existing PPS inputs**: only channels 0 and 8 have been tried, and falling
-  edges on channel 8 only.
-- **Testing the periodic output** (JP2 pin 6), on a board:
-  - periods between 1 s and 1 ms (1 Hz and 1 kHz have been tried, with widths from 1 us to
-    the period less 1 us and a phase, through a jumper to an input that timestamps both
-    edges); a pulse or a gap of 100 ns, the least allowed;
-  - the output at 1 kHz with the inputs busy: no event missed that would not be otherwise;
-  - a long run while a servo steers the clock (a few minutes have been tried, and the rate
-    and the time changed by hand: every edge within the grid of the time asked for, none
-    missing, none doubled);
-  - a start time in the past; the request repeated with other values while running; off;
-  - with a full FIFO (nothing reading the other channels' events): the output goes on;
-  - the pin on an oscilloscope: the edge's shape, and the pulse width.
-- **Testing the serial ports**.
+These checks need a board. See [PLAN.md](PLAN.md) for design work.
 
 ## Register interface
 
-- Exercise reset and recovery on hardware with core 0.14 and module 0.13.1.
-  Verify that RESET invalidates the old anchor, input selections and output.
-- Check fractional external timestamps through the patched kernel with a PPS
-  source and an application that requests `PTP_TIMESTAMP_FRAC`.
-- Define suspend and resume behaviour using the reset indication.
+- Exercise reset and recovery with core 0.14 and module 0.13.1.
+  Verify that RESET invalidates the old time mapping, input selections
+  and output. Reload the driver and check that the clock works again.
+- Check [fractional timestamps](plan/subnanosecond.md#fractional-external-timestamps)
+  through the patched kernel with a PPS source and an application that
+  requests `PTP_TIMESTAMP_FRAC`.
+
+## 10 MHz inputs
+
+- Repeat power cycles and check reference selection and lock at startup.
+- Try other values of `ref_rate` on channels 16–19. Check the event rate
+  for divisors of 10 MHz and the logged fallback to 1 Hz for invalid rates.
+- With no source on pin 1, check the pin level and monitor REFOK for several minutes.
+- Check that the duty cycle of each 10 MHz signal is close to 50%.
+- Load the driver with `clock` set to an absent reference, including one
+  disconnected after earlier use. Check the fallback to reference 0.
+- Disconnect each active reference in turn. Check that the driver logs
+  loss of lock, time reads fail and the system remains responsive.
+- Test the MCTC driver probing before the Ethernet driver.
+- Use Signal Tap to compare counter PLL lock with reset, measure the lock
+  time against the 10 ms limit and inspect the 400 MHz clock during relock.
+
+## Timestamp inputs and delays
+
+- Test rising edges on channels 1–7 and 9–15. Test falling edges on
+  channels 0–7 and 9–15.
+- [Check bin widths independently](plan/calibration.md#checking-bin-widths)
+  using a signal whose phase drifts relative to the counter.
+- Measure the fixed delay between the timestamp hub's two captures.
+
+## Periodic output
+
+Use [JP2 pin 6 and a timestamp input](wiring.md#measuring-outputs-against-inputs).
+
+- Measure the combined delay through the output pin, jumper and input path.
+- Try periods between 1 ms and 1 s. Test the minimum pulse and gap of 100 ns.
+- Run at 1 kHz with busy inputs and compare missed events with the output off.
+- Run for an extended period under servo control. Check for missing or
+  duplicate pulses and compare each edge with the requested time on the
+  2.5 ns grid, allowing for the measured path delay.
+- Try a start time in the past, change the request while running and turn it off.
+- Keep the FIFO full and check that pulses continue.
+- Check the edge shape and pulse width on an oscilloscope.
+
+## Serial ports
+
+Test transmit and receive on each [additional UART](how-it-works.md#serial-ports).

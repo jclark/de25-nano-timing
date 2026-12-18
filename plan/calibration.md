@@ -1,26 +1,9 @@
-# Calibration
+# Input calibration
 
-| What is being calibrated? | What is measured? | Status |
-|---|---|---|
-| [Bins within one channel](#bin-calibration) | Four bin centres within a 2.5 ns counter period | Implemented |
-| [Skew between inputs](#skew-calibration) | Each input's delay in nanoseconds relative to a reference input | Planned |
-
-## Bin calibration
-
-The driver [calibrates all channels](../install.md#bin-calibration) once at load.
-An idle channel can be recalibrated before a sensitive measurement.
-The FPGA switches a ring oscillator onto the channel and counts rising edges
-in each bin. The driver derives the centres from the measured widths and
-stores the centres in units of 2⁻³² ns. The sysfs file `bin_centers/channelN`
-reads and writes four decimal numbers in nanoseconds.
-See [how it works](../how-it-works.md#bin-calibration) and the
-[reason for calibrating once](../NOTES.md#temperature-sensitivity-of-bin-centres).
-
-An independent check of the bin widths could use a PPS source whose phase
-drifts relative to the counter. Collect a few thousand edges per input and
-compare the distribution across bins with the oscillator's distribution.
-A PPS locked to the counter may always land in the same bin. This check needs
-access to the bin numbers before rounding to nanoseconds.
+The driver already [calibrates the bins](../how-it-works.md#bin-calibration)
+within each channel. The remaining correction is the relative delay
+between channels. The [sampler](../sampler.md) accounts for its pipeline
+delay before reporting the tick and bin.
 
 ## Skew calibration
 
@@ -35,7 +18,7 @@ recalibrating the bins leaves the skew correction intact.
 
 ### Applying the correction
 
-Add a writable `skew/channelN` file for each of the 21 channels on the same
+Add a writable `skew/channelN` file for each advertised channel on the same
 platform device as `bin_centers/channelN`. Each file holds one signed decimal
 number in nanoseconds, with a decimal point, for example `-1.375`. Reuse the
 bin centre conversion routines and store the result in units of 2⁻³² ns.
@@ -62,8 +45,8 @@ Two possible ways to deliver a common edge are worth comparing.
   reference input. Repeat the reference measurement at the end to check for
   drift. The MCTC's own periodic output is on JP2 pin 6.
 
-In either case, check that the edges cover the sampling phases. Include the
-timing board in the signal path if the correction is to include its traces.
+In either case, check that the edges cover the sampling phases. Include any
+external circuitry whose delay the correction should cover.
 Check whether the measured skew can be reused across boards or FPGA builds.
 Compute paired differences before rounding to whole nanoseconds. SatPulseLab
 could use [fractional external timestamps](subnanosecond.md#fractional-external-timestamps) and record
@@ -72,12 +55,14 @@ nanoseconds for sysfs. With the reference skew set to zero, add the measured
 residual to any skew already applied to the input under test.
 How to collect fractional differences on a stock kernel remains open.
 
-## Other delays
+The internal delay to channel 20 cancels in the single-cable method if
+it stays constant. The [timestamp hub delay](../TODO.md#timestamp-inputs-and-delays)
+affects comparisons with the system clock and needs a separate measurement.
 
-- The driver subtracts 17 timestamp units to locate the start of the bin.
-  The [register interface](register-interface.md) should either specify the
-  correction or provide timestamps with the pipeline delay already removed.
-- The delay between the timestamp hub's two captures affects cross-timestamps
-  against the system clock. It needs a separate measurement.
-- The internal path from the Ethernet PHC to channel 20 affects comparison
-  of the two PHCs. Its delay cancels in the single-cable method if stable.
+## Checking bin widths
+
+An independent check of the bin widths could use a PPS source whose phase
+drifts relative to the counter. Collect a few thousand edges per input and
+compare the distribution across bins with the oscillator's distribution.
+A PPS locked to the counter may always land in the same bin. This check needs
+access to the bin numbers before rounding to nanoseconds.

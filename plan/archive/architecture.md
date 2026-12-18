@@ -1,5 +1,7 @@
 # MCTC architecture before publication
 
+> Archived. The FPGA and driver implement [MCTC 0.1](../../interface.md). See the [verification guide](../../build.md#lean-proofs) for proof coverage and the [publication plan](../public.md) for the remaining work.
+
 Publish a working MCTC with an interface we expect to keep, a modular FPGA
 implementation, one Linux driver and a useful demonstration of formal
 verification across the hardware/software boundary. Keep the working
@@ -7,22 +9,22 @@ four-phase design as the starting point. Each stage should leave something
 useful in its own right.
 
 The reason to pursue upstream Linux support is to make the case for
-[fractional external timestamps](subnanosecond.md) with real hardware and
+[fractional external timestamps](../subnanosecond.md) with real hardware and
 a userspace application. A portable driver must retain the fine timing
 information supplied by the bins. The DE25-Nano is the first implementation.
 Another FPGA should be able to implement the interface and use the same driver.
 
 ## Start here
 
-The [version 0.1 register specification](../interface.md) defines the
-implemented protocol. See the [verification guide](../build.md#lean-proofs)
-for coverage and [TODO](../TODO.md) for board work before publication. The [external timestamp design](external-timestamps.md) traces
+The [version 0.1 register specification](../../interface.md) defines the
+implemented protocol. See the [verification guide](../../build.md#lean-proofs)
+for coverage and [TODO](../../TODO.md) for board work before publication. The [external timestamp design](external-timestamps.md) traces
 an edge through the FPGA and driver, works through four unequal bins and
-eight equal bins, and gives the first [Lean model](../fpga/lean/TsSpec/Event.lean)
+eight equal bins, and gives the first [Lean model](../../fpga/lean/TsSpec/Event.lean)
 of reading the FIFO.
 
 See also [the register interface plan](register-interface.md),
-[how it works](../how-it-works.md) and [the calibration plan](calibration.md).
+[how it works](../../how-it-works.md) and [the calibration plan](../calibration.md).
 
 ## Design the interface and factor both implementations together
 
@@ -32,7 +34,7 @@ rejects unsupported combinations. Specify units, ranges, atomicity, reset,
 clock failure, timeouts and interrupt behaviour. Distinguish hardware limits
 from driver policy. Decide which prototype interfaces are worth preserving.
 
-**RTL.** Split [ts.sv](../fpga/src/ts.sv) by responsibility. Candidate
+**RTL.** Split [ts.sv](../../fpga/src/ts.sv) by responsibility. Candidate
 boundaries are sampling and bin decoding, capture and clock-domain transfer,
 event buffering, counter snapshots, calibration, periodic output, and bus
 access. Clock selection already has its own module. Specify the assumptions
@@ -50,7 +52,7 @@ capture. Keep the portable driver useful without the hub. Factor protocol
 and arithmetic where it helps readability and verification. Leave the
 source file and kernel module boundaries open until the design warrants them.
 
-Keep the same source buildable with stock and [patched PTP headers](subnanosecond.md).
+Keep the same source buildable with stock and [patched PTP headers](../subnanosecond.md).
 Check that whole nanoseconds agree and the signed fraction recovers the
 calibrated, rate-adjusted timestamp, including ties and second rollover.
 
@@ -88,7 +90,7 @@ Aim to publish once the factored design works on hardware, the portable
 driver delivers fractional external timestamps with the patch, and the
 event example connects the Lean work to the code we ship. Update the build,
 interface and verification documentation together. Preserve the existing
-history. See [publication](public.md) for the documentation and privacy review.
+history. See [publication](../public.md) for the documentation and privacy review.
 
 Further proofs, skew characterisation, faster sampling and upstream submission
 can proceed in public. A second FPGA implementation is useful evidence of

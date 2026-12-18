@@ -117,7 +117,7 @@ The driver stores the result as a signed 64-bit integer in units of 2⁻³² ns.
 
 For both rising and falling events the driver replaces the nominal position within the period with this centre.
 It applies the clock's current rate to the whole interval, including the fraction, then rounds to the nearest nanosecond for Linux PTP.
-A tie rounds to the later nanosecond. With the [fractional PTP patch](plan/subnanosecond.md#fractional-external-timestamps),
+A tie rounds to the later nanosecond. With the [fractional PTP patch](install.md#reading-timestamps),
 `PTP_TIMESTAMP_FRAC` gives a signed correction in units of 2⁻³² ns to add to that same rounded value.
 The driver preserves the fractional part of the anchor when changing the rate.
 An event waiting in the FIFO uses the table, rate and anchor current when the driver processes it.

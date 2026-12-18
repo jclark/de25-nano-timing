@@ -1,11 +1,13 @@
 # A well-defined register interface
 
+> Archived. The FPGA and driver implement [interface 0.1](../../interface.md). The [verification guide](../../build.md#lean-proofs) describes which properties are proved and which are tested.
+
 The task: a register interface specified in its own document, which any FPGA design can
 implement, and a driver that depends only on it, so that one driver serves every such
 design. This would also make the driver fit to be upstreamed.
 
 The interface must be independent of the sampler. Four-phase sampling,
-eight-phase sampling and a [carry-chain TDC](subnanosecond.md#a-tdc-in-the-fpga-design)
+eight-phase sampling and a [delay-line TDC](../subnanosecond.md#a-tdc-in-the-fpga-design)
 must all work with the same driver. Changing the sampler alone must leave
 the counter units, snapshot and event read protocols, timestamp hub and
 periodic output unchanged. The driver can discover different bin counts
@@ -13,16 +15,16 @@ and calibration data without knowing how a channel samples its input.
 
 ## Where it stands
 
-The [version 0.1 specification](../interface.md) keeps the 256-byte register
+The [version 0.1 specification](../../interface.md) keeps the 256-byte register
 space and the three reads per event. Indexed channel and histogram
 access lets a TDC have more bins than would fit in a direct register
 array. A distinct ID prevents a prototype driver from misreading ticks.
-The [Lean layout](../fpga/lean/TsSpec/Registers.lean) covers the offsets,
+The [Lean layout](../../fpga/lean/TsSpec/Registers.lean) covers the offsets,
 access modes and event header.
 
-The [register map](../how-it-works.md#register-map) and the driver use whole
+The [register map](../../how-it-works.md#register-map) and the driver use whole
 ticks and per-channel bins. The optional Agilex hub operation supplies raw
-counter pairs to the common driver. The [verification guide](../build.md#lean-proofs)
+counter pairs to the common driver. The [verification guide](../../build.md#lean-proofs)
 describes the model and the implementation checks.
 
 ## What the interface has
@@ -47,7 +49,7 @@ a first release.
 ## Specification and verification
 
 Specify the register interface formally in plain Lean 4 (a design-time dependency only,
-not a build dependency; see [archive/correct-verilog.md](archive/correct-verilog.md)):
+not a build dependency; see [correct-verilog.md](correct-verilog.md)):
 
 - **Layout and behaviour in Lean 4**: define both the static register map (offsets,
   bitfields, access modes, with proofs that offsets and fields do not overlap) and an

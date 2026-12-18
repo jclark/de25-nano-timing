@@ -1,8 +1,9 @@
 # The periodic output's own interrupt, in place of channel 21
 
-A proposal (2026-12-10) to change core 0.9 and module 0.6. Built the same day as core 0.10
-and module 0.7; not yet run on a board (`TODO.md`). Where what was built differs from the
-proposal, the text below says so.
+> Archived. The output has its own interrupt. The register details below describe the prototype. See [PEROUT](../../interface.md#periodic-output) for the current protocol.
+
+This proposal changed core 0.9 and module 0.6. The text records where core 0.10
+and module 0.7 differed from the proposal.
 
 ## What is wrong now
 
@@ -93,7 +94,7 @@ Channel numbers: 0 to 20 unchanged; 21 is gone. Nothing else moves.
 ### Measuring the delay to the pin
 
 `wiring.md` ("Measuring outputs against inputs") has a jumper from pin 6 to an input, the
-input's timestamps taken against the internal channel's, and `plan/pps-outputs.md` leaves the
+input's timestamps taken against the internal channel's, and `plan/archive/pps-outputs.md` leaves the
 measurement open. For JP1 pin 6 that stays as it is, with channel 20. For JP2 pin 6, without
 channel 21, the input's timestamps are taken against the target the driver armed: that gives
 the whole delay from the output register through the pin, the jumper and the input pin, which
@@ -111,7 +112,7 @@ So module 0.7 refuses an output whose `PEROUT[12:8]` is not 0 (core 0.9 reads 21
 
 Documents to bring in line: `README.md` (the internal channels and untested features),
 `how-it-works.md` (the `PEROUT` bits, `INTERNAL`, the "Periodic output" section's step 3 and
-the lines about channel 21), `plan/pps-outputs.md` (the channel table and the line "The output
+the lines about channel 21), `plan/archive/pps-outputs.md` (the channel table and the line "The output
 is also an internal timestamp channel"), `install.md` (the probe lines "22 channels (internal
 0x300000)" and "periodic output, on channel 21", and reading the pulses back with `-i 21`),
 `wiring.md` (JP2 pin 6's row, channel 21's row in the channel table, "Measuring outputs against

@@ -97,7 +97,7 @@ Pin 3 is for an oscillator that runs whenever it is fitted, and the MCTC driver 
 Pin 1 is for an external reference that may come and go.
 These pins are input-only with weak pull-ups, so nothing toggles if nothing is connected, and the counter then runs from the onboard oscillator.
 Any of the four pins can serve as the MCTC counter reference.
-Each pin is also an MCTC channel that timestamps every Nth rising edge, once per second by default.
+Each pin is also an MCTC channel. Its divider counts the selected edges of either polarity together. With rising edges selected, the default rate is one timestamp per second.
 See [Clocking and 10 MHz references](how-it-works.md#clocking-and-10-mhz-references) for details.
 The base design can also clock the Ethernet PHC from one of these pins; see [Clocking the Ethernet PHC](install.md#clocking-the-ethernet-phc).
 

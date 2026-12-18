@@ -242,7 +242,9 @@ as functions. [Adjust](TsSpec/Adjust.lean) proves the Q32 mapping for a
 step, offset or rate change and describes a failed rearm.
 [Setup](TsSpec/Setup.lean) relates a switch result to the driver's choice,
 checks divider readback and models calibration reservation, DONE and
-channel checks, bin reads and installation. These proofs cover individual
+channel checks, bin reads and installation. It proves that the calculated
+centres stay in order and within the tick even when bins are empty.
+These proofs cover individual
 transactions and decisions. The [host replay](../../build.md) exercises
 the production C against scripted observations.
 

@@ -1,31 +1,48 @@
 # Plan
 
-The [architecture plan](plan/architecture.md) leads to the publication milestone.
-[Interface 0.1](interface.md) is implemented in the factored RTL and driver.
-See the [verification guide](build.md#lean-proofs) for the scope of the
-Lean proofs and the [board tests](TODO.md) for the next checks.
+The FPGA and Linux driver implement [MCTC interface 0.1](interface.md).
+The next milestone is [publication](plan/public.md). The remaining checks
+on the board are in [TODO.md](TODO.md).
 
-The topic plans below record what has been worked out and decided.
-Jobs that only need doing are in [TODO.md](TODO.md).
+## Open work
 
-1. **The 10 MHz inputs**: support in the FPGA design and the driver for the timing
-   board's 10 MHz inputs ([plan/10mhz.md](plan/10mhz.md)).
-2. [Bin calibration](plan/calibration.md#bin-calibration) *(done)* measures where the
-   four bins fall within a counter period on each channel.
-   [Skew calibration](plan/calibration.md#skew-calibration) remains to be done.
-   It will correct the relative delays between inputs before rounding.
-3. [Sub-nanosecond timing](plan/subnanosecond.md) preserves the fractional
-   part of a calibrated timestamp on a patched kernel.
-4. **Producing correct Verilog with AI** *(done)*: writing the design's SystemVerilog and
-   verifying that it is correct, not its synthesis
-   ([plan/archive/correct-verilog.md](plan/archive/correct-verilog.md)).
-5. **A well-defined register interface**, and a driver that depends only on it
-   ([plan/register-interface.md](plan/register-interface.md)).
-6. **Linux's DPLL subsystem**: the clocks' references visible and controllable through the
-   kernel's standard interface for them, in place of a module parameter
-   ([plan/dpll.md](plan/dpll.md)).
-7. **Making the repository public**: how to describe what this is, the documentation, and
-   private details ([plan/public.md](plan/public.md)).
-8. **The PPS outputs**: the MCTC's periodic output on JP2 pin 6 is made
-   ([plan/pps-outputs.md](plan/pps-outputs.md)); still open is what JP1 pin 6 carries, which
-   is the base's, and the delay to the pin.
+- [Fractional external timestamps](plan/subnanosecond.md#fractional-external-timestamps).
+  The driver supplies the fraction on a patched kernel. Use it in an
+  application and check the result with a PPS source.
+- [Skew calibration](plan/calibration.md#skew-calibration).
+  Measure the relative delay of each input and correct it before rounding.
+  [Bin calibration](how-it-works.md#bin-calibration) already measures the
+  intervals within each channel.
+- [Suspend and resume](#suspend-and-resume). Decide how the driver should
+  recover when the counter loses continuity.
+- [Clock reference control](plan/dpll.md). Expose the counter PLL and its
+  inputs through Linux's DPLL subsystem.
+- [Faster sampling](plan/subnanosecond.md#sampling-experiments).
+  Compare eight phases at 400 MHz and four at 500 MHz with the current
+  sampler. A LUT delay line is a further possibility.
+
+The base design supplies the [Ethernet PHC output on JP1 pin 6](wiring.md#pps-outputs).
+Any choice of another signal for that pin belongs in the base project.
+
+## Suspend and resume
+
+The driver currently [invalidates the clock](how-it-works.md#linux-driver)
+on reset or loss of lock. Decide when a resume can keep the old time
+mapping and how to recover if [STATUS](interface.md#initialisation-and-failure)
+shows a fault. Account for active timestamp inputs, queued events,
+calibration tables and any pending output pulse.
+
+## Completed plans
+
+Move implemented plans to [plan/archive/](plan/archive/). Keep outstanding
+measurements in [TODO.md](TODO.md) and move any open design questions to
+an active plan. Use the [interface specification](interface.md) and
+[how it works](how-it-works.md) for current behaviour.
+
+- [Architecture](plan/archive/architecture.md),
+  [register interface](plan/archive/register-interface.md) and
+  [external timestamps](plan/archive/external-timestamps.md)
+- [10 MHz inputs](plan/archive/10mhz.md),
+  [PPS outputs](plan/archive/pps-outputs.md) and
+  [periodic output interrupt](plan/archive/perout-irq.md)
+- [Verifying SystemVerilog](plan/archive/correct-verilog.md)

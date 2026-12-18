@@ -1,5 +1,7 @@
 # Producing correct Verilog with AI
 
+> Archived. See the [verification workflow](../../NOTES.md#verification-workflow) for the tools adopted and the [build guide](../../build.md#simulation) for commands.
+
 The task: ways for an AI to produce the design's SystemVerilog and to verify that it is
 correct, that it does what it is meant to. The key goal is a loop in which the AI can try
 something out and find out, by itself, whether it works. Synthesis into a bitstream
@@ -69,4 +71,4 @@ and `lean-hw-spec`) and a settled workflow:
 
 Applying these tools is now part of normal work on each module (such as `fpga/formal/`
 for `tsclk.sv` and `ts.sv`, and the Lean register specification in
-[../register-interface.md](../register-interface.md)).
+[the register interface plan](register-interface.md)).

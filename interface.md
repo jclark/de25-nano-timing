@@ -27,7 +27,7 @@ Widths may differ. A bin number carries no unit of time.
 
 For example, at 400 MHz the counter, NOW and output targets all advance
 on a 2.5 ns grid whether a channel uses four phases, eight phases or
-a carry-chain TDC. Channels can have different bin counts. A driver
+a delay-line TDC. Channels can have different bin counts. A driver
 uses each channel's bin centres and can apply a separate signed skew
 correction. Neither correction applies to NOW or output targets.
 

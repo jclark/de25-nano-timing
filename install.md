@@ -167,7 +167,8 @@ An invalid write or failed measurement leaves the table unchanged.
 
 ### Reading timestamps
 
-Both builds report the same rounded nanoseconds. On a [patched kernel](plan/subnanosecond.md#fractional-external-timestamps),
+The driver reports the same rounded nanoseconds on stock and patched kernels.
+With the [fractional PTP patch](https://github.com/jclark/linux/commit/23169f571cbec129255518d07ab93bf2ffd55608),
 request `PTP_TIMESTAMP_FRAC` using `PTP_EXTTS_REQUEST2`. After a successful request,
 add `t.nsec_frac / 2³²` ns to the event time to recover its fractional part.
 
