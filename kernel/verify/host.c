@@ -1,0 +1,716 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Execute both production files with checked Linux services. */
+#include "linux.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static struct platform_device pdev;
+static struct ptp_clock phc;
+static struct device_node node;
+static struct clk clocks[2];
+static struct reset_control reset;
+static struct resource mapping;
+static struct mctc *driver;
+static u32 reg[64], mac[160], bins, divs[32], hist[128];
+#define REG(off) reg[(off)/4]
+static unsigned step, inject, ncleanup, irq, group, mapped, posted, reads, writes;
+static unsigned diagnostics, events, pops, arms, attempts, changes, mdio, fail_mdio;
+static unsigned mac_bytes;
+static unsigned burst, interleave, stale, nohub, mac_enabled, wrong_div, reject_arm;
+static u64 tick, sys, captured, system_cap, trigger, target, width;
+static struct ptp_clock_event last;
+static struct cleanup { void (*fn)(void *); void *ptr; } cleanup[128];
+
+static int edge(unsigned ch, unsigned flags, int on);
+
+static bool fail(void)
+{
+	assert(!locked);
+	return ++step == inject;
+}
+static void push(void (*fn)(void *), void *p)
+{
+	assert(ncleanup < 128);
+	cleanup[ncleanup++] = (struct cleanup){ fn, p };
+}
+static void unwind(void)
+{
+	while (ncleanup) {
+		struct cleanup a = cleanup[--ncleanup];
+		assert(!locked);
+		a.fn(a.ptr);
+	}
+	assert(!locked && !mapped && !irq && !group && !phc.live && !posted);
+	assert(!clocks[0].refs && !clocks[1].refs && !reset.refs && !node.refs);
+	pdev.dev.data = driver = NULL;
+}
+int devm_add_action_or_reset(struct device *d, void (*fn)(void *), void *p)
+{
+	if (fail()) {
+		fn(p);
+		return -ENOMEM;
+	}
+	push(fn, p);
+	return 0;
+}
+void *devm_kcalloc(struct device *d, size_t n, size_t size, int f)
+{
+	if (fail()) return NULL;
+	void *p = calloc(n, size);
+	assert(p);
+	push(free, p);
+	if (!driver) driver = p;
+	return p;
+}
+char *devm_kasprintf(struct device *d, int f, const char *fmt, unsigned ch)
+{
+	char *s = devm_kcalloc(d, 1, 32, f);
+	if (s) assert(snprintf(s, 32, fmt, ch) < 32);
+	return s;
+}
+static void unmap(void *p)
+{
+	assert(!phc.live && !irq && !posted && !driver->check.pending);
+	mapped = 0;
+}
+void *devm_platform_get_and_ioremap_resource(struct platform_device *p, int i,
+					     struct resource **res)
+{
+	if (fail()) return ERR_PTR(-ENOMEM);
+	assert(!i);
+	*res = &mapping;
+	push(unmap, reg);
+	mapped = 1;
+	return reg;
+}
+static void remove_group(void *p)
+{
+	assert(group && driver->ready == !!REG(MCTC_CTRL));
+	group = 0;
+}
+int devm_device_add_group(struct device *d, struct attribute_group *g)
+{
+	if (fail()) return -ENOMEM;
+	assert(driver == d->data && driver->ready && !strcmp(g->name, "bin_centers"));
+	assert(g->attrs[driver->nch] == NULL);
+	group = 1;
+	push(remove_group, g);
+	return 0;
+}
+struct ptp_clock *ptp_clock_register(struct ptp_clock_info *i, struct device *d)
+{
+	if (fail()) return ERR_PTR(-ENOMEM);
+	assert(!phc.live && !driver->ready && !REG(MCTC_CTRL));
+	assert(i->n_ext_ts == driver->nch && i->max_adj == 1000000);
+	phc.live = 1;
+	/* The PTP callbacks can run as soon as the clock is published. */
+	assert(edge(0, 2, 1) == -EAGAIN);
+	return &phc;
+}
+void ptp_clock_unregister(struct ptp_clock *p)
+{
+	assert(p == &phc && p->live && !irq && !driver->ready && !driver->check.pending);
+	assert(edge(0, 2, 1) == -EAGAIN);
+	p->live = 0;
+}
+int platform_get_irq(struct platform_device *p, int index)
+{
+	assert(!index);
+	return fail() ? -ENXIO : 12;
+}
+static void free_irq(void *p)
+{
+	assert(irq && phc.live && !REG(MCTC_CTRL) && !driver->ready && !driver->check.pending);
+	assert(!driver->pout_on && !group);
+	/* A pending handler can finish while free_irq waits for it. */
+	mctc_irq(12, driver);
+	assert(!locked && !driver->pout_on && !REG(0x10));
+	irq = 0;
+}
+int devm_request_irq(struct device *d, int n, irqreturn_t (*fn)(int, void *),
+		     int flags, const char *name, void *p)
+{
+	if (fail()) return -ENOMEM;
+	assert(n == 12 && !flags && p == driver && fn == mctc_irq && phc.live);
+	irq = 1;
+	push(free_irq, p);
+	assert(fn(n, p) == IRQ_NONE); /* delivery before request returns */
+	return 0;
+}
+void schedule_delayed_work(struct delayed_work *w, int delay)
+{
+	assert(!locked && irq && phc.live && !w->pending && delay == HZ);
+	w->pending = 1;
+}
+void cancel_delayed_work_sync(struct delayed_work *w)
+{
+	assert(!locked);
+	w->pending = 0;
+}
+void diagnostic(const char *fmt, ...) { diagnostics++; }
+u64 ktime_get_real_ns(void) { return 1000000000; }
+void ptp_clock_event(struct ptp_clock *p, struct ptp_clock_event *e)
+{
+	assert(locked && p == &phc && p->live && irq);
+	assert(e->type == PTP_CLOCK_EXTTS && (unsigned)e->index < driver->nch);
+	last = *e;
+	events++;
+}
+bool sysfs_streq(const char *s, const char *t)
+{
+	size_t n = strlen(t);
+	return !strncmp(s, t, n) && (!s[n] || !strcmp(s+n, "\n"));
+}
+int sysfs_emit_at(char *buf, int at, const char *fmt, ...)
+{
+	assert(!locked && at >= 0 && at < 4096);
+	va_list args;
+	va_start(args, fmt);
+	int len = vsnprintf(buf + at, 4096 - at, fmt, args);
+	va_end(args);
+	assert(len > 0 && len < 4096-at);
+	return len;
+}
+int kstrtodec64(const char *s, unsigned scale, s64 *result)
+{
+	/* Input already checked for syntax and length by mctc_parse_ns. */
+	unsigned __int128 v = 0;
+	if (*s == '+') s++;
+	while (isdigit(*s)) v = v*10 + (*s++ - '0');
+	if (*s++ != '.') return -EINVAL;
+	while (scale--) {
+		v *= 10;
+		if (isdigit(*s)) v += *s++ - '0';
+	}
+	if (*s || v > KTIME_MAX) return -ERANGE;
+	*result = v;
+	return 0;
+}
+
+struct device_node *of_parse_phandle(struct device_node *n, const char *name, int i)
+{
+	assert(!strcmp(name, "jclark,smtg-mac") && !i);
+	if (nohub) return NULL;
+	node.refs++;
+	return &node;
+}
+bool of_device_is_available(struct device_node *n) { return mac_enabled; }
+int devm_mutex_init(struct device *d, struct mutex *m) { return fail() ? -ENOMEM : 0; }
+int of_address_to_resource(struct device_node *n, int i, struct resource *res)
+{
+	res->size = mac_bytes;
+	return fail() ? -EINVAL : 0;
+}
+void *devm_ioremap_resource(struct device *d, struct resource *res)
+{
+	return fail() ? ERR_PTR(-ENOMEM) : mac;
+}
+void of_property_read_u32(struct device_node *n, const char *name, u32 *v)
+{
+	assert(!strcmp(name, "snps,clk-csr"));
+	*v = 3;
+}
+struct clk *of_clk_get_by_name(struct device_node *n, const char *name)
+{
+	if (fail()) return ERR_PTR(-ENOENT);
+	unsigned i = !strcmp(name, "ptp_ref");
+	assert(i || !strcmp(name, "stmmaceth"));
+	assert(!clocks[i].refs++);
+	return clocks+i;
+}
+int clk_prepare_enable(struct clk *c)
+{
+	if (fail()) return -EIO;
+	assert(c->refs && !c->on++);
+	return 0;
+}
+void clk_disable_unprepare(struct clk *c)
+{
+	assert(!phc.live && !reset.refs && c->on-- == 1);
+}
+void clk_put(struct clk *c) { assert(!c->on && c->refs-- == 1); }
+struct reset_control *of_reset_control_array_get_exclusive(struct device_node *n)
+{
+	if (fail()) return ERR_PTR(-EBUSY);
+	assert(clocks[0].on && clocks[1].on && !reset.refs++);
+	return &reset;
+}
+int reset_control_assert(struct reset_control *r)
+{
+	assert(r->refs);
+	if (fail())
+		return -EIO;
+	r->asserted = 1;
+	return 0;
+}
+int reset_control_deassert(struct reset_control *r)
+{
+	assert(r->asserted);
+	if (fail()) return -EIO;
+	r->asserted = 0;
+	return 0;
+}
+void reset_control_put(struct reset_control *r) { assert(r->refs-- == 1); }
+void fsleep(unsigned n) { assert(n == 10000 && !locked); }
+
+static int edge(unsigned ch, unsigned flags, int on)
+{
+	struct ptp_clock_request rq = { .type = PTP_CLK_REQ_EXTTS,
+		.extts = { .index = ch, .flags = flags } };
+	return driver->info.enable(&driver->info, &rq, on);
+}
+static void agree(void)
+{
+	assert(!locked && !posted);
+	assert(driver->enabled == (driver->rising | driver->falling));
+	assert(driver->rising == REG(0x18) && driver->falling == REG(0x3c));
+	assert(!(driver->enabled & driver->calibrating_bins));
+}
+static void apply(unsigned off, u32 v)
+{
+	u32 cal = REG(0x98), mask = cal & 512 ? ~(1U << (cal & 31)) : ~0U;
+	unsigned k = REG(0x8c);
+	switch (off) {
+	case 0x10: assert(!v || irq); break;
+	case 0x14:
+		assert(!phc.live && !REG(0x18) && !REG(0x3c) && !REG(0x10) && v == 1);
+		REG(12) &= ~0x288;
+		return;
+	case 0x18: case 0x3c:
+		assert(!phc.live || locked);
+		v &= mask;
+		break;
+	case 0x34:
+		assert(!phc.live && !REG(0x18) && !REG(0x3c) && !REG(0x6c) && !(cal & 512));
+		REG(12) = 0x101 | (v << 4);
+		break;
+	case 0x94:
+		assert(!phc.live && (REG(0x68) & BIT(k)));
+		divs[k] = v;
+		return;
+	case 0x8c: assert(v < (REG(4) & 255)); break;
+	case 0x98:
+		assert(locked && (v & 256) && !(cal & 512) && !(driver->enabled & BIT(v & 31)));
+		v = 512 | (v & 31);
+		break;
+	case 0x9c: assert(!locked && v < bins && (cal & 1024)); break;
+	case 0x6c:
+		if (v == 64) { REG(off) &= ~64; return; }
+		if (v & 1) {
+			assert(v == 35 && !(REG(off) & 5) && locked);
+			target = ((u64)REG(0x74) << 32) | REG(0x70);
+			width = ((u64)REG(0x7c) << 32) | REG(0x78);
+			assert(target > tick && width >= 4 && target <= U64_MAX - width - 4);
+			arms++;
+			if (reject_arm) return;
+		}
+		break;
+	case 0x70: case 0x74: case 0x78: case 0x7c:
+		assert(locked && !(REG(0x6c) & 5));
+		break;
+	default: assert(false);
+	}
+	REG(off) = v;
+}
+
+static unsigned pending_value;
+static bool in_mac(void *p)
+{
+	return (uintptr_t)p >= (uintptr_t)mac && (uintptr_t)p < (uintptr_t)(mac+160);
+}
+void writel(u32 v, void *p)
+{
+	assert(mapped && !posted);
+	writes++;
+	if (in_mac(p)) {
+		unsigned off = (char *)p - (char *)mac;
+		assert(!locked && clocks[0].on && clocks[1].on && !reset.asserted);
+		if (off == 0x27c && (v & 65536)) {
+			assert(!(mac[off/4] & 65536));
+			trigger++;
+			captured = tick;
+			system_cap = sys;
+		} else if (off == 0x204) {
+			unsigned address = mac[0x200/4];
+			assert((address >> 16) == 21 && v == 0x5b0000);
+			unsigned n = (address & 31) - 12;
+			assert(n == mdio++ % 8);
+			u64 value = n < 4 ? system_cap : captured;
+			if (stale == 1 && n < 4) value = 0;
+			if (stale == 2 && n >= 4) value = U64_MAX;
+			v = (value >> (16*(n % 4))) & 65535;
+			if (mdio == fail_mdio) v = BIT(22);
+		}
+		mac[off/4] = v;
+		return;
+	}
+	unsigned off = (char *)p - (char *)reg;
+	assert(!(off % 4) && off && off < mapping.size && off < sizeof(reg));
+	posted = off;
+	pending_value = v;
+}
+
+u32 readl(void *p)
+{
+	assert(mapped);
+	reads++;
+	if (in_mac(p)) {
+		assert(!locked && clocks[0].on && clocks[1].on && !reset.asserted);
+		return *(u32 *)p;
+	}
+	unsigned off = (char *)p - (char *)reg;
+	assert(!(off % 4) && off < mapping.size && off < sizeof(reg));
+	if (posted) {
+		assert(off == 12 || ((posted == 0x98 || posted == 0x6c) && posted == off));
+		apply(posted, pending_value);
+		posted = 0;
+	}
+	if (phc.live && off != 12 && off != 0x98 && off != 0xa0)
+		assert(locked);
+	switch (off) {
+	case 0x20:
+		assert(locked);
+		tick++;
+		REG(0x24) = tick >> 32;
+		return tick;
+	case 0x28:
+		assert(locked && irq);
+		if (pops++ < burst) return REG(off);
+		return 0;
+	case 0x84: return ~(REG(0x18) | REG(0x3c));
+	case 0x90: return bins | ((REG(4) & BIT(22)) ? BIT(16) : 0);
+	case 0x94: return divs[REG(0x8c)] ^ wrong_div;
+	case 0x98:
+		if (!locked && (REG(off) & 512)) {
+			unsigned ch = REG(off) & 31;
+			if (interleave) {
+				assert(driver->calibrating_bins == BIT(ch));
+				if (interleave == 1) return REG(off);
+				REG(off) = 1024 | ch;
+				assert(edge(ch, 2, 1) == -EBUSY);
+				assert(edge(ch ^ 1, 2, 1) == 0);
+				assert(mctc_calibrate_bins(driver, ch ^ 1, false) == -EBUSY);
+				agree();
+				if (interleave == 3) mctc_driver.shutdown(&pdev);
+			}
+			REG(off) = 1024 | ch;
+		}
+		break;
+	case 0xa0: return hist[REG(0x9c)];
+	}
+	return REG(off);
+}
+
+void ktime_get_snapshot_id(int id, struct system_time_snapshot *snap)
+{
+	assert(!locked);
+	attempts++;
+	snap->id = id;
+}
+u64 arch_timer_read_counter(void) { return ++sys; }
+void udelay(unsigned n)
+{
+	assert(n == 1 && !locked);
+	if (changes) {
+		changes--;
+		assert(!driver->info.adjtime(&driver->info, 10));
+	}
+}
+int get_device_system_crosststamp(int (*fn)(ktime_t *, struct system_counterval_t *, void *),
+				  void *ctx, struct system_time_snapshot *snap,
+				  struct system_device_crosststamp *cts)
+{
+	assert(!locked && snap->id == cts->clock_id);
+	assert(!fn(&cts->device, &cts->system, ctx));
+	assert(cts->system.cs_id == CSID_ARM_ARCH_COUNTER && cts->system.cycles == system_cap);
+	assert(cts->device == driver->anchor_ns + captured - driver->anchor_cyc);
+	return 0;
+}
+
+static void init(unsigned nch, unsigned depth, unsigned b, unsigned caps)
+{
+	memset(reg, 0, sizeof(reg));
+	memset(mac, 0, sizeof(mac));
+	memset(divs, 0, sizeof(divs));
+	reset.asserted = 0;
+	step = inject = reads = writes = diagnostics = events = pops = arms = 0;
+	trigger = attempts = changes = mdio = fail_mdio = 0;
+	burst = interleave = stale = nohub = mac_enabled = wrong_div = reject_arm = 0;
+	clock = -1;
+	ref_rate = 1;
+	mapping.size = 256;
+	mac_bytes = sizeof(mac);
+	REG(0) = 0x4d435431;
+	REG(0x80) = 1;
+	REG(4) = nch | (depth << 8) | (caps << 20);
+	REG(8) = 1000000000;
+	REG(12) = 0x301;
+	mac[0x110/4] = 0x22;
+	sys = 0x1234567880000000ULL;
+	tick = 0x100000010ULL;
+	bins = b;
+	for (unsigned i = 0; i < 128; i++) hist[i] = 4096;
+}
+static int probe(void) { return mctc_driver.probe(&pdev); }
+
+static void lifetime(void)
+{
+	init(3, 6, 4, 7);
+	assert(!probe());
+	unsigned count = step;
+	assert(!edge(0, 0, 1));
+	agree();
+	unwind();
+	assert(!REG(0x18) && !REG(0x10));
+	for (unsigned i = 1; i <= count; i++) {
+		init(3, 6, 4, 7);
+		inject = i;
+		assert(probe() < 0);
+		unwind();
+		assert(!REG(0x10));
+	}
+	printf("%u probe failure points, ", count);
+}
+static void discovery(void)
+{
+	for (unsigned i = 0; i < 14; i++) {
+		init(1, 1, 1, 0);
+		switch (i) {
+		case 0: mapping.size--; break;
+		case 1: REG(0)++; break;
+		case 2: REG(0x80)++; break;
+		case 3: REG(4) = 256; break;
+		case 4: REG(4) = 256 + 33; break;
+		case 5: REG(4) = 1; break;
+		case 6: REG(4) = 13*256+1; break;
+		case 7: REG(4) |= 5 << 16; break;
+		case 8: REG(8) = 999999; break;
+		case 9: REG(8)++; break;
+		case 10: REG(0x1c) = 2; break;
+		case 11: bins = 0; break;
+		case 12: bins = 129; break;
+		case 13: REG(0x68) = 2; break;
+		}
+		assert(probe() < 0);
+		if (i < 11) assert(!writes);
+		if (i < 3) assert(reads == i);
+		unwind();
+	}
+	for (unsigned i = 1; i <= 128; i++) {
+		init((i-1)%32+1, (i-1)%12+1, i, i%8);
+		nohub = 1;
+		assert(!probe());
+		assert(!driver->capture && !driver->info.getcrosststamp);
+		assert(driver->nch == (i-1)%32+1 && driver->fifo_depth == 2U << ((i-1)%12));
+		assert(driver->channels[driver->nch-1].bins == i);
+		assert(driver->has_pout == !!(i & 2) && driver->has_falling == !!(i & 1));
+		assert(edge(driver->nch-1, 4, 1) == (i%2 ? 0 : -EOPNOTSUPP));
+		agree();
+		unwind();
+	}
+	for (unsigned n = 1; n <= 4; n++) {
+		for (unsigned mode = 0; mode < 4; mode++) {
+			init(4, 2, 2, 1);
+			REG(4) |= n << 16;
+			REG(0x60) = 0x83828180 & (0xffffffffU >> (32-8*n));
+			REG(0x64) = 10000000;
+			REG(0x38) = BIT(n-1);
+			REG(0x68) = 15;
+			ref_rate = 1000;
+			if (mode == 1) wrong_div = 1;
+			if (mode == 2) REG(0x60) |= 31;
+			if (mode == 3) REG(0x64) = 0;
+			int ret = probe();
+			if (mode) assert(ret < 0);
+			else {
+				assert(!ret && REG(0x34) == n);
+				for (unsigned j = 0; j < 4; j++) assert(divs[j] == (j < n ? 9999 : 0));
+			}
+			unwind();
+		}
+	}
+}
+static void tables(void)
+{
+	init(2, 6, 128, 7);
+	REG(8) = 1000000;
+	assert(!probe());
+	struct mctc_channel *c = driver->channels;
+	struct device_attribute *a = &c->attr;
+	char page[4096];
+	s64 saved[128];
+	memcpy(saved, c->bin_center_q32, sizeof(saved));
+	int n = a->show(&pdev.dev, a, page);
+	assert(n > 0 && n < 4096 && page[n-1] == '\n');
+	memset(c->bin_center_q32, 0, sizeof(saved));
+	assert(a->store(&pdev.dev, a, page, n) == n);
+	assert(!memcmp(saved, c->bin_center_q32, sizeof(saved)));
+	assert(!edge(0, 2, 1));
+	assert(a->store(&pdev.dev, a, page, n) == -EBUSY);
+	assert(!edge(0, 2, 0));
+	page[2] = 0;
+	assert(a->store(&pdev.dev, a, page, n) == -EINVAL);
+	unwind();
+
+	init(2, 6, 2, 7);
+	assert(!probe());
+	c = driver->channels;
+	a = &c->attr;
+	const char *bad[] = {"-0.1 0.5", "0.4 0.3", "0.4 1.0", "0.4", ".1 0.2",
+			     "0.12345678901 0.8", "0.5 0.7 ", "0.5 0.7 0.9", "0.0 99999999999.0"};
+	for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); i++)
+		assert(a->store(&pdev.dev, a, bad[i], strlen(bad[i])) == -EINVAL);
+	assert(a->store(&pdev.dev, a, "0.0 0.5", 7) == 7);
+	hist[0] = hist[1] = 0;
+	assert(a->store(&pdev.dev, a, "calibrate", 9) == -EIO && !c->bin_center_q32[0]);
+	hist[0] = 4096;
+	interleave = 1;
+	assert(a->store(&pdev.dev, a, "calibrate", 9) == -ETIMEDOUT);
+	assert(!driver->calibrating_bins && edge(0, 2, 1) == -EBUSY);
+	agree();
+	REG(0x98) = 1024;
+	assert(!edge(0, 2, 1));
+	agree();
+	assert(!edge(0, 2, 0));
+	interleave = 2;
+	assert(a->store(&pdev.dev, a, "calibrate", 9) == 9 && c->bin_center_q32[0] == 1LL << 31);
+	assert(!edge(1, 2, 0));
+	hist[1] = 4096;
+	interleave = 3;
+	assert(a->store(&pdev.dev, a, "calibrate", 9) == -EIO);
+	assert(c->bin_center_q32[0] == 1LL << 31 && !driver->ready && !driver->enabled);
+	unwind();
+}
+
+static void service(void)
+{
+	for (unsigned depth = 1; depth <= 12; depth++) {
+		init(32, depth, 2, 7);
+		assert(!probe());
+#ifdef FRACTIONAL
+		assert(driver->info.supported_extts_flags & 32);
+#else
+		assert(!(driver->info.supported_extts_flags & 32));
+#endif
+		for (unsigned i = 0; i < 32; i++) assert(!edge(i, 6, 1));
+		agree();
+		REG(0x28) = 0xc01f0001;
+		REG(0x2c) = tick;
+		REG(0x30) = tick >> 32;
+		REG(0x5c) = 255U << 24;
+		REG(0x88) = BIT(31);
+		burst = 4096;
+		pops = reads = writes = diagnostics = 0;
+		assert(mctc_irq(12, driver) == IRQ_HANDLED);
+		unsigned limit = min(2U << depth, 128U);
+		assert(events == limit && pops == limit && !writes && reads == 19 + 4*limit);
+		assert(diagnostics == 2 && driver->missed[31] == 255);
+		assert(last.index == 31 && last.timestamp == 1000000033);
+#ifdef FRACTIONAL
+		assert(last.timestamp_frac == -(1 << 30));
+#endif
+		REG(12) |= 512;
+		assert(mctc_irq(12, driver) == IRQ_HANDLED);
+		assert(events == limit && driver->bad && !driver->enabled);
+		assert(edge(1, 2, 1) == -EIO);
+		agree();
+		unwind();
+	}
+}
+static void worker(void)
+{
+	struct delayed_work *w = &driver->check;
+	assert(w->pending);
+	w->pending = 0;
+	w->work.fn(&w->work);
+	assert(w->pending && !locked);
+}
+static void output(void)
+{
+	init(3, 6, 2, 7);
+	assert(!probe());
+	struct ptp_clock_info *i = &driver->info;
+	struct ptp_clock_request r = { .type = PTP_CLK_REQ_PEROUT,
+		.perout = { .period.nsec = 1000000, .flags = 6, .phase.nsec = 500000,
+			     .on.nsec = 1000 } };
+	struct timespec64 ts;
+	struct ptp_system_timestamp sts = {};
+	assert(!i->gettimex64(i, &ts, &sts) && ts.tv_sec == 1 && ts.tv_nsec == 1 && sts.stage == 2);
+	assert(!i->enable(i, &r, 1));
+	assert(arms == 1 && target == driver->anchor_cyc + 500000 && width == 1000);
+	tick = target;
+	u64 first = target;
+	REG(0x6c) = 0x6a;
+	assert(mctc_irq(12, driver) == IRQ_HANDLED);
+	assert(arms == 2 && target == first+1000000);
+	assert(!i->adjfine(i, 65536) && driver->mult == (1ULL << 32) + 4294);
+	assert(!i->adjtime(i, -1000));
+	assert(!i->settime64(i, &(struct timespec64){ 2, 17 }));
+	assert(driver->generation == 3 && driver->pout_on);
+	tick = target+1;
+	worker();
+	assert(target > tick);
+	reject_arm = 1;
+	REG(0x6c) = 0x22;
+	worker();
+	assert(!driver->pout_on && !REG(0x6c) && !driver->pout_err);
+	reject_arm = 0;
+	r.perout.flags = 0;
+	assert(!i->enable(i, &r, 1));
+	assert(!i->enable(i, &r, 0));
+	r.perout.period.nsec--;
+	assert(i->enable(i, &r, 1) == -ERANGE);
+	r.perout.period.nsec++;
+	assert(!i->enable(i, &r, 1));
+	mctc_driver.shutdown(&pdev);
+	assert(!REG(0x6c) && !REG(0x10) && !driver->check.pending);
+	assert(i->enable(i, &r, 1) == -EAGAIN && edge(0, 2, 1) == -EAGAIN);
+	assert(mctc_irq(12, driver) == IRQ_NONE);
+	unwind();
+}
+static void cross(void)
+{
+#ifdef CONFIG_ARM_ARCH_TIMER
+	for (unsigned mode = 0; mode < 6; mode++) {
+		init(2, 4, 1, 0);
+		assert(!probe());
+		changes = mode <= 3 ? mode : 0;
+		stale = mode >= 4 ? mode-3 : 0;
+		struct system_device_crosststamp cts = { .clock_id = 2 };
+		int ret = driver->info.getcrosststamp(&driver->info, &cts);
+		assert(ret == (stale ? -EIO : mode == 3 ? -EAGAIN : 0));
+		assert(attempts == (mode >= 4 ? 1 : min(mode+1, 3U)) && attempts == trigger);
+		assert(mdio == 8*trigger && !(mac[0x27c/4] & 65536));
+		unwind();
+	}
+	for (unsigned n = 1; n <= 8; n++) {
+		init(1, 1, 1, 0);
+		assert(!probe());
+		fail_mdio = n;
+		struct system_device_crosststamp cts = {};
+		assert(driver->info.getcrosststamp(&driver->info, &cts) == -ETIMEDOUT);
+		assert(mdio == n && !(mac[0x27c/4] & 65536));
+		unwind();
+	}
+	init(1, 1, 1, 0);
+	mac_bytes--;
+	assert(probe() == -EINVAL);
+	unwind();
+	init(1, 1, 1, 0);
+	mac_enabled = 1;
+	assert(probe() == -EBUSY);
+	unwind();
+#endif
+}
+
+int main(void)
+{
+	lifetime();
+	discovery();
+	tables();
+	service();
+	output();
+	cross();
+	puts("driver lifecycle and bus checks passed");
+}
