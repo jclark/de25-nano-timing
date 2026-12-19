@@ -103,6 +103,10 @@ inductive Session (d : Device) (period : Nat) (p : PHC) : Boundary → Prop wher
   | linux {b : Boundary} {x : Life} (prev : Session d period p b) (event : Lifetime.Event b.life x)
       (normal : x.halted = b.life.halted) (drained : canLeave b x) :
       Session d period p (b.clock x)
+  | enableIRQ {b : Boundary} {t} (prev : Session d period p b)
+      (line : b.life.stage = .line) (openLine : b.life.closing = false)
+      (store : Memory.Store d b.hw CTRL 1 STATUS t) :
+      Session d period p {b with hw := t}
   | unregister {b : Boundary} {t} (prev : Session d period p b)
       (stage : b.life.stage = .clock) (closed : b.life.closing)
       (drained : b.life.users .ptp = 0) (stop : Stop d b.ram b.hw t) :
@@ -131,6 +135,11 @@ theorem Session.invariant (x : Session d period p b) : Invariant d period p b :=
       (.acquire .mapped rfl rfl rfl),rfl,by simp [boot]⟩
   | linux _ event _ drained ih =>
     exact ⟨.next ih.history (.ready _ _),ih.clock,.next ih.resources event,rfl,drained.1⟩
+  | enableIRQ _ _ _ store ih =>
+    obtain ⟨u,before,after⟩ := store.split (by decide) (by decide)
+    have access : Frame d u (write d u CTRL 1).2 := .access rfl rfl rfl rfl rfl
+    have f := ((Frame.gap before).trans access).trans (.gap after)
+    exact ⟨f.history ih.history,ih.clock,ih.resources,ih.gate,ih.sleeping⟩
   | unregister _ stage closed drained stop ih =>
     have release := Lifetime.Event.release .mapped closed (by rw [stage]; rfl) (by
       intro c eq; rw [stage] at eq; cases c <;> first | exact drained | contradiction)
@@ -180,7 +189,7 @@ theorem Session.offline (x : Session d period p b)
     have same := (op.project prev.invariant.history prev.invariant.clock).2.2.1
     rw [same] at low
     exact ((Nat.not_le_of_lt low) (prev.invariant.resources.live _ entered).2.1).elim
-  | outside _ _ ih => exact ih low
+  | enableIRQ _ _ _ _ ih | outside _ _ ih => exact ih low
   | unregister | halt => rfl
 
 theorem Session.removed (x : Session d period p b) (pos : 0 < period)

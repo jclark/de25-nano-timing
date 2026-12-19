@@ -19,7 +19,7 @@ def seen (s : State) := (read dev s NOW_LO response).2
 def armed := cold.select 0 request 12 0
 def result (s : State) := masks dev (seen s) armed.cfg
 
-private def install (s : State) (off : masks dev s (cold.off 0).cfg = s)
+def install (s : State) (off : masks dev s (cold.off 0).cfg = s)
     (idle : (read dev s IDLE).1.getLsbD 0) (ok : readStatus dev (seen s))
     (data : armed = cold.select 0 request (now dev s (seen s) response)
       (missedWord dev s 0 {})) : Capture dev cold 0 request s (result s) armed where

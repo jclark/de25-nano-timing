@@ -83,6 +83,53 @@ For instance, output service can change the pulse state while preserving
 the channel registers. Its detailed timing contract is proved separately.
 A history is not a cycle-accurate schedule of the Linux kernel.
 
+## From a captured edge to a PTP notification
+
+Start with [`Delivery.capture_to_notification`](TsSpec/Delivery.lean).
+It follows one accepted sample through the clocked array and the
+driver's IRQ service in a session that began at probe.
+
+1. [`Micro.Array.deliver`](TsSpec/Micro/Delivery.lean) follows the
+   request toggle and holding slot across arbitrary fast and system
+   edges, including coincident edges. It derives a FIFO position for
+   the captured channel, polarity, tick and bin. The register block
+   asserts IRQ on the next system edge with CTRL enabled and reset
+   released, given the array's empty signal.
+2. The session invariant connects the settled hardware enables to the
+   protected software masks. A sample at or after the channel cutoff
+   passes the driver's selection test. The bin indexes a published
+   table and the 64-bit load preserves its value.
+3. A healthy `Pass` reads EVT, LO, HI and STATUS for each pop. More
+   records may arrive between any two reads. The result locates the
+   notification after exactly the older FIFO entries that survive
+   selection and time conversion, even if two entries are identical.
+   It gives the channel and rounded nanoseconds under the current PHC
+   mapping, plus the signed fraction when supported. The resulting
+   session includes Linux IRQ entry and return around the drain.
+
+The bound counts system edges after capture with space in the FIFO,
+no clock switch and no delay at the first request synchronizer stage.
+Two such edges suffice for visibility and one per channel for round-robin
+service. Other edges can still make progress. `board_delivery` uses
+23 such edges for 21 channels and constructs a service pass for the
+64-entry FIFO when arrivals cease during the drain.
+
+The guarantee starts at a selected hit with a free slot and ordered
+toggles. Until service the bus is idle or reads STATUS, the background
+obeys the bus contract and there is no resynchronisation. Linux must
+admit and schedule the IRQ. The theorem requires a healthy device and
+driver, valid FIFO entries, depth at most 128, a cutoff in the same tick
+epoch and a representable timestamp. It covers the input drain within
+the handler. Output service, missed-count accounting, Linux queueing
+and the time until userspace runs are separate.
+
+[`Examples.Delivery.edge`](TsSpec/DeliveryExample.lean) supplies a
+complete one-channel example. It starts at CLEAR, registers the IRQ,
+writes CTRL with a STATUS readback and enables rising edges at tick 12.
+Two fast edges propagate the mask. A hit at tick 13 crosses into the FIFO
+on the third system edge. Both PTP layouts report channel 0 at 130 ns.
+The fractional layout also reports 25 units of 2⁻³² ns.
+
 ## Contracts and proof boundaries
 
 | Operation | Lean result | Boundary |

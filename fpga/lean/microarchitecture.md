@@ -269,8 +269,7 @@ the next system edge. The [bus proofs](TsSpec/Timestamp.lean) describe
 how continued reads drain older records and reconstruct the timestamp.
 [Service](TsSpec/Micro/Service.lean) proves the same grant bound for
 independently delayed request and acknowledgement crossings once the
-request is visible. The results are separate lemmas with explicit
-preconditions.
+request is visible.
 
 [Array](TsSpec/Micro/Array.lean) and [Front](TsSpec/Micro/Front.lean)
 parameterise the event path by the discovered dimensions. Each holding
@@ -283,6 +282,14 @@ starts at the sampler port and uses a running device with reset released.
 `production` instantiates 21 channels, 64 FIFO entries and four bins.
 The RAM pointer proof and flattened RTL comparison retain the smaller
 dimensions in the table.
+
+[`Array.deliver`](TsSpec/Micro/Delivery.lean) follows an accepted
+sample forward. Its progress measure counts the request synchronizer
+stages still to cross, then the round-robin distance to the pending
+channel. [`Driver.Delivery.capture_to_notification`](TsSpec/Delivery.lean)
+connects the resulting FIFO position to the register block's IRQ and
+the exact position and timestamp in the driver's notification stream.
+See the [service assumptions and example](driver.md#from-a-captured-edge-to-a-ptp-notification).
 
 ## How the RTL comparison works
 

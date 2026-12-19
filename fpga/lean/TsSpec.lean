@@ -50,4 +50,6 @@ import TsSpec.Ownership
 import TsSpec.Session
 import TsSpec.SelectionExamples
 import TsSpec.Results
+import TsSpec.Delivery
+import TsSpec.DeliveryExample
 import TsSpec.DriverAudit

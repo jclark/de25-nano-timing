@@ -1,3 +1,5 @@
+import TsSpec.DeliveryExample
+import TsSpec.Delivery
 import TsSpec.Tables
 import Lean
 import TsSpec.Results
@@ -9,6 +11,7 @@ open Lean TsSpec.Driver
 
 run_cmd do
   let checked := [
+    ``Delivery.capture_to_notification, ``Delivery.board_delivery, ``Examples.Delivery.edge,
     ``initial_tables, ``Session.tables, ``Tables.read, ``Session.safe, ``Session.removed, ``Probe.start, ``Lifetime.Prefix.live,
     ``Enable.authorized, ``Enable.success_masks, ``Enable.other, ``Enable.errors,
     ``History.publish, ``History.boundary, ``Halt.off, ``Lock.Execution.visible, ``Lock.Execution.published,
