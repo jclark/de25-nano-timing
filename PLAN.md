@@ -20,6 +20,9 @@ on the board are in [TODO.md](TODO.md).
 - [Faster sampling](plan/subnanosecond.md#sampling-experiments).
   Compare eight phases at 400 MHz and four at 500 MHz with the current
   sampler. A LUT delay line is a further possibility.
+- [PHC-tracked 10 MHz output](plan/10mhz-output.md).
+  Generate edges in hardware from the driver's time mapping. Investigate
+  dynamic PLL phase shifts for finer edge placement.
 
 The base design supplies the [Ethernet PHC output on JP1 pin 6](wiring.md#pps-outputs).
 Any choice of another signal for that pin belongs in the base project.
