@@ -38,7 +38,7 @@ This is a working prototype, not a release.
 | Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, bin calibration control and periodic output, Lean 4 proofs of the [driver model](fpga/lean/driver.md) and hardware, and [driver checks](kernel/verify/README.md) using CBMC and GCC. |
 | Bin calibration | The driver measures bin centres on all 21 channels once at load. You can [recalibrate an idle channel](install.md#bin-calibration) before a measurement. |
 | Skew calibration | [Load the build's estimates](install.md#input-skew) or supply measured delays. Each channel starts with zero correction. |
-| Interfaces | [Register interface 0.1](interface.md) uses ID MCT1. Install core 0.14 and module 0.14 together. |
+| Interfaces | [Register interface 0.1](interface.md) uses ID MCT1. Install core 0.15 and module 0.14 together. |
 
 ## Documentation
 
