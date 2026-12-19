@@ -23,14 +23,15 @@ static u64 mul_u64_add_u64_div_u64(u64 a, u64 b, u64 c, u64 d)
 	return ((unsigned __int128)a * b + c) / d;
 }
 #define mul_u64_u64_div_u64(a, b, d) mul_u64_add_u64_div_u64(a, b, 0, d)
+#define mul_u64_u64_div_u64_roundup(a, b, d) mul_u64_add_u64_div_u64(a, b, (d) - 1, d)
 #include "../driver/mctc_time.h"
 
-int stamp(u64 a, u64 ns, u32 frac, u64 mult, u64 tick, u64 center,
+int stamp(u64 a, u64 ns, u32 frac, u64 mult, u64 tick, s64 center, s64 skew,
 	  u64 base, u64 *whole, s32 *residual)
 {
 	struct ptp_clock_event e;
 
-	if (!mctc_timestamp(mctc_time_at(a, ns, frac, mult, tick), center,
+	if (!mctc_timestamp(mctc_time_at(a, ns, frac, mult, tick), center, skew,
 			    mult, base, &e))
 		return 0;
 	*whole = e.timestamp;

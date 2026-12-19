@@ -135,7 +135,23 @@ The timing model for the four-phase design estimates up to about 3 ns between
 the earliest and latest phase-0 samplers across the 16 PPS inputs at a slow corner.
 The internal oscillator enters after the signal has travelled from the pin to the calibration switch.
 Bin calibration therefore cannot measure the skew caused by that part of the input path.
-The current driver leaves skew uncorrected. See [skew calibration](plan/calibration.md#skew-calibration).
+
+The build estimates rising-edge skew for each header input relative to channel 0.
+Bin calibration locates the bin centres relative to the phase-0 sample.
+For each Quartus timing corner, `window6.txt` gives the phase-0 sampling
+instant at the pin relative to channel 0. An earlier sampling instant makes
+the same edge appear later, so `fpga/skew.py` reverses the sign. It takes
+the midpoint of the lowest and highest estimates for each input. This
+minimises the largest discrepancy with the reported corners. The corners
+do not bound actual errors on a board. The estimates exclude external
+circuitry, board traces and cables. Channel 20 has no input pin.
+
+The driver [accepts a skew per channel](install.md#input-skew), initially zero.
+It subtracts the skew from the bin centre for both edge directions before
+scaling by the PHC rate. The signed offset can extend beyond either end of
+the tick. Only the final timestamp is rounded to whole nanoseconds.
+For higher accuracy, [measure the relative delays](plan/calibration.md#measuring-skew)
+using an edge common to the inputs.
 
 ## Clocking and 10 MHz references
 

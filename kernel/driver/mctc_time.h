@@ -20,10 +20,16 @@ static inline mctc_q32 mctc_time_at(u64 anchor_cyc, u64 anchor_ns, u32 frac,
 /* Keep the signed residual relative to the nearest ns. The low word
  * interpreted as s32 is exactly this residual, including a tie at -0.5.
  */
-static inline bool mctc_timestamp(mctc_q32 time, u64 center, u64 mult,
+static inline bool mctc_timestamp(mctc_q32 time, s64 center, s64 skew, u64 mult,
 				  u64 base_mult, struct ptp_clock_event *event)
 {
-	time += mul_u64_u64_div_u64(center, mult, base_mult);
+	s64 offset = center - skew;
+
+	/* Scale the whole signed offset, rounding down even before the tick. */
+	if (offset < 0)
+		time -= mul_u64_u64_div_u64_roundup(-offset, mult, base_mult);
+	else
+		time += mul_u64_u64_div_u64(offset, mult, base_mult);
 	if (time < 0 || time >= ((mctc_q32)KTIME_MAX << MCTC_SHIFT) + MCTC_NS_Q32 / 2)
 		return false;
 	event->timestamp = (time + MCTC_NS_Q32 / 2) >> MCTC_SHIFT;

@@ -5,6 +5,7 @@
 # Output: fpga/out/fpga.rbf                         the core image
 #         fpga/out/fpga.dtbo                        its device tree overlay
 #         fpga/out/window6.txt                      the sampling instants per channel
+#         fpga/out/skew.ns, fpga/out/load-skew.sh   input skew estimates and loader
 #         fpga/out/check.json                       the checks of the compile (check.py)
 #         fpga/out/de25-nano-core-timing_<version>_arm64.deb
 # The package is made only if check.py passes.
@@ -43,6 +44,8 @@ WORK=$here/work/build OUT=$here/out "$BASE/fpga/build.sh" "$here"
 BASE=$BASE "$here/test-fourphase/window6.sh" > "$here/out/window6.txt"
 "$here/check.py" --window6 "$here/out/window6.txt" --json "$here/out/check.json" ||
     fail "the checks failed: see above, and $here/out/check.json"
+"$here/skew.py" "$here/out"
+cp "$here/load-skew.sh" "$here/out/"
 DESCRIPTION="The timing core: the base core plus a multi-channel timestamping clock (MCTC)
 with 21 timestamping channels (16 inputs and four 10 MHz inputs on the GPIO headers, one
 internal) and a periodic output, its counter's clock from the board's oscillator or a

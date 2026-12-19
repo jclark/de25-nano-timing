@@ -32,7 +32,7 @@ You will still need to build U-Boot in that clone before the core build can fini
 
 The compile takes about 25 minutes.
 It stops with an error if timing is not met or if the design changes any SoC settings.
-Next, `fpga/test-fourphase/window6.sh` extracts the sampling instants of every channel from the timing model (taking a few minutes), and `fpga/check.py` checks the compile.
+Next, `fpga/test-fourphase/window6.sh` extracts the sampling instants of every header input from the timing model (taking a few minutes), and `fpga/check.py` checks the compile.
 For each header channel, `window6.py` checks that all four pin-to-sampler paths pass through the same calibration switch.
 The `.deb` package is created only if no check fails:
 
@@ -65,8 +65,14 @@ Results go in `fpga/out/`:
 | `fpga.rbf` | FPGA core image, about 2 MB |
 | `fpga.dtbo` | Device tree overlay (base overlay plus `fpga/overlay/mctc.dtso`) |
 | `window6.txt` | Sampling instants of each channel's four samplers across timing corners |
+| `skew.ns`, `load-skew.sh` | [Estimated input skews](how-it-works.md#skew-calibration) and [loader](install.md#input-skew) for this image, supplied separately from the package |
 | `check.json` | Check results and metrics from `fpga/check.py` |
 | `de25-nano-core-timing_<version>_arm64.deb` | Debian package with the core image and overlay (see [install.md](install.md)) |
+
+To produce the estimates for an existing build, put its matching `window6.txt`
+and `fpga.rbf` in one directory and run `fpga/skew.py DIRECTORY`. Use
+`fpga/load-skew.sh` with the resulting `skew.ns`. The generator records the
+image hash, so keep the report with the image it describes.
 
 The build tree is `fpga/work/build`.
 After modifying a source file, delete `fpga/work/build` and build again; the base build script refuses to reuse a build tree prepared from different sources.
@@ -237,6 +243,7 @@ Run these from the repository root with Lean, Verilator, a host C and C++ compil
 
 ```
 fpga/sim/run-replay.sh
+fpga/sim/skew.py
 kernel/test/time.py
 ```
 
@@ -263,11 +270,13 @@ MMIO adapter. The adapter supplies clock and fault bits and drives arrivals,
 resets and lock loss. Replay compares each access, the driver result, the
 event latch and the FIFO level. It also requires detection of a deliberate
 substitution of the next head's high word.
-The second test compares the production calibration, conversion and output-target helpers
+`fpga/sim/skew.py` checks the estimates and tests the loader against temporary
+files, including a mismatched image and rollback after a write failure.
+`kernel/test/time.py` compares the production calibration, signed skew, conversion and output-target helpers
 with Python integer arithmetic using both PTP event layouts. Kernel division helpers have host equivalents.
 These comparisons exercise specific cases. The Lean theorems quantify over the model,
 and the SymbiYosys properties apply directly to RTL under their harness assumptions.
-Neither test proves formal equivalence of the implementations to Lean.
+These tests do not prove formal equivalence of the implementations to Lean.
 
 ## Kernel module
 

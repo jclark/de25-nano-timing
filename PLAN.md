@@ -10,7 +10,7 @@ on the board are in [TODO.md](TODO.md).
   The driver supplies the fraction on a patched kernel. Use it in an
   application and check the result with a PPS source.
 - [Skew calibration](plan/calibration.md#skew-calibration).
-  Measure the relative delay of each input and correct it before rounding.
+  Measure the relative delay of each input and check the build's estimates.
   [Bin calibration](how-it-works.md#bin-calibration) already measures the
   intervals within each channel.
 - [Suspend and resume](#suspend-and-resume). Decide how the driver should

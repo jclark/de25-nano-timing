@@ -167,9 +167,11 @@ MODULE_PARM_DESC(ref_rate,
 
 struct mctc_channel {
 	struct device_attribute attr;
+	struct device_attribute skew_attr;
 	unsigned int bins;
 	bool can_calibrate;
 	s64 *bin_center_q32;	/* ns from the start of the period */
+	s64 skew_q32;		/* ns late relative to the reference input */
 };
 
 struct mctc {
@@ -224,6 +226,7 @@ struct mctc {
 	u32 calibrating_bins;	/* mask, at most one channel */
 	struct mctc_channel *channels;
 	struct attribute_group bin_centers_group;
+	struct attribute_group skew_group;
 
 	struct delayed_work check;	/* the counter's clock, once a second */
 	struct mctc_capture *capture;
@@ -991,7 +994,7 @@ static irqreturn_t mctc_irq(int irq, void *data)
 		chan = &mctc->channels[ch];
 		if (raw.bin >= chan->bins ||
 		    !mctc_timestamp(mctc_time(mctc, raw.tick), chan->bin_center_q32[raw.bin],
-				    mctc->mult, mctc->base_mult, &event))
+				    chan->skew_q32, mctc->mult, mctc->base_mult, &event))
 			continue;
 		event.index = ch;
 		ptp_clock_event(mctc->ptp, &event);
@@ -1441,6 +1444,9 @@ static int mctc_parse_ns(const char **pos, s64 *value)
 	token[p - start] = '\0';
 	if (kstrtodec64(token, MCTC_DECIMALS, &decimal))
 		return -EINVAL;
+	/* The most negative decimal rounds outside s64 on readback. */
+	if (decimal == S64_MIN)
+		return -ERANGE;
 	*value = mctc_decimal_to_q32(decimal);
 	*pos = p;
 	return 0;
@@ -1541,16 +1547,55 @@ static ssize_t bin_centers_store(struct device *dev, struct device_attribute *at
 	return len;
 }
 
+static ssize_t skew_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mctc_channel *chan = container_of(attr, struct mctc_channel, skew_attr);
+	struct mctc *mctc = dev_get_drvdata(dev);
+	s64 skew;
+	int len;
+
+	scoped_guard(spinlock_irqsave, &mctc->lock)
+		skew = chan->skew_q32;
+	len = mctc_emit_ns(buf, 0, skew);
+	return len + sysfs_emit_at(buf, len, "\n");
+}
+
+static ssize_t skew_store(struct device *dev, struct device_attribute *attr,
+			  const char *buf, size_t len)
+{
+	struct mctc_channel *chan = container_of(attr, struct mctc_channel, skew_attr);
+	struct mctc *mctc = dev_get_drvdata(dev);
+	unsigned int ch = chan - mctc->channels;
+	const char *p = buf;
+	s64 skew;
+	int ret;
+
+	if (memchr(buf, '\0', len))
+		return -EINVAL;
+	ret = mctc_parse_ns(&p, &skew);
+	if (ret)
+		return ret;
+	if (!sysfs_streq(p, ""))
+		return -EINVAL;
+
+	guard(spinlock_irqsave)(&mctc->lock);
+	if ((mctc->calibrating_bins | mctc->enabled) & BIT(ch))
+		return -EBUSY;
+	chan->skew_q32 = skew;
+	return len;
+}
+
 static int mctc_bins_init(struct mctc *mctc, bool has_cal)
 {
 	struct device *dev = mctc->dev;
-	struct attribute **attrs;
+	struct attribute **attrs, **skew;
 	unsigned int ch, k;
 	bool any_cal = false;
 
 	mctc->channels = devm_kcalloc(dev, mctc->nch, sizeof(*mctc->channels), GFP_KERNEL);
 	attrs = devm_kcalloc(dev, mctc->nch + 1, sizeof(*attrs), GFP_KERNEL);
-	if (!mctc->channels || !attrs)
+	skew = devm_kcalloc(dev, mctc->nch + 1, sizeof(*skew), GFP_KERNEL);
+	if (!mctc->channels || !attrs || !skew)
 		return -ENOMEM;
 
 	for (ch = 0; ch < mctc->nch; ch++) {
@@ -1579,11 +1624,19 @@ static int mctc_bins_init(struct mctc *mctc, bool has_cal)
 		attr->show = bin_centers_show;
 		attr->store = bin_centers_store;
 		attrs[ch] = &attr->attr;
+		sysfs_attr_init(&chan->skew_attr.attr);
+		chan->skew_attr.attr.name = attr->attr.name;
+		chan->skew_attr.attr.mode = 0644;
+		chan->skew_attr.show = skew_show;
+		chan->skew_attr.store = skew_store;
+		skew[ch] = &chan->skew_attr.attr;
 	}
 	if (has_cal != any_cal)
 		return dev_err_probe(dev, -EINVAL, "inconsistent calibration capabilities\n");
 	mctc->bin_centers_group.name = "bin_centers";
 	mctc->bin_centers_group.attrs = attrs;
+	mctc->skew_group.name = "skew";
+	mctc->skew_group.attrs = skew;
 	return 0;
 }
 
@@ -1748,7 +1801,10 @@ static int mctc_probe(struct platform_device *pdev)
 	if (mctc->has_pout)
 		dev_info(dev, "one periodic output\n");
 	platform_set_drvdata(pdev, mctc);
-	return devm_device_add_group(dev, &mctc->bin_centers_group);
+	ret = devm_device_add_group(dev, &mctc->bin_centers_group);
+	if (ret)
+		return ret;
+	return devm_device_add_group(dev, &mctc->skew_group);
 }
 
 /* Nothing may come out of the output, or interrupt, after this (kexec). */

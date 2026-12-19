@@ -23,8 +23,8 @@ The `jclark-mctc-modules` package holds the `ptp_jclark_mctc` kernel module, bui
 Linux loads it at boot whenever the `timing` core is active.
 When you install a newer kernel, install the `jclark-mctc-modules` package built for that kernel at the same time.
 
-**Install core 0.14 and module 0.13.2 together.** They use [register interface 0.1](interface.md).
-Modules 0.13 and 0.13.1 also support this interface. Cores before 0.14 and modules before 0.13 use a different ID and different counter units. Mixing generations prevents the driver from binding.
+**Install core 0.14 and module 0.14 together.** They use [register interface 0.1](interface.md).
+Modules 0.13 through 0.13.2 also support this interface but lack the skew correction. Cores before 0.14 and modules before 0.13 use a different ID and different counter units. Mixing generations prevents the driver from binding.
 
 After rebooting, check that everything came up:
 
@@ -164,6 +164,38 @@ Consecutive empty bins can give identical centres.
 Disable timestamping on that channel before replacing a table. Each event uses the table in effect when the driver processes it.
 An invalid write or failed measurement leaves the table unchanged.
 [Bin calibration](how-it-works.md#bin-calibration) corrects the spacing within a period. It leaves [skew between inputs](how-it-works.md#skew-calibration) unchanged.
+
+### Input skew
+
+The module starts with zero skew on every channel. To use the [Quartus estimates](how-it-works.md#skew-calibration),
+copy `skew.ns` and `load-skew.sh` from the same build's `fpga/out/` to
+one directory on the board. After booting that image, before enabling inputs, run
+
+```
+sudo sh ./load-skew.sh
+```
+
+The script checks the SHA-256 of `/boot/firmware/fpga.rbf` against the table.
+This is the file selected for boot. If you have changed it since booting,
+wait until the selected image is running. The script writes channels 0–19
+and leaves internal channel 20 alone. If a write fails it tries to restore
+the earlier values. Repeat after each driver reload or reboot.
+
+Each `skew/channelN` holds a signed decimal number of nanoseconds, with
+one to ten digits after the point. A positive value means the input reports
+late. For example, to move channel 8's timestamps earlier by 1.375 ns at
+the nominal clock rate, disable timestamping on that channel and run
+
+```
+skew=/sys/bus/platform/devices/20011000.mctc/skew/channel8
+echo 1.375 | sudo tee "$skew" >/dev/null
+cat "$skew"
+```
+
+Each write replaces the previous value. Write `0.0` to remove the correction.
+Changing skew while the channel is enabled or being calibrated returns
+`Device or resource busy`. Recalibrating the bins preserves skew.
+Both stock and fractional PTP timestamps use the correction.
 
 ### Reading timestamps
 

@@ -19,20 +19,20 @@ def build(directory, frac):
     subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
                     *flags, Path(__file__).with_suffix(".c"), "-o", obj], check=True)
     lib = CDLL(str(obj))
-    lib.stamp.argtypes = [c_uint64, c_uint64, c_uint32, c_uint64, c_uint64, c_uint64,
+    lib.stamp.argtypes = [c_uint64, c_uint64, c_uint32, c_uint64, c_uint64, c_int64, c_int64,
                           c_uint64, POINTER(c_uint64), POINTER(c_int32)]
     lib.target.argtypes = [c_uint64, c_uint64, c_uint32, c_uint64, c_uint64, POINTER(c_uint64)]
     lib.centers.argtypes = [POINTER(c_int64), POINTER(c_uint32), c_uint32, c_uint64]
     return lib
 
 
-def check_time(a, ns, f, rate, tick, center, base, wanted):
-    time = ns*S + f + (tick-a)*rate + center*rate//base
+def check_time(a, ns, f, rate, tick, center, base, wanted, skew=0):
+    time = ns*S + f + (tick-a)*rate + (center-skew)*rate//base
     rounded = (time + S//2)//S
     target = a + ((wanted-ns)*S - f + rate//2)//rate
     for patched, lib in enumerate(libs):
         out, residual = c_uint64(), c_int32()
-        ok = lib.stamp(a, ns, f, rate, tick, center, base, out, residual)
+        ok = lib.stamp(a, ns, f, rate, tick, center, skew, base, out, residual)
         assert ok == (time >= 0 and rounded <= MAX_NS)
         if ok:
             assert out.value == rounded
@@ -75,6 +75,11 @@ with tempfile.TemporaryDirectory() as tmp:
         check_time(100, 999999998, 0, PERIOD, 100, center, PERIOD, 10**9)
     check_time(100, 999999998, 0, PERIOD, 100, four[3], PERIOD, 10**9)
     check_time(102, 1000000003, 0, PERIOD, 101, eight[5], PERIOD, 10**9)
+    for skew in [1, -1, PERIOD, -PERIOD, 3*S, -3*S, 922337203*S, -922337203*S]:
+        for rate in [PERIOD-1, PERIOD, PERIOD+1]:
+            for ns in [0, 10**9, MAX_NS]:
+                check_time(1, ns, 0, rate, 1, 0, PERIOD, ns, skew)
+                check_time(1, ns, S//2, rate, 1, PERIOD-1, PERIOD, ns, skew)
     for frac in [0, S//2-1, S//2, S//2+1, S-1]:
         for a in [0, 1, MAX_TICK]:
             for tick in [0, 1, MAX_TICK]:
@@ -87,5 +92,6 @@ with tempfile.TemporaryDirectory() as tmp:
         a = rng.randrange(10**18)
         ns = rng.randrange(MAX_NS)
         check_time(a, ns, rng.randrange(S), rate, a + rng.randint(-10**9, 10**9),
-                   rng.randrange(base), base, rng.randint(ns, MAX_NS))
-    print("Q32 calibration, event and target checks passed with both PTP layouts")
+                   rng.randrange(base), base, rng.randint(ns, MAX_NS),
+                   rng.randint(-3*base, 3*base))
+    print("Q32 calibration, skew, event and target checks passed with both PTP layouts")

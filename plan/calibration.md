@@ -1,9 +1,8 @@
 # Input calibration
 
-The driver already [calibrates the bins](../how-it-works.md#bin-calibration)
-within each channel. The remaining correction is the relative delay
-between channels. The [sampler](../sampler.md) accounts for its pipeline
-delay before reporting the tick and bin.
+The driver supports [bin calibration](../how-it-works.md#bin-calibration)
+and [input skew correction](../install.md#input-skew). The remaining work
+is to check the estimates against measurements.
 
 ## Skew calibration
 
@@ -12,25 +11,12 @@ on average. Choose one input as the reference. A positive skew means that an
 input reports the edge later than the reference. This measures relative delay.
 The absolute delay shared by the inputs cancels.
 
-Bin calibration cannot measure skew. The oscillator bypasses the path from
-the pin to the input switch. Keep skew separate from the bin centres so that
-recalibrating the bins leaves the skew correction intact.
-
-### Applying the correction
-
-Add a writable `skew/channelN` file for each advertised channel on the same
-platform device as `bin_centers/channelN`. Each file holds one signed decimal
-number in nanoseconds, with a decimal point, for example `-1.375`. Reuse the
-bin centre conversion routines and store the result in units of 2⁻³² ns.
-Default to `0.0` at driver load. User space can save and restore the values
-for a particular board, FPGA image and signal path.
-
-Subtract the skew from the bin centre before applying the PHC rate adjustment.
-For example, a skew of `1.375` moves the timestamp 1.375 ns earlier at the
-nominal rate. The corrected offset can fall outside the 2.5 ns period.
-Keep the signed offset through the conversion and round only the final timestamp
-to whole nanoseconds for Linux PTP. Applying the correction works on a stock
-kernel.
+Compare the residual skew with zero correction, with the build's
+[default table](../how-it-works.md#skew-calibration) and with measured
+corrections. Check whether the timing corner that best predicts the
+measured bin widths also predicts inter-channel delays. The calibration
+oscillator bypasses the path from the pin to the input switch, so the
+bin widths alone cannot validate the delay through that path.
 
 ### Measuring skew
 

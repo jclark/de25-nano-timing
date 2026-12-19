@@ -31,6 +31,8 @@ theorem reanchor (c : Clock) (now tick : Int) :
   simp only [adjust, atTick, Int.sub_mul]
   omega
 
+/-- Effective offset of each bin, its centre minus the channel skew.
+It can be negative or exceed one period. -/
 abbrev Table := Nat → Nat → Int
 
 def time (c : Clock) (center : Table) (e : Event) : Int :=

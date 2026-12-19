@@ -34,11 +34,12 @@ typedef int irqreturn_t;
 struct ptp_clock_info { int unused; };
 struct ptp_system_timestamp;
 struct ptp_clock_request { int type; struct ptp_extts_request extts; };
-struct ptp_clock_event { int type; unsigned index; u64 tick, timestamp; };
+struct ptp_clock_event { int type; unsigned index; u64 tick, timestamp; int64_t skew_q32; };
 struct mctc_channel {
     unsigned bins;
     bool can_calibrate;
     int64_t bin_center_q32[4];
+    int64_t skew_q32;
 };
 struct mctc {
     struct ptp_clock_info info;
@@ -89,6 +90,7 @@ typedef int64_t s64;
 #define DIV64_U64_ROUND_UP(a,b) DIV_ROUND_UP(a,b)
 #define mul_u64_add_u64_div_u64(a,b,c,d) ((u64)(((unsigned __int128)(a)*(b)+(c))/(d)))
 #define mul_u64_u64_div_u64(a,b,d) mul_u64_add_u64_div_u64(a,b,0,d)
+#define mul_u64_u64_div_u64_roundup(a,b,d) mul_u64_add_u64_div_u64(a,b,(d)-1,d)
 #include "mctc_time.h"
 struct timespec64 { s64 ns; };
 #define timespec64_valid_strict(ts) ((ts)->ns >= 0)
@@ -102,8 +104,12 @@ typedef uint8_t u8;
 #define dev_warn_ratelimited(dev, fmt, ...) \
     warning_kind(__VA_ARGS__, check_warning_2, check_warning_1)(__VA_ARGS__)
 #define mctc_time(m, tick) (tick)
-#define mctc_timestamp(t, center, mult, base, e) (((e)->tick = (t)), true)
-#define ptp_clock_event(ptp, e) assert(expect('E', (e)->index) == (e)->tick)
+#define mctc_timestamp(t, center, skew, mult, base, e) \
+    (((e)->skew_q32 = (skew)), ((e)->tick = (t)), true)
+#define ptp_clock_event(ptp, e) do { \
+    assert((e)->skew_q32 == -(int64_t)((e)->index + 1)); \
+    assert(expect('E', (e)->index) == (e)->tick); \
+} while (0)
 #define GENMASK(h,l) ((~0u << (l)) & (~0u >> (31-(h))))
 #define FIELD_GET(mask, w) (((w) & (mask)) >> __builtin_ctz(mask))
 #define readl_poll_timeout readl_poll_timeout_atomic
@@ -195,6 +201,7 @@ int main(void)
         struct mctc m = { .ready = true, .has_falling = true, .base = regs,
                           .nch = 8, .fifo_depth = depth };
         m.channels[k].bins = 4;
+        m.channels[k].skew_q32 = -(int64_t)(k + 1);
         struct ptp_clock_request rq = { .type = PTP_CLK_REQ_EXTTS,
             .extts = { .index = k, .flags = edges << 1 } };
         unsigned other = BIT((k + 1) % 8);

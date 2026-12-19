@@ -4,7 +4,7 @@ These checks need a board. See [PLAN.md](PLAN.md) for design work.
 
 ## Register interface
 
-- Exercise reset and recovery with core 0.14 and module 0.13.2.
+- Exercise reset and recovery with core 0.14 and module 0.14.
   Verify that RESET invalidates the old time mapping, input selections
   and output. Reload the driver and check that the clock works again.
 - Check [fractional timestamps](plan/subnanosecond.md#fractional-external-timestamps)
@@ -28,6 +28,7 @@ These checks need a board. See [PLAN.md](PLAN.md) for design work.
 
 ## Timestamp inputs and delays
 
+- [Measure relative skew](plan/calibration.md#measuring-skew) with a common edge and compare residuals before and after loading the Quartus estimates.
 - Test rising edges on channels 1–7 and 9–15. Test falling edges on
   channels 0–7 and 9–15.
 - [Check bin widths independently](plan/calibration.md#checking-bin-widths)
