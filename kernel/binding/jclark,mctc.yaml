@@ -50,6 +50,8 @@ properties:
       captures the MCTC's counter and the HPS system counter together. The
       hub is reached through the MAC's own registers. The MAC node must
       have status = "disabled" so the Ethernet driver leaves it free.
+      Its first register resource must cover at least 0x280 bytes, through
+      the 32-bit GPIO status register at offset 0x27c.
       It must supply the stmmaceth and ptp_ref clocks and the MAC resets.
 
 required:

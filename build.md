@@ -278,6 +278,27 @@ These comparisons exercise specific cases. The Lean theorems quantify over the m
 and the SymbiYosys properties apply directly to RTL under their harness assumptions.
 These tests do not prove formal equivalence of the implementations to Lean.
 
+### Driver verification
+
+Run the [driver model and proof audit](fpga/lean/driver.md) with Lean alone.
+
+```
+fpga/lean/check.sh
+```
+
+For the supplementary production checks, use the following command.
+
+```
+kernel/verify/run.sh
+```
+
+This includes Lean, replay and the arithmetic tests above. It also runs
+CBMC on production driver paths and exercises the callbacks with GCC,
+sanitizers and a simulated register block. See the
+[tools, coverage and assumptions](kernel/verify/README.md). The enable
+contract comes from Lean. A scratch change on channel 31 checks that
+symbolic execution detects a missing calibration guard.
+
 ## Kernel module
 
 ```mermaid

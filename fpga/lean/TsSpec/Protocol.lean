@@ -76,7 +76,11 @@ private theorem status_bits (level : BitVec 13) (active : BitVec 3)
       BitVec.ofBool switching ++ BitVec.ofBool locked) =
       (locked && !switching && !lost && !timeout && !rst) := by
   unfold healthy
-  bv_decide
+  rw [show (0x28b : Word) = (0#3 ++ 0#13 ++ 0#6 ++ 1#1 ++ 0#1 ++ 1#1 ++
+    0#3 ++ 1#1 ++ 0#1 ++ 1#1 ++ 1#1) from rfl]
+  repeat' rw [BitVec.and_append]
+  simp only [BitVec.and_zero]
+  cases rst <;> cases timeout <;> cases lost <;> cases switching <;> cases locked <;> rfl
 
 theorem status_ok (s : Bus.State) :
     healthy s.status = (s.ready && !s.lost && !s.nowFailed && !s.resetSeen) := by

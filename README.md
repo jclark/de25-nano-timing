@@ -35,7 +35,7 @@ This is a working prototype, not a release.
 | FPGA design | Builds on de25-nano-debian v0.3.1 or later (its `main` branch) with Quartus 26.3, with timing met. It runs on the base HPS image using `de25-fpga select timing` without reflashing. |
 | Driver (`ptp_jclark_mctc`) | One out-of-tree module per kernel release. Stock PTP reports rounded nanoseconds. The [fractional PTP patch](install.md#reading-timestamps) also provides the signed residual. |
 | Remaining hardware tests | See [TODO.md](TODO.md) for the inputs, periodic output and serial ports. |
-| Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, bin calibration control and periodic output, and Lean 4 proofs (`fpga/lean/`). |
+| Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, bin calibration control and periodic output, Lean 4 proofs of the [driver model](fpga/lean/driver.md) and hardware, and [driver checks](kernel/verify/README.md) using CBMC and GCC. |
 | Bin calibration | The driver measures bin centres on all 21 channels once at load. You can [recalibrate an idle channel](install.md#bin-calibration) before a measurement. |
 | Skew calibration | [Load the build's estimates](install.md#input-skew) or supply measured delays. Each channel starts with zero correction. |
 | Interfaces | [Register interface 0.1](interface.md) uses ID MCT1. Install core 0.14 and module 0.14 together. |

@@ -38,7 +38,7 @@ theorem configured (s : Front d) (init : ∀ k, Capture.initial (s.lanes k))
   rw [ack k]
   exact Path.configured _ (init k)
 
-private theorem ack_step (s : Front d) (m : Sample d) (i : Cycle d) (e : Edges)
+theorem ack_step (s : Front d) (m : Sample d) (i : Cycle d) (e : Edges)
     (k : Fin d.channels) (take : Bool)
     (eq : take = ((input s.dev (request s i)).resync ||
        Fifo.grant d.depth s.dev.fifo (input s.dev (request s i)) == some k)) :

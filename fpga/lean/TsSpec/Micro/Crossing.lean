@@ -48,7 +48,7 @@ theorem transfer (c : Capture.State) (e : Edges) (i : Capture.Input)
     (t.request != ack) = (accepted c e i || ((c.request != i.ack) && !granted c e i take)) := by
   simp only [capture, Capture.step, receive, accepted, granted, Path.ordered, Capture.free,
     Sync.push, apply_ite Sync.first, apply_ite Sync.last] at *
-  bv_decide
+  grind (splits := 18)
 
 def snapshot (s : Snapshot.State) (e : Edges) (i : Snapshot.Input) (d : Delay) :=
   {Snapshot.step s e i with
