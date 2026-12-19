@@ -23,8 +23,8 @@ The `jclark-mctc-modules` package holds the `ptp_jclark_mctc` kernel module, bui
 Linux loads it at boot whenever the `timing` core is active.
 When you install a newer kernel, install the `jclark-mctc-modules` package built for that kernel at the same time.
 
-**Install core 0.14 and module 0.13.2 together.** They use [register interface 0.1](interface.md).
-Modules 0.13 and 0.13.1 also support this interface. Cores before 0.14 and modules before 0.13 use a different ID and different counter units. Mixing generations prevents the driver from binding.
+**Install core 0.14 and module 0.13.3 together.** They use [register interface 0.1](interface.md).
+Modules 0.13, 0.13.1 and 0.13.2 also support this interface. Cores before 0.14 and modules before 0.13 use a different ID and different counter units. Mixing generations prevents the driver from binding.
 
 After rebooting, check that everything came up:
 

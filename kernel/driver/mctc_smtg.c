@@ -239,6 +239,9 @@ int mctc_smtg_probe(struct device *dev, struct mctc_capture **op)
 	if (ret)
 		return dev_err_probe(dev, ret, "SMTG MAC %pOF: no registers\n",
 				     np);
+	if (resource_size(&res) < XGMAC_GPIO_STATUS + sizeof(u32))
+		return dev_err_probe(dev, -EINVAL, "SMTG MAC %pOF: short register mapping\n",
+				     np);
 	hub->base = devm_ioremap_resource(dev, &res);
 	if (IS_ERR(hub->base))
 		return PTR_ERR(hub->base);
