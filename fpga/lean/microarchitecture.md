@@ -41,6 +41,7 @@ names are also the command-line arguments.
 
 | Model | RTL instance | Examples of Lean results |
 |---|---|---|
+| [Axi](TsSpec/Micro/Axi.lean) | `ts_axi_lite_regs`, 8-bit byte address, 32-bit data, arbitrary strobes | AW and W pairing, arbitration, stalled requests, response order, payload and reset. |
 | [Sampler](TsSpec/Micro/Sampler.lean) | `ts_fourphase` including `ts_decode`, one channel in group A | Six arbitrary periods of resolved samples give the expected edge, polarity, bin and tick for the second period, including borrow at wrap. |
 | [Capture](TsSpec/Micro/Capture.lean) | `ts_capture`, one channel with a 24-bit divider, four bins | Selection, held payload, miss on a busy slot, Gray difference modulo 16, disable acknowledgement and divider reset. |
 | [Ring](TsSpec/Micro/Ring.lean) | `ts_fifo`, two channels, two slots, four bins | After reset the pointer difference stays in range. `refinement` proves the full state update agrees with the list model for valid occupancy and mutually exclusive CLEAR and EVT. |
@@ -57,6 +58,51 @@ the system edge, with the same ordering each period. IDLE and zero
 divider phase follow within seven periods with both enables off and
 reset released. After clearing ARM with no further command, the pulse
 handshake is idle within nine periods.
+
+### AXI4-Lite
+
+[Axi.sequences](TsSpec/Micro/Axi.lean) compares the sequences of
+handshakes, register acceptances and replies over every interval between
+resets. At any prefix, the difference is exactly the payload still
+buffered. AW and W are independent, with a common acceptance edge.
+A complete write wins contention. A half write leaves the read free to
+proceed. Once a read stalls, it retains the port and address. A register
+reply fills the R slot once. B and R can wait independently. Safety
+needs no fairness. Delivery requires the host eventually to accept the
+reply. Synchronous reset drops partial requests, outstanding reads and
+queued replies, including an undelivered response to an accepted command.
+
+[AxiBus](TsSpec/Micro/AxiBus.lean) connects this state to the two-channel
+`Integrated` instance. `start` and `maintain` establish that the register
+read-valid bit matches the adapter's outstanding read and that a busy
+snapshot retains NOW_LO. `follows` derives the hold condition used by
+`System.preserves`. The reference acknowledgement premise remains.
+`word_step` propagates aligned addresses and full strobes from handshakes.
+`cycle` applies the register theorem on every live system edge, including
+idle cycles and stalls. The adapter proof covers all strobes. The
+full-word bus theorem excludes partial writes. `Fabric` checks each byte
+enable against RTL separately.
+
+`Axi.deadline` bounds every reset-free prefix after an AR handshake
+until RVALID. The remaining number of system edges decreases on each
+system edge while the read is pending. Fast-only edges leave the bound
+unchanged. The proof includes arbitration, the actual snapshot timer
+and the registered reply. It needs no assumption on RREADY or on the
+frequency of the counter clock.
+
+The [wiring check](equiv/axi.py) elaborates the production extension
+hooks with an opaque Platform Designer port. It checks individual nets
+between that port, the adapter and the 21-channel core, including clocks,
+reset and IRQ. The generated interconnect lies outside the Lean comparison.
+
+[Memory.Load](TsSpec/Memory.lean) requires ordered same-device readback.
+The HPS can see B while the write is still in the peripheral bridge.
+`Axi.readback` proves the local ordering if both halves of an earlier
+pending write reach the adapter by the AR handshake. AXI allows channels
+to arrive independently, so this is a requirement on the master and
+interconnect. The [peripheral test](../../build.md#simulation) checks
+specific generated paths and traffic sequences. It does not prove CPU
+or interconnect ordering for all traffic.
 
 ### The composed bus theorem
 
@@ -135,7 +181,7 @@ period, with controls held steady.
 
 | Operation | Interface limit | Clocked argument allowing delay |
 |---|---:|---|
-| NOW_LO | 10 µs | At most 256 stalled system edges plus the response, even if the counter stops |
+| NOW_LO | 10 µs | At most 256 stalled system edges plus AR capture, one preceding write, read acceptance and reply capture. `Axi.deadline` allows 260 clocks (2.6 µs), excluding host backpressure |
 | Disable | 100 µs | IDLE and divider reset within 11 system periods |
 | Cancel | 100 µs | Idle within 11 system periods |
 | Calibration | 100 ms | At most 65,577 busy system edges plus observation |

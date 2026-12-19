@@ -12,10 +12,11 @@ Prints one line a check, PASS, WARN or FAIL, then the figures behind them; exits
 check failed. What is checked:
   timing     every clock's setup, hold, recovery, removal and pulse-width slack >= 0
   clocks     this design's clocks exist, at their frequencies and phases
+  hdmi       on the HDLCD base, both pixel rates and 27 pin timings at each corner
   warnings   no critical warning in any report; the timing analyser's warnings are known ones
   ignored    no ignored or overridden assignment or constraint of this design's, beyond the
              known ones listed below with the reason they are expected
-  sdc        the Design Assistant's clock rules (CLK-*) find nothing
+  sdc        no unexpected Design Assistant clock findings (CLK-*)
   ring       the calibration oscillator is the sole loop, with all its delay cells
   plls       every PLL is at the site known to work on the board (PLL_SITES): a PLL whose
              reference comes from the fabric did not lock at every site
@@ -40,7 +41,7 @@ CLOCKS = {
 }
 # What names this design's logic (in the fitter's ignored assignments), and its constraint
 # files (the Design Assistant gives each ignored constraint's file).
-OURS = re.compile(r'u_ts\||u_sampler\||u_tsclk|ts_pll|u_uart[123]')
+OURS = re.compile(r'u_ts\||u_ts_axi\||u_ts_bridge\||u_sampler\||u_tsclk|ts_pll|u_uart[123]')
 OUR_SDC = set(os.listdir(os.path.join(HERE, 'constraints')))
 # Ignored or overridden, and expected: (pattern, why).
 KNOWN_IGNORED = [
@@ -70,6 +71,14 @@ KNOWN_CLK_RULES = [
      'the PLL\'s reference clock is defined on the output of tsclk\'s mux, not on a port, on '
      'purpose: the PLL IP\'s constraints take it as master only if they find it there'),
 ]
+# HDLCD selects one of two outputs of the same PLL. Each pixel clock
+# launches data to its own forwarded pin clock. Design Assistant suggests
+# asynchronous groups even though the two modes are logically exclusive.
+HDMI_RATES = {148500: 6.734, 74250: 13.468}
+HDMI_PAIRS = {rate: (f'u_baseline_top|hdmi_pll|altera_iopll_inst_outclk{i}',
+                     f'hdmi_tx_clk_{rate}') for i, rate in enumerate(HDMI_RATES)}
+HDMI_GROUP = ' - '.join(' '.join(pair) for pair in HDMI_PAIRS.values())
+
 # The timing analyser's warnings that are expected: (message ID, why).
 KNOWN_STA_WARNINGS = {
     '21620': "the Design Assistant's summary; its rules are checked here one by one",
@@ -98,6 +107,31 @@ def table(text, title):
     if not m:
         return None
     return [[c.strip() for c in l.strip().strip(';').split(';')] for l in m.group(2).splitlines()]
+
+def hdmi(design, clocks):
+    """Check the reports produced by the HDLCD base's io.tcl after fitting."""
+    pins = {f'hdmi_tx_d[{k}]' for k in range(24)} | {'hdmi_tx_de', 'hdmi_tx_hs', 'hdmi_tx_vs'}
+    corners = ('4_slow_fix4_0c', '4_slow_fix4a_0c', '4_slow_fix4_100c', 'MIN_fast_fix4_0c')
+    errors, margins = [], {}
+    for rate, pair in HDMI_PAIRS.items():
+        for name in pair:
+            if clocks.get(name) != (HDMI_RATES[rate], 0.0):
+                errors.append(f'unexpected or missing clock {name}')
+        for kind in ('setup', 'hold'):
+            for corner in corners:
+                file = f'io_{kind}_{rate}_{corner}.rpt'
+                path = os.path.join(design, file)
+                rows = (table(read(path), 'Report Timing') or []) if os.path.isfile(path) else []
+                if (len(rows) != len(pins) or any(len(r) < 5 for r in rows) or
+                        {r[2] for r in rows} != pins or
+                        any(tuple(r[3:5]) != pair or float(r[0]) < 0 for r in rows)):
+                    errors.append(file)
+                else:
+                    margins[file] = min(float(r[0]) for r in rows)
+    data['hdmi_slack_ns'] = margins
+    check('hdmi', not errors, ', '.join(errors) if errors else
+          '27 pins at both rates and four corners, minimum slack %.3f ns' % min(margins.values()))
+
 
 def synchronizers():
     """First stages in the board configuration, including every bit of each bus."""
@@ -209,6 +243,10 @@ def main(argv):
            for c, want in CLOCKS.items() if have.get(c) != want]
     check('clocks', not bad, ', '.join(bad) if bad else '%d clocks as expected' % len(CLOCKS))
 
+    hdlcd = os.path.isfile(os.path.join(design, 'src/hdmi_clock.sv'))
+    if hdlcd:
+        hdmi(design, have)
+
     # Warnings.
     crit = []
     for f in sorted(os.listdir(os.path.dirname(rpt))):
@@ -237,7 +275,7 @@ def main(argv):
           'unexpected: ' + '; '.join(u[:160] for u in unknown) if unknown else
           '%d of this design\'s, all known; %d of the base\'s or Altera\'s' % (len(known), len(ignored) - len(ours)))
 
-    # The Design Assistant's rules: counts; the clock rules must find nothing.
+    # The Design Assistant's rules: counts; flag unexpected clock findings.
     counts = {m.group(1): int(m.group(2)) for m in
               re.finditer(r'^; ([A-Z]+-\d+) - [^;]*; \w+ +; (\d+) ', drc, re.M)}
     data['design_assistant'] = {k: v for k, v in counts.items() if v}
@@ -248,7 +286,11 @@ def main(argv):
         rows = [r for t in re.findall(r'^; (%s - [^;]*?) +;$' % k, drc, re.M)
                 for r in (table(drc, t) or [])]
         for r in rows or [[k]]:
-            if any(k == rk and any(rf in c for c in r) for rk, rf, _ in KNOWN_CLK_RULES):
+            if (hdlcd and v == 1 and k == 'CLK-30042' and r[:3] ==
+                    ['-logically_exclusive', HDMI_GROUP, '-asynchronous'] and
+                    len(r) >= 4 and re.fullmatch(r'hdmi_io\.sdc:\d+', r[3])):
+                known_clk.append(f'{k} {HDMI_GROUP}')
+            elif any(k == rk and any(rf in c for c in r) for rk, rf, _ in KNOWN_CLK_RULES):
                 known_clk.append('%s %s' % (k, ' '.join(r)[:80]))
             else:
                 bad.append('%s %s' % (k, ' '.join(r)[:120]))

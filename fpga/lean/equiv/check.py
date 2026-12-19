@@ -9,6 +9,7 @@ import sys
 from netlist import Netlist
 from integrated import integrated, bindings
 from fabric import boundary, children, fabric
+from axi import axi, wiring
 
 lean = Path(__file__).resolve().parents[1]
 work = lean.parent / 'work/micro'
@@ -16,7 +17,7 @@ work.mkdir(exist_ok=True, parents=True)
 os.chdir(lean)
 os.environ['PATH'] = str(Path.home() / '.elan/bin') + ':' + os.environ['PATH']
 
-jobs = {'Fabric': fabric}
+jobs = {'Axi': axi, 'Fabric': fabric}
 jobs['Snapshot'] = dict(
     top='ts_snapshot',
     inputs=dict(rst_s_n='i.resetN', clk_busy='i.switching', clear='i.clear',
@@ -186,6 +187,8 @@ def main():
             parser.error(f'unknown module {name!r}, choose from {", ".join(jobs)}')
     for name in names or jobs:
         check(name, **jobs[name])
+        if name == 'Axi':
+            wiring(work)
 
 
 if __name__ == '__main__':

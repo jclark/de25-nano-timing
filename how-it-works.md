@@ -204,6 +204,13 @@ The registers sit on the lightweight HPS-to-FPGA bridge at `0x2001_1000` and spa
 All registers are 32-bit little-endian.
 Every access must be a single 32-bit read or write, because reading `EVT` pops an event from the FIFO and reading `NOW_LO` takes a counter snapshot.
 
+Platform Designer exports an AXI4-Lite port with local byte addresses.
+The adapter holds one read and one write. It can accept write data or
+address first. A complete pair goes before a waiting read unless that
+read has already started. A stalled NOW_LO keeps the port until the
+snapshot arrives or times out. The adapter saves the registered reply,
+so delaying its delivery cannot pop a second event or restart a snapshot.
+
 Offsets below are hexadecimal bytes. The [interface specification](interface.md) gives the access, reset and timing rules.
 
 | Offset | Register | Access | Fields |

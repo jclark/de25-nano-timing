@@ -1,10 +1,14 @@
 // The timestamper's declarations and logic, in the base's hook (ext/logic.svh of
-// de25-nano-debian's fpga/). It drives the three signals the hook must drive: the interrupt
-// lines, and the timestamp hubs' counter input.
+// de25-nano-debian's fpga/). Keep unused SPI inputs high on both versions
+// of the hook. The HDLCD branch leaves the tie-offs to the extension.
+`define EXT_USES_SPIM0
+`define EXT_USES_SPIM1
+assign spim0_miso = 1'b1;
+assign spim1_miso = 1'b1;
 
 // Fabric to HPS interrupts (GIC SPI 49 + bit), all level: bit 0 the timestamper's
 // (high while its FIFO holds events or its periodic output's interrupt is pending), bits 1-3 the soft UARTs uart1-3 (SPI 50-52); the rest
-// tied off.
+// tied off here. The HDLCD base takes bit 31 outside this hook.
 wire         ts_irq, uart1_irq, uart2_irq, uart3_irq;
 assign fpga2hps_interrupts = {28'b0, uart3_irq, uart2_irq, uart1_irq, ts_irq};
 
@@ -14,11 +18,44 @@ wire [2:0]   ts_clk_sel, ts_clk_cur;
 wire         ts_clk_req, ts_clk_done, ts_clk_fail, ts_clk_lost;
 wire         ts_ref_valid;
 wire [3:0]   ts_ref_ok;
+wire [7:0]   ts_csr_awaddr, ts_csr_araddr;
+wire         ts_csr_awvalid, ts_csr_awready, ts_csr_wvalid, ts_csr_wready;
+wire         ts_csr_bvalid, ts_csr_bready, ts_csr_arvalid, ts_csr_arready;
+wire         ts_csr_rvalid, ts_csr_rready;
+wire [31:0]  ts_csr_wdata, ts_csr_rdata;
+wire [3:0]   ts_csr_wstrb;
+wire [1:0]   ts_csr_bresp, ts_csr_rresp;
 wire [7:0]   ts_csr_address;
 wire         ts_csr_read, ts_csr_write, ts_csr_readdatavalid, ts_csr_waitrequest;
 wire [31:0]  ts_csr_writedata, ts_csr_readdata;
 wire [3:0]   ts_csr_byteenable;
 wire [63:0]  ts_cnt;
+
+// The system bus keeps running during a reference switch or a stopped counter.
+ts_axi_lite_regs #(.ADDR_WIDTH(8)) u_ts_axi (
+    .clk(sys_clk_100), .reset_n(sys_clk_100_reset_n),
+    .s_axi_awaddr         (ts_csr_awaddr),
+    .s_axi_awvalid        (ts_csr_awvalid),
+    .s_axi_awready        (ts_csr_awready),
+    .s_axi_wdata          (ts_csr_wdata),
+    .s_axi_wstrb          (ts_csr_wstrb),
+    .s_axi_wvalid         (ts_csr_wvalid),
+    .s_axi_wready         (ts_csr_wready),
+    .s_axi_bresp          (ts_csr_bresp),
+    .s_axi_bvalid         (ts_csr_bvalid),
+    .s_axi_bready         (ts_csr_bready),
+    .s_axi_araddr         (ts_csr_araddr),
+    .s_axi_arvalid        (ts_csr_arvalid),
+    .s_axi_arready        (ts_csr_arready),
+    .s_axi_rdata          (ts_csr_rdata),
+    .s_axi_rresp          (ts_csr_rresp),
+    .s_axi_rvalid         (ts_csr_rvalid),
+    .s_axi_rready         (ts_csr_rready),
+    .address(ts_csr_address), .read(ts_csr_read), .write(ts_csr_write),
+    .writedata(ts_csr_writedata), .byteenable(ts_csr_byteenable),
+    .readdata(ts_csr_readdata), .readdatavalid(ts_csr_readdatavalid),
+    .waitrequest(ts_csr_waitrequest)
+);
 
 // The SMTG hubs' fabric counter input: the timestamper's counter and its clock. (The base routes
 // EMAC1 to the FPGA, which is what makes the SoC offer this input, and ties EMAC1 off.)

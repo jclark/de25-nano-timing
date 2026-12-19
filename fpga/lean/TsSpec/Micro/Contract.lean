@@ -32,8 +32,9 @@ theorem start (s : State) (h : System.History) (i : Input) (f : Bool)
   have t := System.track_step (shared s) _ h i.p (command i) ⟨f,true⟩ i.resetN track
   exact ⟨t.pulse, t.sound, t.track⟩
 
-theorem preserves (s : State) (src : Sources) (h : System.History) (i : Input) (e : Edges)
-    (inv : Invariant s src) (law : System.follows (shared s) (command i)) :
+theorem preserves_on_reset (s : State) (src : Sources) (h : System.History) (i : Input) (e : Edges)
+    (inv : Invariant s src) (ack : s.reg.received.last ≠ s.reg.done → s.reg.received.last = s.reg.request)
+    (hold : i.resetN → s.snap.busy → (command i).read Registers.NOW_LO) :
     Invariant (step s e i) (advance s src h i e) := by
   unfold Invariant
   rw [consistent]
@@ -48,11 +49,16 @@ theorem preserves (s : State) (src : Sources) (h : System.History) (i : Input) (
           Bool.not_false, ite_true] at valid order ⊢ <;> assumption
       · have eq : e = ⟨e.fast,true⟩ := by cases e; simp_all
         rw [eq]
-        have r := reset s i e.fast run law.1
+        have r := reset s i e.fast run ack
         first | exact r.1 | exact r.2.1
-    · have r := System.preserves _ i.p _ e valid order law
+    · have r := System.preserves _ i.p _ e valid order ⟨ack, hold run⟩
       simp only [step, run]
       first | exact r.1 | exact r.2
+
+theorem preserves (s : State) (src : Sources) (h : System.History) (i : Input) (e : Edges)
+    (inv : Invariant s src) (law : System.follows (shared s) (command i)) :
+    Invariant (step s e i) (advance s src h i e) :=
+  preserves_on_reset s src h i e inv law.1 (fun _ => law.2)
 
 open TsSpec.Registers
 
@@ -113,8 +119,8 @@ theorem between (s : State) (h : System.History) (i : Input) (f : Bool)
 
 /-- At every live system edge the very same legal background explains
 the complete projected state, with or without an accepted transfer. -/
-theorem cycle (s : State) (src : Sources) (h : System.History) (i : Input) (f : Bool)
-    (inv : Invariant s src) (run : i.resetN) :
+def Cycle (s : State) (src : Sources) (h : System.History) (i : Input) (f : Bool)
+    : Prop :=
     let u := shared s
     let t := step s ⟨f,true⟩ i
     let b := System.view u h
@@ -128,7 +134,12 @@ theorem cycle (s : State) (src : Sources) (h : System.History) (i : Input) (f : 
     if i.active && !Snapshot.stall u.snap (System.snapIn u i.a) then
       t.reg.valid = !i.a.wr ∧ (if i.a.wr then 0 else t.reg.result) = ref.1 ∧
       System.view t (System.remember h i.a t.reg.result) = x.advance i.a.clear ref.2
-    else t.reg.valid = false ∧ System.view t h = x.advance false b := by
+    else t.reg.valid = false ∧ System.view t h = x.advance false b
+
+theorem cycle (s : State) (src : Sources) (h : System.History) (i : Input) (f : Bool)
+    (inv : Invariant s src) (run : i.resetN) :
+    Cycle s src h i f := by
+  unfold Cycle
   obtain ⟨valid, order, track⟩ := inv
   refine ⟨System.background_legal _ _ _ _ _ track order,
     System.sources _ _ _ ⟨f,true⟩ _ track, ?_, ?_⟩

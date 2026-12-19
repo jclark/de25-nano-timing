@@ -1,3 +1,6 @@
+# Fitter seed chosen for the spread of the four sampling instants.
+set_global_assignment -name SEED 2
+
 #============================================================
 # The timing core: its pins (wiring.md) and project assignments, added to the base
 # design's by its fpga/apply.sh. The base has the pins of the signals it connects itself.
@@ -172,6 +175,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE src/ts_fifo.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_snapshot.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_cal.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_perout.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/ts_axi_lite_regs.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/tsclk.sv
 set_global_assignment -name SDC_FILE ts.sdc

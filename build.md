@@ -15,9 +15,54 @@ flowchart LR
 
 ### Prerequisites
 
+Use de25-nano-debian v0.4 or later for the FPGA build. The extension drives the two unused SPI inputs through the hooks introduced after v0.3.1.
 You need a checkout of de25-nano-debian with Task B (U-Boot) built, along with everything needed for its Task F (the FPGA build).
 See `build.md` and `fpga/README.md` in de25-nano-debian for Quartus installation and licence requirements.
 The timing core must be compiled with the same Quartus version as the base HPS image; using the base build takes care of this.
+
+### Choosing the base
+
+The released base and the development HDLCD base use different video hardware.
+For HDLCD, point `BASE` at the `hdlcd` checkout (revision `6d7c190`).
+Use its matching kernel with the two HDLCD fixes and built-in display,
+HDMI bridge and GPIO drivers described in its `kernel/README.md`.
+Keep the combined overlay with its image. The base supplies LPDDR4B and
+both HDMI clock rates. The HPS settings stay the same.
+
+The lightweight bus decodes separate register windows. The HDLCD base
+takes interrupt bit 31 above the extension hook. All interrupts are level high.
+
+| Device | HPS byte address | FPGA interrupt | GIC SPI |
+|---|---|---|---|
+| Ethernet PTP reference | 0x20010100 | — | — |
+| HDMI clock select (HDLCD base) | 0x20010120 | — | — |
+| HDLCD | 0x20010400–0x200107ff | 31 | 80 |
+| MCTC | 0x20011000–0x200110ff | 0 | 49 |
+| UARTs | 0x20012000, 0x20012200, 0x20012400 | 1–3 | 50–52 |
+
+`ts_axi_lite_regs` lives here so simulation and proofs work without
+a base checkout. The HDLCD branch's `axi_lite_regs` has no stall input.
+The two names allow both modules to compile together.
+
+When the base exports a stall-capable adapter, require the first base
+release providing it. The base should include the source once in the
+project and connect `waitrequest` explicitly in `hdlcd_axi`. Remove the
+local source and its QSF entry together. Use the same pinned base source
+for standalone simulation, the protocol proofs and the RTL comparison.
+Keep two instances with separate request buffers and responses.
+The shared adapter suppresses both register strobes during reset.
+Update HDLCD’s protocol assertions to require that behaviour even
+when a complete write was buffered. Its register file already gives
+reset priority.
+
+| Instance | Byte address bits | `waitrequest` | Reset |
+|---|---:|---|---|
+| HDLCD | 10 | Tied low | Video |
+| MCTC | 8 | `u_ts.avs_waitrequest` | System |
+
+Platform Designer still decodes both windows. The upstream peripheral
+bridge can delay a display register access behind a snapshot. The full
+AXI4 framebuffer port to LPDDR4B is independent.
 
 ### Building
 
@@ -43,7 +88,8 @@ The `.deb` package is created only if no check fails:
 | `critical-warnings` | Any Quartus report contains a critical warning |
 | `sta-warnings` | (Warning only) The timing analyser reports a warning not on the expected list |
 | `ignored` | An assignment or constraint from this design is ignored or overridden, beyond the known cases listed in `check.py` |
-| `sdc` | The Design Assistant flags any clock rule (`CLK-*`) |
+| `sdc` | A clock finding other than the counter PLL input definition or the HDLCD base’s exact pair of logically exclusive video clock groups |
+| `hdmi` | On the HDLCD base, either pixel rate or forwarded clock is missing or wrong, or any of the 27 outputs lacks passing setup and hold results at all four corners |
 | `ring` | Synthesis reports any combinational loop other than the 63 cells of the calibration oscillator, or fails to retain that loop |
 | `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
 | `gray` | Missing or failing post-fit 2.4 ns skew check across the 21 four-bit missed counters |
@@ -85,7 +131,8 @@ Bump it whenever a changed core image leaves the build machine.
 | Path | Role |
 |---|---|
 | `fpga/core.conf` | Core name (`timing`) |
-| `fpga/src/ts.sv` | Bus, counter, calibration input switch and ring oscillator |
+| `fpga/src/ts_axi_lite_regs.sv` | AXI4-Lite to the internal register port |
+| `fpga/src/ts.sv` | Register decode, counter, calibration input switch and ring oscillator |
 | `fpga/src/ts_fourphase.sv`, `ts_decode.sv` | Four-phase sampling, channel grouping, sample alignment and latency-corrected tick and bin |
 | `fpga/src/ts_capture.sv`, `ts_fifo.sv` | Held transfers, missed counts and queue |
 | `fpga/src/ts_snapshot.sv`, `ts_cal.sv`, `ts_perout.sv` | Snapshot, calibration and output handshakes |
@@ -100,8 +147,36 @@ Bump it whenever a changed core image leaves the build machine.
 
 ### Simulation
 
-Three Verilator 5 testbenches run without Quartus or a board.
+The standalone Verilator 5 benches run without Quartus or a board.
 All exit non-zero on failure.
+
+```
+fpga/sim/run-axi.sh +verilator+seed+37
+```
+
+The AXI master varies AW, W, AR and response timing independently.
+The scoreboard checks accepted payloads, byte strobes, stalled requests
+and responses. It exercises the 21-channel core with synthetic events,
+a stopped counter, timeout and retry, reset, CLEAR, calibration, IRQ,
+ordered reads and the periodic output.
+
+After building, exercise the generated interconnect with
+
+```
+fpga/sim/run-peripheral.sh
+```
+
+An optional first argument names the applied `baseline-a55` directory.
+This test starts at the lightweight HPS AXI input. It uses the generated
+bridges, interconnect and reset controller, a model of the synchronous
+FIFO RAM primitive and the core RTL from that build. It measures latency,
+checks returned IDs and checks that both halves of a posted write reach
+the adapter by the STATUS address handshake and that the write takes
+effect before STATUS is sampled. It queues writes during a stopped-clock NOW
+and checks the last value. With HDLCD it also exercises the display
+registers, interrupt independence, MCTC operation during video reset and
+read response routing across both targets. Video events are synthetic.
+The test leaves CPU ordering outside the simulated path.
 
 To test the core with synthetic [sampler events](sampler.md), run
 
@@ -145,9 +220,12 @@ The formal checks use SymbiYosys (`sby`) with the `slang` plugin, ABC and Bitwuz
 
 ```
 cd fpga/formal
-for job in decode event arbiter cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; done
+for job in axi decode event arbiter cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; done
 ```
 
+- `axi.sby` proves request pairing, arbitration, payload and response stability by induction at 8 and 10 address bits.
+  It allows arbitrary register stalls and host backpressure, assumes initial reset and a one-cycle registered reply after acceptance.
+  Covers exercise both write orders, contention, reset and recovery. The `core` task uses the real two-channel core to reach a write during NOW_LO, reset during the stall and a stalled EVT reply with another record queued.
 - `decode.sby` proves the alignment of the production samplers and decoder against serial samples by induction.
   It assumes ideal quarter-cycle clocks and independent resolved inputs on four channels split between both placement groups.
   Once the pipeline fills, a window with at most one transition gives the correct hit, direction, tick and bin, including the borrow at counter wrap.
@@ -265,11 +343,12 @@ identity timestamp conversion. The clock adjustment cases check the Q32
 mapping separately.
 
 `Replay.lean` emits each offset and word from the proved event transaction.
-The production C `mctc_pop` runs against Verilated `ts_fifo` through a small
-MMIO adapter. The adapter supplies clock and fault bits and drives arrivals,
-resets and lock loss. Replay compares each access, the driver result, the
-event latch and the FIFO level. It also requires detection of a deliberate
-substitution of the next head's high word.
+The production C `mctc_pop` issues AXI reads through Verilated
+`ts_axi_lite_regs` to a shim around `ts_fifo`. The shim supplies clock and
+fault bits and drives arrivals, resets and lock loss. Replay compares each
+accepted address and returned word with Lean, then the driver result, event
+latch and FIFO level. It must detect both a substitution of the next head's
+high word and a second pop during a stalled EVT response.
 `fpga/sim/skew.py` checks the estimates and tests the loader against temporary
 files, including a mismatched image and rollback after a write failure.
 `kernel/test/time.py` compares the production calibration, signed skew, conversion and output-target helpers

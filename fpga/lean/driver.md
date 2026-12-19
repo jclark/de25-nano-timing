@@ -44,6 +44,10 @@ and before the response. Unlock makes no change to that queue.
 `Load.after_store` locates the acceptance of a posted write and relates
 the read result and side effects to the same bus transition.
 `Edges.accepted` recovers the two mask writes used by the bus proofs.
+The [AXI adapter](microarchitecture.md#axi4-lite) preserves this order
+when the interconnect supplies both halves of the write by the read
+address handshake. The [generated bus test](../../build.md#simulation)
+checks the posted write and STATUS sequence at both boundaries.
 
 These are assumptions about [Linux RAM and MMIO ordering](https://docs.kernel.org/core-api/wrappers/memory-barriers.html)
 on arm64 with ordinary RAM, default I/O mappings and aligned full-word

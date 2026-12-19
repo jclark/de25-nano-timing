@@ -47,33 +47,6 @@ module tb_ts;
         .clk_f, .clk_f90, .clk_a0(clk_f), .clk_a90(clk_f90),
         .sample_in(sample_data), .cnt_f, .hit, .falling(direction), .tick, .bin);
 
-`ifdef WITH_BRIDGE
-    // The design's path: the bench drives the slave side of Platform Designer's generated
-    // ts_bridge (an altera_avalon_mm_bridge, as fpga/tcl/ts_fabric.tcl makes it), whose
-    // master side drives the timestamper.
-    logic [7:0]  m_address;
-    logic        m_read, m_write, m_readdatavalid, m_waitrequest;
-    logic [31:0] m_writedata, m_readdata;
-    logic [3:0]  m_byteenable;
-    ts_bridge bridge (
-        .clk(clk_s), .reset(!rst_s_n),
-        .s0_waitrequest(waitrequest), .s0_readdata(readdata), .s0_readdatavalid(readdatavalid),
-        .s0_burstcount(1'b1), .s0_writedata(writedata), .s0_address(address), .s0_write(write),
-        .s0_read(read), .s0_byteenable(byteenable), .s0_debugaccess(1'b0),
-        .m0_waitrequest(m_waitrequest), .m0_readdata(m_readdata),
-        .m0_readdatavalid(m_readdatavalid), .m0_burstcount(), .m0_writedata(m_writedata),
-        .m0_address(m_address), .m0_write(m_write), .m0_read(m_read),
-        .m0_byteenable(m_byteenable), .m0_debugaccess());
-    ts #(.NCH(NCH), .INTERNAL(INTERNAL), .HAS_PEROUT(1'b1)) dut (
-        .clk_s(clk_s), .rst_s_n(rst_s_n),
-        .avs_address(m_address), .avs_read(m_read), .avs_write(m_write),
-        .avs_writedata(m_writedata), .avs_byteenable(m_byteenable), .avs_readdata(m_readdata),
-        .avs_readdatavalid(m_readdatavalid), .avs_waitrequest(m_waitrequest),
-        .clk_f, .cnt_f, .sample_data, .hit, .falling(direction), .tick, .bin,
-        .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
-        .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
-        .ref_ok(7'd0), .ref_valid(1'b0));
-`else
     ts #(.NCH(NCH), .INTERNAL(INTERNAL), .HAS_PEROUT(1'b1)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
@@ -83,7 +56,6 @@ module tb_ts;
         .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
-`endif
 
     // The bench's own count of fast clock edges.
     longint unsigned kf = 0;
@@ -111,7 +83,7 @@ module tb_ts;
         irq_want = dut.irq_en && (dut.u_fifo.wp != dut.u_fifo.rp || (dut.u_perout.pie && dut.u_perout.ppend));
     end
 
-    // Avalon-MM master, as the bridge drives it.
+    // Drive the internal register port directly. tb_axi covers the adapter.
     task automatic rd(input logic [7:0] a, output logic [31:0] d);
         @(posedge clk_s); #1;
         address = a; read = 1;
@@ -509,11 +481,11 @@ module tb_ts;
         if (d[28:16] != 64) fail($sformatf("FIFO level %0d after the pause, expected 64", d[28:16]));
         if (!irq) fail("no interrupt with a full FIFO");
         wr(A_CTRL, 32'h0);
-        rd(A_CTRL, d);                    // the write has landed (a bridge delays it)
+        rd(A_CTRL, d);                    // read back after the write
         repeat (2) @(posedge clk_s);
         if (irq) fail("interrupt still raised after IRQ_CTRL = 0");
         wr(A_CTRL, 32'h1);
-        rd(A_CTRL, d);                    // the write has landed (a bridge delays it)
+        rd(A_CTRL, d);                    // read back after the write
         repeat (2) @(posedge clk_s);
         if (!irq) fail("no interrupt after IRQ_CTRL = 1 with a full FIFO");
         // Phase 3: read again.

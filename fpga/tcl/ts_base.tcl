@@ -18,7 +18,7 @@ proc mk {inst type} { add_component $inst ip/baseline_top/$inst.ip $type; load_c
 proc done {inst} { save_component; reload_component_footprint $inst }
 
 reload_component_footprint u_fabric_subsys
-add_interface ts_csr avalon master
+add_interface ts_csr axi4lite master
 set_interface_property ts_csr EXPORT_OF u_fabric_subsys.ts_csr
 
 # The timestamper's PLL

@@ -2,12 +2,36 @@
 // record per cycle. The exposed head is used only for fault injection.
 module replay (
     input logic clk, reset, pop, put, channel, falling,
+    input logic [7:0] araddr,
+    input logic arvalid, rready,
+    output logic arready, rvalid, read,
+    output logic [1:0] rresp,
+    output logic [7:0] address,
+    input logic [31:0] value,
+    output logic [31:0] rdata,
     input logic [1:0] bin,
     input logic [63:0] tick,
     output logic [31:0] header, next_hi,
     output logic [63:0] latch,
     output logic [3:0] level
 );
+    // The host shim decodes the accepted address and supplies the word
+    // sampled on the same edge as the FIFO pop, as in ts.
+    logic valid;
+    logic [31:0] result;
+    always_ff @(posedge clk) begin
+        valid <= !reset && read;
+        result <= value;
+    end
+    ts_axi_lite_regs port (
+        .clk, .reset_n(!reset),
+        .s_axi_araddr(araddr), .s_axi_arvalid(arvalid), .s_axi_arready(arready),
+        .s_axi_rready(rready), .s_axi_rdata(rdata), .s_axi_rvalid(rvalid), .s_axi_rresp(rresp),
+        .s_axi_awaddr('0), .s_axi_awvalid('0), .s_axi_awready(), .s_axi_wdata('0),
+        .s_axi_wstrb('0), .s_axi_wvalid('0), .s_axi_wready(), .s_axi_bready('0),
+        .s_axi_bvalid(), .s_axi_bresp(), .address, .read, .write(), .byteenable(),
+        .writedata(), .waitrequest('0), .readdatavalid(valid), .readdata(result));
+
     wire [1:0] ack;
     wire [1:0] req = ack ^ (put ? (2'b01 << channel) : 2'b00);
     wire [65:0] data [2];

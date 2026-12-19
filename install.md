@@ -3,6 +3,8 @@
 These instructions are for a DE25-Nano running [de25-nano-debian](https://github.com/jclark/de25-nano-debian) v0.3.1 or later.
 If your board is on an earlier release, update it first following the "Updating" section of de25-nano-debian's `install.md`.
 There is no release of this repository yet, so you need to build the two Debian packages yourself following [build.md](build.md).
+Use a base checkout of v0.4 or later for the FPGA build. If building with
+HDLCD, use the [matching kernel and overlay](build.md#choosing-the-base).
 
 ## Installation
 
