@@ -6,6 +6,9 @@ on the board are in [TODO.md](TODO.md).
 
 ## Open work
 
+- [Driver verification](plan/driver-verification.md). Check the implementation
+  against the [Lean driver model](fpga/lean/driver.md) under Linux memory
+  and device ordering rules.
 - [Fractional external timestamps](plan/subnanosecond.md#fractional-external-timestamps).
   The driver supplies the fraction on a patched kernel. Use it in an
   application and check the result with a PPS source.

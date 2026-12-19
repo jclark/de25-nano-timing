@@ -246,9 +246,10 @@ step, offset or rate change and describes a failed rearm.
 checks divider readback and models calibration reservation, DONE and
 channel checks, bin reads and installation. It proves that the calculated
 centres stay in order and within the tick even when bins are empty.
-These proofs cover individual
-transactions and decisions. The [host replay](../../build.md) exercises
-the production C against scripted observations.
+The [Linux driver model](driver.md) connects these transactions to RAM
+visibility, posted writes, concurrent calibration and service histories
+from probe through unregistration. The [host replay](../../build.md)
+exercises the production C against scripted observations.
 
 ### Event delivery
 

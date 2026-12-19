@@ -78,4 +78,35 @@ theorem StepRead.safe {d : Device} {s stop low high check : State} {r : Response
   exact ⟨(x.snap.success x.good).2.2.2,
     (Output.gap x.gap ok).2.1 (x.disarm.idle cap prior).1⟩
 
+/-- Arbitrarily many attempts to adjust the clock while a capture sleeps.
+Interrupt and worker operations can change the output without changing time. -/
+inductive Across : PHC → PHC → Prop where
+  | start (p) : Across p p
+  | service {p q} (prev : Across p q) (on : Bool) : Across p {q with on}
+  | adjust {p q} (prev : Across p q) (op : Adjustment) (first now : Int) (ok : Bool) :
+      Across p (changeClock q op first now ok)
+
+theorem Across.stable {p q : PHC} (h : Across p q) :
+    p.generation ≤ q.generation ∧ (p.generation = q.generation → p.clock = q.clock) := by
+  induction h with
+  | start => simp
+  | service _ _ ih => exact ih
+  | adjust _ _ _ _ _ ih =>
+    unfold changeClock
+    split
+    · simp only
+      omega
+    · exact ih
+
+/-- The generation test at reacquisition suffices even if several updates
+cancel each other. Require fewer than a full turn of the 64-bit generation. -/
+theorem Across.convert {p q : PHC} (h : Across p q)
+    (limit : q.generation < p.generation + 2^64)
+    (same : BitVec.ofNat 64 p.generation = BitVec.ofNat 64 q.generation) (tick : Int) :
+    atTick q.clock tick = atTick p.clock tick := by
+  have bits := congrArg BitVec.toNat same
+  simp only [BitVec.toNat_ofNat] at bits
+  obtain ⟨order, unchanged⟩ := h.stable
+  rw [unchanged (by omega)]
+
 end TsSpec.Driver

@@ -1,0 +1,118 @@
+# Linux driver model
+
+Run `fpga/lean/check.sh` from the repository root. Lean checks the
+model and proofs independently of a C compiler, kernel tree or board.
+[DriverAudit](TsSpec/DriverAudit.lean) also checks the dependencies of
+the main results. It permits only `propext`, `Classical.choice` and
+`Quot.sound`. Other bit-vector results in the project can depend on
+Lean's native certificate checker.
+
+The model describes the algorithm at the level of shared memory,
+register accesses and callbacks. Its observable results include return
+codes, event times and register effects. Correspondence with production
+code is a [separate phase](../../plan/driver-verification.md).
+[Replay and the C checks](../../kernel/verify/README.md) give additional
+evidence about the implementation.
+
+## Two orders matter
+
+Consider an enable racing a sysfs calibration. CPU A starts calibration,
+observes the CAL response, reserves the channel and releases the lock.
+CPU B takes the lock. It must see the reservation even if the burst has
+already finished. Conversely, A can time out, release the reservation
+and return while hardware still masks writes to the channel. B then
+needs the CAL read even though its RAM view is up to date.
+
+[Handoff](TsSpec/Handoff.lean) models the RAM protected by the MCTC
+spinlock. An acquire imports the previous release's view. Other CPUs
+can retain stale views. A holder changes its own view and release
+publishes it. The model records the CPU and its saved IRQ mask.
+`Lock.Execution.serial` proves that these executions project to
+sequential histories of protected operations and that the holder has
+local interrupts masked. `Lock.Execution.visible` relates the next
+holder's masks to the device. `Lock.Execution.published` relates the
+sleeping continuation to the published reservation even while another
+CPU holds the lock. `Lock.restore` checks restoration of
+the prior local IRQ mask. Private continuations and immutable device
+dimensions are separate from the protected fields.
+
+[Memory](TsSpec/Memory.lean) models posted writes to one device.
+Issue appends to a queue. Acceptance consumes the head and applies
+[Bus.write](TsSpec/Bus.lean). A same-device read returns after earlier
+ordered writes have arrived. The device can advance before acceptance
+and before the response. Unlock makes no change to that queue.
+`Load.after_store` locates the acceptance of a posted write and relates
+the read result and side effects to the same bus transition.
+`Edges.accepted` recovers the two mask writes used by the bus proofs.
+
+These are assumptions about [Linux RAM and MMIO ordering](https://docs.kernel.org/core-api/wrappers/memory-barriers.html)
+on arm64 with ordinary RAM, default I/O mappings and aligned full-word
+accesses. The bridge must honor the [readback rule](https://docs.kernel.org/driver-api/device-io.html).
+The model groups protected changes into critical sections. It does not
+derive synchronization from individual arm64 instructions or assign
+semantics to arbitrary racing RAM accesses. The lock and MMIO projections
+are separate. There is no assumed global order between MCTC, the hub
+and the architectural timer.
+
+## The proof from probe
+
+[Session](TsSpec/Session.lean) describes finite prefixes starting with
+the CLEAR transaction at probe. A prefix may end with a calibration in
+flight. Linux can publish a clock before the IRQ is ready, admit and
+drain callbacks and unwind resources after a partial probe. A step can
+also be a device transition or part of an unlocked histogram readout.
+The two most useful entry points are `Session.safe` and `Session.removed`.
+
+* At reset-free boundaries the cached edge masks agree with the
+  implemented bits. Every active channel is free of both software and
+  hardware reservations. The cached enabled mask equals the union of
+  the two edge masks.
+* A sleeping calibration needs a live mapping and a sysfs user. Its
+  partial histogram agrees with the completed hardware burst while
+  reset remains clear. Shutdown closes the readiness gate and leaves
+  no running worker.
+* Below the clock registration stage all callback counts are zero,
+  there is no sleeping calibration and the enabled mask is zero.
+  At a reset-free boundary the hardware masks are off as well.
+* After reset, agreement is no longer promised. The reset indication
+  is sticky until CLEAR. A successful new time read requires a healthy
+  status. A sticky software fault cannot be cleared by a callback.
+
+The history projection keeps the state needed for these invariants.
+For instance, output service can change the pulse state while preserving
+the channel registers. Its detailed timing contract is proved separately.
+A history is not a cycle-accurate schedule of the Linux kernel.
+
+## Contracts and proof boundaries
+
+| Operation | Lean result | Boundary |
+|---|---|---|
+| Discovery, reference and initialization | [Discovery](TsSpec/Discovery.lean) checks header, dimensions and calibration flags. [Tables](TsSpec/Tables.lean) derives initial centres from frequency and bin counts. [Setup](TsSpec/Setup.lean) proves switch outcomes and divider readback. | Discovery and clock setup precede the session. At CLEAR acceptance both masks must be off and the CAL channel must fit five bits. A healthy readback starts the session. |
+| Enable and disable | [Selection](TsSpec/Selection.lean) derives permission from the observed CAL through background steps, the idle poll and NOW. [Results](TsSpec/Results.lean) proves authorization even on a cache hit, the requested hardware bits on success, preservation of other channels and error effects. | Linux supplies a valid channel. The legacy default is rising. STATUS and CAL can observe different states. IDLE timeout leaves the channel off. |
+| Calibration and manual tables | [Reservation](TsSpec/Reservation.lean), [Interleave](TsSpec/Interleave.lean) and [Histogram](TsSpec/Histogram.lean) prove exclusion and preservation across sleeping operations. `History.publish` connects a changed table to that channel's complete histogram and final health check. `Session.tables` and `Tables.read` bound every lookup. | One histogram owner. Arbitrary other requests can intervene between observations. The selector store and readback are grouped. Manual input enters as a validated table. Decimal parsing is separate. |
+| IRQ and missed counts | [Service](TsSpec/Service.lean) proves the drain bound, origin of delivered records and timestamp representation. [Interleave](TsSpec/Interleave.lean) updates selected baseline bytes. [Missed](TsSpec/Missed.lean) relates modulo counts to actual losses. | FIFO contents must satisfy the advertised dimensions. Drain models suppression after faults and permits discarded conversions. Exact missed counts need reliable transfer and fewer than 256 increments. Linux event queue delivery is external. |
+| PHC reads and changes | `gettime_ok` checks the tag, delay and time of a successful snapshot. [Adjust](TsSpec/Adjust.lean) proves shifts, rate continuity, settime and mapping stability across service. | Arithmetic uses mathematical Q32 values. Supply valid adjustment inputs, representable times, a positive nominal period and an epoch without tick wrap. |
+| Periodic output, IRQ and worker | [Programming](TsSpec/Programming.lean) derives the target and width at ARM from four posted writes and readbacks. [OutputDriver](TsSpec/OutputDriver.lean) proves disarm, target spacing, late retry and acknowledgement properties. | The session retains the effect on shared state. Scheduling takes the locked conversions as inputs. Physical edges and deadlines depend on the clocked proofs and service latency. |
+| Cross-timestamp | [Hub](TsSpec/Hub.lean) checks the command fields, four-word reconstruction, both brackets and the three-attempt mapping test. | A burst represents exclusive hub ownership. Hardware must freeze one simultaneous pair on the trigger. Each failed MDIO wait yields no word. Require fewer than 2⁶⁴ mapping changes per attempt. Timer ordering and Linux interpolation are external. |
+| Shutdown and removal | [Lifetime](TsSpec/Lifetime.lean) proves resource bounds for callbacks. [Shutdown](TsSpec/Shutdown.lean) proves that CTRL, input masks and output enable are off after a reset-free shutdown. Unregistration executes the final mask writes. | Linux must close entry and wait for active users before releasing each resource. Synchronous worker cancellation includes self-requeue. Individual allocator, reset and clock APIs are abstracted by acquisition stages. |
+
+Progress needs [clock and scheduling bounds](TsSpec/Polling.lean).
+Safety of finite prefixes assumes no fixed number of polls and makes
+no promise that a sleeping thread runs again.
+
+## Witnesses
+
+`Memory.missing_readback` permits the final ENABLE to remain pending
+at unlock on a rising-only device. `Memory.after_readback` proves mask
+agreement after the ordered transaction under the ownership condition.
+
+[SelectionExamples](TsSpec/SelectionExamples.lean) constructs executions
+of the same relations used in the proofs. `two_cpus` runs the sleeping
+poll on one CPU while a second holds the spinlock and attempts an
+enable. `lost_enable` omits the
+hardware BUSY test. The write is flushed and still has no effect. The
+cache then prevents the retry from repairing the hardware state.
+`interleaved` follows the guarded operation through timeout and retry.
+`readout` exercises the opposite order, with an enable between CALBIN
+and CAL_COUNT after BUSY has cleared and before the software releases
+the channel.

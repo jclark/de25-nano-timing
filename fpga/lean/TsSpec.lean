@@ -46,3 +46,8 @@ import TsSpec.Micro.Joined
 import TsSpec.Micro.Array
 import TsSpec.Setup
 import TsSpec.Micro.Front
+import TsSpec.Ownership
+import TsSpec.Session
+import TsSpec.SelectionExamples
+import TsSpec.Results
+import TsSpec.DriverAudit
