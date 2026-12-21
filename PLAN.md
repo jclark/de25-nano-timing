@@ -20,6 +20,9 @@ on the board are in [TODO.md](TODO.md).
   recover when the counter loses continuity.
 - [Clock reference control](plan/dpll.md). Expose the counter PLL and its
   inputs through Linux's DPLL subsystem.
+- [Cycle counter reads](plan/sys-offset-cycles.md). Give Linux the MCTC
+  counter as the clock's cycle counter, for virtual clocks and the
+  `PTP_SYS_OFFSET_*_CYCLES` ioctls.
 - [Faster sampling](plan/subnanosecond.md#sampling-experiments).
   Compare eight phases at 400 MHz and four at 500 MHz with the current
   sampler. A LUT delay line is a further possibility.
