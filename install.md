@@ -2,17 +2,19 @@
 
 These instructions are for a DE25-Nano running [de25-nano-debian](https://github.com/jclark/de25-nano-debian) v0.3.1 or later.
 If your board is on an earlier release, update it first following the "Updating" section of de25-nano-debian's `install.md`.
+The driver package also needs the base's `linux-headers-de25-nano` package and the kernel it names, which no release of the base has yet:
+until one does, build them with a checkout of the base's `main` (its Tasks K and P) and install them first.
 There is no release of this repository yet, so you need to build the two Debian packages yourself following [build.md](build.md).
 Use a base checkout of v0.4 or later for the FPGA build. If building with
 HDLCD, use the [matching kernel and overlay](build.md#choosing-the-base).
 
 ## Installation
 
-Copy both packages to the board: `de25-nano-core-timing_<version>_arm64.deb`, and `jclark-mctc-modules-<kernel release>_<version>_arm64.deb` matching the kernel the board runs (`uname -r`).
+Copy both packages to the board: `de25-nano-core-timing_<version>_arm64.deb` and `jclark-mctc-dkms_<version>_all.deb`.
 Then install them, select the `timing` core, and reboot:
 
 ```
-sudo apt install ./de25-nano-core-timing_*.deb ./jclark-mctc-modules-*.deb
+sudo apt install ./de25-nano-core-timing_*.deb ./jclark-mctc-dkms_*.deb
 sudo de25-fpga select timing
 sudo reboot
 ```
@@ -21,9 +23,12 @@ The `de25-nano-core-timing` package holds the FPGA core image and its device tre
 It depends on `de25-nano-hps-image-base`, which a board running the base core already has in flash.
 Because the HPS image does not change, `de25-fpga select timing` only updates the core image on the SD card for the next boot and does not write to flash.
 
-The `jclark-mctc-modules` package holds the `ptp_jclark_mctc` kernel module, built for one kernel release.
+The `jclark-mctc-dkms` package holds the source of the `ptp_jclark_mctc` kernel module.
+Installing it also installs dkms, gcc, make and `linux-headers-de25-nano`, which brings the headers of the base's newest kernel.
+dkms compiles the module for every installed kernel that has its headers, and again for each new one:
+when `apt full-upgrade` brings a new kernel, it brings that kernel's headers too, and dkms builds the module for it.
+`sudo dkms status` lists the kernels the module is built for.
 Linux loads it at boot whenever the `timing` core is active.
-When you install a newer kernel, install the `jclark-mctc-modules` package built for that kernel at the same time.
 
 **Install core 0.15 and module 0.14 together.** They use [register interface 0.1](interface.md).
 Modules 0.13 through 0.13.2 also support this interface but lack the skew correction. Cores before 0.14 and modules before 0.13 use a different ID and different counter units. Mixing generations prevents the driver from binding.
@@ -294,6 +299,11 @@ This happens only at shutdown and causes no other harm.
 The HPS image in the board's flash is not the one the `timing` core was built for.
 This does not happen on a board running the base core.
 Run `sudo de25-fpga status` to see what is in flash and on the SD card.
+
+### `modprobe` cannot find `ptp_jclark_mctc`
+
+dkms builds the module only for kernels whose headers are installed.
+Run `sudo dkms status`: if the running kernel is not listed, install `linux-headers-$(uname -r)`, and dkms builds the module for it.
 
 ### No `/dev/ptp*` device appears after `modprobe`
 

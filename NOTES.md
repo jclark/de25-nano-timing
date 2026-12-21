@@ -142,7 +142,7 @@ The repository is `de25-nano-timing` and the FPGA core is `timing` (`de25-fpga s
 Inside the FPGA design, the timestamping module is named `ts` rather than `timing`, because "timing" in Quartus refers to static timing analysis.
 
 The Linux names follow the register interface so that other boards can use the same driver.
-The module is `ptp_jclark_mctc`, the compatible string is `jclark,mctc`, the PHC name is `jclark MCTC` and the Debian package is `jclark-mctc-modules`.
+The module is `ptp_jclark_mctc`, the compatible string is `jclark,mctc`, the PHC name is `jclark MCTC` and the Debian package is `jclark-mctc-dkms`.
 [Interface 0.1](interface.md) uses `MCT1` in the ID register so that drivers for the earlier `MCTC` prototype reject the new tick units.
 The register map, device tree binding and names may still change before a first release.
 

@@ -1,14 +1,18 @@
 #!/bin/sh
-# Build the MCTC's kernel module for de25-nano-debian's kernel, and its package.
+# Build the MCTC's kernel module as a check, and its DKMS package.
 #
 # Usage: kernel/build.sh
 # Output: kernel/out/ptp_jclark_mctc.ko
-#         kernel/out/jclark-mctc-modules-<release>_<version>_arm64.deb
+#         kernel/out/jclark-mctc-dkms_<version>_all.deb
 #
-# The module is built for exactly one kernel, the one built in a checkout of de25-nano-debian
-# (its Task K, kernel/build.sh), against that build's tree, work/linux-obj. The package
-# installs it in /lib/modules/<release>/updates and depends on linux-image-<release>. A new
-# kernel needs a new build. The version is in kernel/VERSION.
+# The package holds the driver's source, which dkms on the board compiles for every installed
+# kernel that has its headers, and again whenever a kernel or its headers are installed. It
+# depends on dkms, gcc, make and linux-headers-de25-nano, the base's package for the headers
+# of its newest kernel. The version is in kernel/VERSION.
+#
+# Before packaging, the module is compiled against the build tree of de25-nano-debian's kernel
+# (its Task K, kernel/build.sh), work/linux-obj, with the compiler that built that kernel; the
+# module is in kernel/out, for loading by hand on a board that runs that kernel.
 #
 # The base is found as in fpga/build.sh:
 #   BASE        the path of a checkout of de25-nano-debian; or
@@ -22,7 +26,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "kernel/build.sh: $*" >&2; exit 1; }
-[ $# -eq 0 ] || { sed -n '2,21p' "$0"; exit 2; }
+[ $# -eq 0 ] || { sed -n '2,25p' "$0"; exit 2; }
 BASE_REPO=${BASE_REPO:-https://github.com/jclark/de25-nano-debian}
 if [ -z "${BASE:-}" ]; then
     BASE=$here/../fpga/work/de25-nano-debian
@@ -42,10 +46,15 @@ version=$(cat "$here/VERSION")
 out=$here/out
 mkdir -p "$out"
 
+# The source files of the module: those tracked in kernel/driver, but not the Makefile, which
+# dkms does not use, or .gitignore.
+sources=$(git -C "$here/driver" ls-files | grep -v -x -e Makefile -e .gitignore)
+[ -n "$sources" ] || fail "no source files in $here/driver"
+
 build='make -C "$here/driver" KDIR="$kdir" clean >/dev/null && make -C "$here/driver" KDIR="$kdir"'
 # The module must be compiled by the compiler that compiled the kernel, which the kernel's
-# configuration records. The base builds its kernel on this machine when the tools are here
-# and in its container otherwise: do as it did.
+# configuration records. Use it if it is on this machine, and the base's kernel container
+# otherwise.
 want=$(sed -n 's/^CONFIG_CC_VERSION_TEXT="\(.*\)"$/\1/p' "$kdir/.config")
 case $(uname -m) in
     aarch64) cross= ;;
@@ -56,14 +65,17 @@ if command -v ${cross}gcc >/dev/null && command -v make >/dev/null &&
    [ "$(${cross}gcc --version | head -n 1)" = "$want" ]; then
     native=yes
 fi
+container() {
+    [ -f "$BASE/kernel/Dockerfile" ] || fail "no $BASE/kernel/Dockerfile"
+    docker build -q --pull --platform linux/amd64 -t de25-nano-kernel "$(cd "$BASE/kernel" && pwd)" >/dev/null
+}
 if [ $native = yes ]; then
     here=$here kdir=$kdir ARCH=arm64 CROSS_COMPILE=$cross sh -euc "$build"
 else
     echo "kernel/build.sh: building in the base's kernel container (the kernel's compiler, $want, is not on this machine)"
-    [ -f "$BASE/kernel/Dockerfile" ] || fail "no $BASE/kernel/Dockerfile"
+    container
     base=$(cd "$BASE" && pwd)
-    docker build -q -t de25-nano-kernel "$base/kernel" >/dev/null
-    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e here="$here" -e kdir="$kdir" \
+    docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e HOME=/tmp -e here="$here" -e kdir="$kdir" \
         -v "$base":"$base" -v "$kdir":"$kdir" -v "$here":"$here" -w "$here" de25-nano-kernel sh -euc "$build"
 fi
 ko=$here/driver/ptp_jclark_mctc.ko
@@ -71,12 +83,21 @@ ko=$here/driver/ptp_jclark_mctc.ko
 strings "$ko" | grep -q "^vermagic=$release " || fail "the module's vermagic is not $release"
 cp "$ko" "$out/"
 
-pkg=jclark-mctc-modules-$release
+# The DKMS package. Its maintainer scripts are those debhelper's dh_dkms writes.
+pkg=jclark-mctc-dkms
+name=jclark-mctc
 root=$out/pkg
+src=$root/usr/src/$name-$version
 rm -rf "$root"
-mkdir -p "$root/DEBIAN" "$root/lib/modules/$release/updates" "$root/usr/share/doc/$pkg"
-cp "$ko" "$root/lib/modules/$release/updates/"
-chmod 644 "$root/lib/modules/$release/updates/ptp_jclark_mctc.ko"
+mkdir -p "$root/DEBIAN" "$src" "$root/usr/share/doc/$pkg"
+for f in $sources; do cp "$here/driver/$f" "$src/"; done
+cat > "$src/dkms.conf" <<EOF
+PACKAGE_NAME="$name"
+PACKAGE_VERSION="$version"
+BUILT_MODULE_NAME[0]="ptp_jclark_mctc"
+DEST_MODULE_LOCATION[0]="/updates/dkms"
+AUTOINSTALL="yes"
+EOF
 cat > "$root/usr/share/doc/$pkg/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Source: https://github.com/jclark/de25-nano-timing
@@ -90,28 +111,67 @@ EOF
 cat > "$root/DEBIAN/control" <<EOF
 Package: $pkg
 Version: $version
-Architecture: arm64
+Architecture: all
 Maintainer: James Clark <jjc@jclark.com>
-Depends: linux-image-$release
-Provides: jclark-mctc-modules
-Conflicts: de25-nano-tic-modules
-Replaces: de25-nano-tic-modules
+Depends: dkms, gcc, make, linux-headers-de25-nano
 Section: kernel
 Priority: optional
-Description: PTP clock driver for the multi-channel timestamping clock (MCTC)
- The kernel module ptp_jclark_mctc, built for the kernel $release.
- It is loaded when the core image de25-nano-core-timing is the one running.
+Description: PTP clock driver for the multi-channel timestamping clock (MCTC), for DKMS
+ The source of the kernel module ptp_jclark_mctc, which dkms compiles for every
+ installed kernel that has its headers. It is loaded when the core image
+ de25-nano-core-timing is the one running.
 EOF
-for s in postinst postrm; do
-    printf '#!/bin/sh\nset -e\nif [ -d /lib/modules/%s ]; then depmod %s || true; fi\n' "$release" "$release" > "$root/DEBIAN/$s"
-    chmod 755 "$root/DEBIAN/$s"
-done
-rm -f "$out"/jclark-mctc-modules-*.deb "$out"/de25-nano-tic-modules-*.deb
+cat > "$root/DEBIAN/postinst" <<EOF
+#!/bin/sh
+set -e
+DKMS_NAME=$name
+DKMS_PACKAGE_NAME=\$DKMS_NAME-dkms
+DKMS_VERSION=$version
+
+postinst_found=0
+
+case "\$1" in
+	configure)
+		for DKMS_POSTINST in /usr/lib/dkms/common.postinst /usr/share/\$DKMS_PACKAGE_NAME/postinst; do
+			if [ -f \$DKMS_POSTINST ]; then
+				\$DKMS_POSTINST \$DKMS_NAME \$DKMS_VERSION /usr/share/\$DKMS_PACKAGE_NAME "" \$2
+				postinst_found=1
+				break
+			fi
+		done
+		if [ "\$postinst_found" -eq 0 ]; then
+			echo "ERROR: DKMS version is too old and \$DKMS_PACKAGE_NAME was not"
+			echo "built with legacy DKMS support."
+			echo "You must either rebuild \$DKMS_PACKAGE_NAME with legacy postinst"
+			echo "support or upgrade DKMS to a more current version."
+			exit 1
+		fi
+	;;
+esac
+EOF
+cat > "$root/DEBIAN/prerm" <<EOF
+#!/bin/sh
+set -e
+DKMS_NAME=$name
+DKMS_VERSION=$version
+
+case "\$1" in
+    remove|upgrade|deconfigure)
+      if [  "\$(dkms status -m \$DKMS_NAME -v \$DKMS_VERSION)" ]; then
+         dkms remove -m \$DKMS_NAME -v \$DKMS_VERSION --all
+      fi
+    ;;
+esac
+EOF
+chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
+chmod -R u=rwX,go=rX "$root"
+rm -f "$out"/jclark-mctc-dkms_*.deb "$out"/jclark-mctc-modules-*.deb "$out"/de25-nano-tic-modules-*.deb
 if command -v dpkg-deb >/dev/null; then
-    dpkg-deb --root-owner-group -b "$root" "$out/${pkg}_${version}_arm64.deb" >/dev/null
+    dpkg-deb --root-owner-group -b "$root" "$out/${pkg}_${version}_all.deb" >/dev/null
 else
-    docker run --rm --user "$(id -u):$(id -g)" -v "$out":"$out" de25-nano-kernel \
-        dpkg-deb --root-owner-group -b "$root" "$out/${pkg}_${version}_arm64.deb" >/dev/null
+    container
+    docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -v "$out":"$out" de25-nano-kernel \
+        dpkg-deb --root-owner-group -b "$root" "$out/${pkg}_${version}_all.deb" >/dev/null
 fi
 rm -rf "$root"
 ls -l "$out"

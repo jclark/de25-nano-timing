@@ -1,6 +1,6 @@
 # Building from source
 
-This repository builds two Debian packages: the FPGA core image and the Linux kernel module.
+This repository builds two Debian packages: the FPGA core image and the Linux kernel module's source for DKMS.
 Both are built against [de25-nano-debian](https://github.com/jclark/de25-nano-debian), which must be built first.
 This repository has no standalone FPGA build of its own.
 
@@ -382,25 +382,28 @@ symbolic execution detects a missing calibration guard.
 
 ```mermaid
 flowchart LR
-  k(["de25-nano-debian<br/>kernel build tree"]) --> m["Build module<br/>kernel/build.sh"]
+  k(["de25-nano-debian<br/>kernel build tree"]) --> m["Check build and package<br/>kernel/build.sh"]
   d(["kernel/driver/"]) --> m
-  m --> o1[/"ptp_jclark_mctc.ko"/] --> o2[/"jclark-mctc-modules-&lt;release&gt;_&lt;version&gt;_arm64.deb"/]
+  m --> o1[/"ptp_jclark_mctc.ko"/]
+  m --> o2[/"jclark-mctc-dkms_&lt;version&gt;_all.deb"/]
 ```
 
-The driver builds as one module for one kernel release.
+The driver is one module.
+The package holds its source and a `dkms.conf`, and dkms on the board compiles it for every installed kernel that has its headers.
+It depends on dkms, gcc, make and the base's `linux-headers-de25-nano`.
+Before packaging, the script compiles the module against the base's kernel build tree, so that a source that does not compile is found here rather than on a board.
 `kernel/driver/mctc_main.c` implements the PHC and register access.
 `mctc_event.h` reads a complete event and checks STATUS.
 `mctc_time.h` contains the timestamp arithmetic.
-Set `KDIR` to the build tree of a kernel with the [fractional timestamp patch](install.md#reading-timestamps)
-to build the same module with `PTP_TIMESTAMP_FRAC` support. The kernel headers select the layout.
+On a kernel with the [fractional timestamp patch](install.md#reading-timestamps), the same source builds with
+`PTP_TIMESTAMP_FRAC` support: the kernel headers select the layout. Set `KDIR` to the build tree of such a kernel to check it here.
 On systems with the ARM architected timer, `mctc_smtg.c` provides the optional
 Agilex capture operation in `mctc_capture.h`.
-The package holds the compiled module and depends on that kernel package.
 
 ### Prerequisites
 
-You need a checkout of de25-nano-debian with Task K (the kernel) built, because the module builds against `work/linux-obj` with the compiler that built the kernel.
-The script uses your host compiler if it matches the compiler recorded in the kernel configuration, and falls back to de25-nano-debian's kernel container otherwise.
+You need a checkout of de25-nano-debian with Task K (the kernel) built, because the check build uses `work/linux-obj` with the compiler that built the kernel.
+The script uses your host compiler if it matches the compiler recorded in the kernel configuration, and de25-nano-debian's kernel container otherwise.
 You need nothing beyond what de25-nano-debian's kernel build needed.
 
 ### Building
@@ -413,8 +416,8 @@ The build takes a few seconds and puts its outputs in `kernel/out/`:
 
 | File | Description |
 |---|---|
-| `ptp_jclark_mctc.ko` | Compiled kernel module |
-| `jclark-mctc-modules-<release>_<version>_arm64.deb` | Debian package installing the module to `/lib/modules/<release>/updates/` |
+| `ptp_jclark_mctc.ko` | The module compiled for the base's kernel, for loading by hand on a board that runs it |
+| `jclark-mctc-dkms_<version>_all.deb` | Debian package with the module's source, in `/usr/src/jclark-mctc-<version>/`, which dkms installs to `/lib/modules/<release>/updates/dkms/` |
 
 The script stops if the module's version string does not match the kernel release.
 The package version is in `kernel/VERSION`.
