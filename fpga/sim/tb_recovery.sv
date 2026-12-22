@@ -10,6 +10,7 @@ module tb_recovery;
     always #4 clk_s = ~clk_s;
     always #1 if (run) clk_f = ~clk_f;
     ts #(.NCH(2), .HAS_PEROUT(1), .PRESCALE(3), .NREF(4), .FIFO_AW(1)) dut (
+        .cal_run(), .cal_in(1'b0),
         .clk_s, .clk_f, .rst_s_n, .pll_locked, .avs_address(addr), .avs_writedata(din),
         .avs_byteenable(4'hf), .avs_read(rd), .avs_write(wr), .avs_readdata(dout),
         .avs_readdatavalid(valid), .avs_waitrequest(stall),

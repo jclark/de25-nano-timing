@@ -97,6 +97,8 @@ module tb_clk;
     logic [31:0] writedata = 0;
     logic [31:0] readdata;
     logic        readdatavalid, waitrequest, irq;
+    wire cal_run;
+    logic cal_in = 0;
     logic [NCH-1:0] tin;
     assign tin = {refs[1], refs[0], 1'b0};
     wire [NCH-1:0] sample_data, hit, direction;
@@ -112,6 +114,7 @@ module tb_clk;
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
+        .cal_run, .cal_in,
         .clk_f, .cnt_f, .sample_data, .hit, .falling(direction), .tick, .bin,
         .pll_locked(ts_lk),
         .tin(tin), .cnt_out(), .irq(irq),
@@ -209,12 +212,12 @@ module tb_clk;
 
         // The reference in use lost: STATUS[3]; with the clock stopped NOW gives up.
         wr(8'h98, 257);
-        rd(8'h98, d); check(d == 32'h201, "calibration on a reference channel");
+        rd(8'h98, d); check(d == 32'h201 && cal_run, "calibration on a reference channel");
         r1.high = 30000;                   // duty 30%: the PLL loses its lock
         #(2_000_000);
         rd(8'h0c, st); check(st[3] && !st[0], $sformatf("lock lost on 1: STATUS[3] (%h)", st));
         rd(8'h20, d); check(d == 32'd0, $sformatf("NOW with the clock stopped: zero (%h)", d));
-        rd(8'h98, d); check(d == 32'h1, "lost lock aborts calibration");
+        rd(8'h98, d); check(d == 32'h1 && !cal_run, "lost lock aborts calibration");
         wr(8'h98, 256);
         rd(8'h98, d); check(d == 32'h1, "no calibration without lock");
         r1.high = 50000;
@@ -230,12 +233,11 @@ module tb_clk;
         wr(8'h98, 257);
         #10;
         repeat (26300) begin
-            force dut.cal_ring = 1'b1;
+            cal_in = cal_run;
             #12500;
-            force dut.cal_ring = 1'b0;
+            cal_in = 1'b0;
             #12525;
         end
-        release dut.cal_ring;
         rd(8'h98, d); check(d == 32'h401, "reference calibration completed");
         rd(8'h0c, st); check(st[0] && !st[3] && st[6:4] == 1, "reference still locked");
         n = 0;

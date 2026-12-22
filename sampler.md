@@ -6,6 +6,13 @@ owns the input registers, phase alignment and decoder. The two are
 connected in [the board wiring](fpga/ext/logic.svh). Neither instantiates
 the other. A sampler may have its own clocks and placement parameters.
 
+The board wiring also connects a separate [Agilex 5 ring oscillator](fpga/src/agilex5/ts_ring_agilex5.sv)
+to the core. The core asserts `cal_run` on the system clock to enable the
+source and switches the selected channel to `cal_in`, its asynchronous
+output. The sampler sees both real and calibration edges on the same
+input. You can replace the source independently of the sampler. Update
+the source list, loop timing constraint and synthesis check to match it.
+
 ## Signals at the boundary
 
 The core and sampler share `clk_f` and the same channel numbering.

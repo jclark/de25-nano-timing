@@ -60,6 +60,7 @@ structure Input where
   present : BitVec 7
   measured : Bool
   pins : BitVec 2
+  calIn : Bool
   hit : BitVec 2
   fall : BitVec 2
   ticks : BitVec 128
@@ -91,7 +92,17 @@ structure Input where
   counts : BitVec 76
   mask : BitVec 2
   mux : BitVec 2
-  ring : Bool
+  calRun : Bool
+
+/-- The external calibration source replaces only the selected inputs. -/
+def sampleData (pins mux : BitVec 2) (calIn : Bool) :=
+  (pins &&& ~~~mux) ||| (bif calIn then mux else 0)
+
+theorem sampleData_channels (pins mux : BitVec 2) (calIn : Bool) :
+    sampleData pins mux calIn &&& ~~~mux = pins &&& ~~~mux ∧
+    sampleData pins mux calIn &&& mux = (bif calIn then mux else 0) := by
+  unfold sampleData
+  bv_decide
 
 def addr (i : Input) (offset : Nat) := (i.addr &&& 0xfc) == BitVec.ofNat 8 offset
 def write (i : Input) (offset : Nat) := i.wr && addr i offset

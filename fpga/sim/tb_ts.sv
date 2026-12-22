@@ -37,6 +37,8 @@ module tb_ts;
     logic [3:0]  byteenable = 4'hf;
     logic [31:0] readdata;
     logic        readdatavalid, waitrequest;
+    wire cal_run;
+    logic cal_in = 0;
     logic [NCH-1:0] tin = 0;
     logic        irq, pout;
 
@@ -52,6 +54,7 @@ module tb_ts;
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
+        .cal_run, .cal_in,
         .clk_f, .cnt_f, .sample_data, .hit, .falling(direction), .tick, .bin,
         .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
@@ -281,15 +284,16 @@ module tb_ts;
         rd(A_FALLING, d); if (d != 0) fail("falling during calibration");
         rd(A_CAL, d); if (d != 32'h200 + ch) fail("second start");
         repeat (32) @(posedge clk_s);
+        if (!cal_run) fail("calibration source disabled during burst");
         tin[0] = 1;
         for (int k = 0; k < 4; k++) begin
             want = n * (k + 1);
             repeat (want) begin
                 @(posedge clk_f);
                 #(k*TQ + 300);
-                force dut.cal_ring = 1'b1;
+                cal_in = 1'b1;
                 #6100;
-                force dut.cal_ring = 1'b0;
+                cal_in = 1'b0;
                 #6100;
             end
         end
@@ -301,6 +305,7 @@ module tb_ts;
             rd(A_CAL, d);
             if (!d[9]) break;
         end
+        if (cal_run) fail("calibration source still enabled after burst");
         if (d != 32'h400 + ch) fail($sformatf("CAL completion %h", d));
         for (int k = 0; k < 4; k++) begin
             wr(A_BIN, k); rd(A_COUNT, d);
@@ -437,7 +442,6 @@ module tb_ts;
         back_to_back();
         burst(8, 1200);
         burst(20, 750);
-        release dut.cal_ring;
         // ENABLE by bytes: byte 1 only, then the rest.
         byteenable = 4'b0010; wr(A_ENABLE, 32'hffff_ffff); byteenable = 4'hf;
         rd(A_ENABLE, d); if (d != (ALL & 32'h0000_ff00)) fail($sformatf("ENABLE %h after a byte-1 write", d));

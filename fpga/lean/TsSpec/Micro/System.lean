@@ -34,6 +34,7 @@ structure Pins where
   present : BitVec 7
   measured : Bool
   pins : BitVec 2
+  calIn : Bool
   hit : BitVec 2
   fall : BitVec 2
   ticks : BitVec 128
@@ -78,7 +79,8 @@ def snapIn (s : State) (a : Access) : Snapshot.Input :=
 def wires (s : State) (p : Pins) (a : Access) : Fabric.Input :=
   { resetN := true, addr := a.address, rd := !a.wr, wr := a.wr, value := a.value, bytes := 15
     pll := p.pll, done := p.done, current := p.current, failure := p.failure, lost := p.lost
-    present := p.present, measured := p.measured, pins := p.pins, hit := p.hit, fall := p.fall
+    present := p.present, measured := p.measured, pins := p.pins, calIn := p.calIn
+    hit := p.hit, fall := p.fall
     ticks := p.ticks, bins := p.bins, idle := idle s p, edge := pair s.a.edge s.b.edge
     miss := Capture.delta s.a ++ Capture.delta s.b
     req := pair s.a.wireReq.last s.b.wireReq.last, payload := s.a.data ++ s.b.data
@@ -89,7 +91,7 @@ def wires (s : State) (p : Pins) (a : Access) : Fabric.Input :=
     status := Periodic.status s.pulse, pend := s.pulse.ie && s.pulse.pend
     output := s.pulse.pin, target := s.pulse.target, width := s.pulse.width
     calBusy := s.cal.busy, calDone := s.cal.done, calChannel := s.cal.channel
-    counts := s.cal.packed, mask := s.cal.mask, mux := s.cal.mux, ring := s.cal.run }
+    counts := s.cal.packed, mask := s.cal.mask, mux := s.cal.mux, calRun := s.cal.run }
 
 def fifoIn (s : State) (p : Pins) (a : Access) : Ring.Input :=
   let i := wires s p a

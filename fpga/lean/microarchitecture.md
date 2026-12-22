@@ -91,9 +91,10 @@ and the registered reply. It needs no assumption on RREADY or on the
 frequency of the counter clock.
 
 The [wiring check](equiv/axi.py) elaborates the production extension
-hooks with an opaque Platform Designer port. It checks individual nets
-between that port, the adapter and the 21-channel core, including clocks,
-reset and IRQ. The generated interconnect lies outside the Lean comparison.
+hooks with the Platform Designer subsystem and ring oscillator as black boxes.
+It checks individual nets between the subsystem, the adapter and the
+21-channel core, including clocks, reset and IRQ. It also checks both
+connections between the core and the oscillator.
 
 [Memory.Load](TsSpec/Memory.lean) requires ordered same-device readback.
 The HPS can see B while the write is still in the peripheral bridge.
@@ -346,8 +347,8 @@ driving each register and output into Lean bit-vector expressions.
 checks clock connections and includes the signals sent to children
 among the outputs. The [integrated comparison](equiv/integrated.py)
 independently checks the flattened instance against the composed step.
-The two channels share the disable handshake. With the oscillator
-absent, synthesis removes the unused calibration run bit.
+The two channels share the disable handshake. The comparison checks
+`cal_run` and the switched sampler inputs for arbitrary `cal_in`.
 The checker requires mappings for all state bits
 and ports. Unsupported expressions in a checked path stop the check.
 
@@ -362,8 +363,8 @@ a different state mapping or a new model.
 Bit-vector proofs use Lean's `bv_decide` and trust its native evaluation
 of the certificate checker. The RTL comparison also trusts the SystemVerilog
 frontend, Yosys transformations, cell translator and handwritten mappings. Its scope is the
-listed two-state instances. The flattened comparison ends at the sampler and
-clock-controller ports. The outer wiring in `Joined` is handwritten Lean.
+listed two-state instances. The flattened comparison ends at the sampler,
+calibration source and clock-controller ports. The outer wiring in `Joined` is handwritten Lean.
 Changing the RTL dimensions requires another comparison for those dimensions.
 The [RTL harnesses](../../build.md#formal-verification) cover additional
 configurations. Physical sampling, metastability, clock quality, placement

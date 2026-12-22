@@ -58,6 +58,7 @@ This is a working prototype, not a release.
 | `fpga/` | FPGA design directory, built through de25-nano-debian's hooks for derived designs |
 | `fpga/src/ts_axi_lite_regs.sv` | AXI4-Lite register adapter |
 | `fpga/src/ts.sv` | Counter, calibration switch, registers and connections to the core modules |
+| `fpga/src/agilex5/ts_ring_agilex5.sv` | Gated ring oscillator for bin calibration |
 | `fpga/src/ts_fourphase.sv`, `fpga/src/ts_decode.sv` | Four-phase sampler and decoder |
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
 | `fpga/sim/` | Verilator simulation testbenches |

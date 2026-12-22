@@ -40,8 +40,8 @@
 // ts_capture guarantee that the system side can recover each increment.
 // PEROUT: 0 ARM, 1 EN, 2 BUSY, 3 FIRED, 4 LEVEL, 5 IE, 6 PEND (W1C
 // alone), 23:16 COUNT. Write target and width only when disarmed and idle.
-// Calibration uses a gated ring as data. It always stops on the system
-// clock, even if the counter stops.
+// Calibration releases the external source on the system clock,
+// even if the counter stops.
 /* verilator lint_off UNUSEDSIGNAL */ // address[1:0] and reserved fields
 /* verilator lint_off SYNCASYNCNET */  // pll_locked: synchronised for STATUS, and the output's clear
 module ts #(
@@ -70,6 +70,9 @@ module ts #(
     output logic [31:0]     avs_readdata,
     output logic            avs_readdatavalid,
     output logic            avs_waitrequest,
+    // External calibration source
+    output logic            cal_run,          // enable on clk_s
+    input  logic            cal_in,           // asynchronous data
     // Fast side
     input  logic            clk_f,            // counter clock, 0 degrees
     output logic [63:0]     cnt_f,
@@ -114,31 +117,14 @@ module ts #(
 
     // Calibration. Keep the switch as one cell per channel: the route AFTER the
     // switch, including where it branches to the samplers, must be common to
-    // real and calibration edges. The oscillator is data, never a clock.
+    // real and calibration edges. The calibration input is data, never a clock.
     initial assert (BINS >= 1 && BINS <= 65535) else $fatal(1, "BINS must be 1 to 65535");
     initial assert (FIFO_AW >= 1 && FIFO_AW <= 12);
     logic [NCH-1:0] cal_mux_s;
-    logic cal_run_s;
-    logic cal_ring;
-`ifdef MCTC_RING
-    // A gated inverter and 62 delay cells. Explicit LUTs so that synthesis
-    // cannot collapse the delay line or remove the inversion in the feedback.
-    wire [62:0] ring_node;
-    tennm_lcell_comb #(.lut_mask(64'h4444444444444444), .dont_touch("on")) ring_gate (
-        .dataa(ring_node[62]), .datab(cal_run_s), .combout(ring_node[0]));
-    for (genvar j = 1; j <= 62; j++) begin : g_delay
-        tennm_lcell_comb #(.lut_mask(64'hAAAAAAAAAAAAAAAA), .dont_touch("on")) delay_cell (
-            .dataa(ring_node[j-1]), .combout(ring_node[j]));
-    end
-    assign cal_ring = ring_node[62];
-`else
-    // The simulation bench supplies asynchronous edges by forcing cal_ring.
-    assign cal_ring = 1'b0;
-`endif
     (* keep = 1 *) logic [NCH-1:0] sample_in;
     assign sample_data = sample_in;
     for (genvar i = 0; i < NCH; i++) begin : g_mux
-        assign sample_in[i] = cal_mux_s[i] ? cal_ring : tin[i];
+        assign sample_in[i] = cal_mux_s[i] ? cal_in : tin[i];
     end
 
     // ---------------------------------------------------------------- system side
@@ -228,7 +214,7 @@ module ts #(
         .clk_s, .clk_f, .rst_s_n, .clk_busy, .locked(lock_m[1]),
         .start(avs_write && reg_i == R_CAL && &avs_byteenable[1:0] && avs_writedata[8]),
         .cal_wch(avs_writedata[4:0]), .idle, .hit, .falling, .bin,
-        .cal_mux_s, .cal_mask, .cal_run_s, .cal_busy, .cal_done, .cal_ch, .cal_count);
+        .cal_mux_s, .cal_mask, .cal_run_s(cal_run), .cal_busy, .cal_done, .cal_ch, .cal_count);
 
     ts_perout #(.HAS_PEROUT(HAS_PEROUT)) u_perout (
         .clk_s, .clk_f, .rst_s_n, .pll_locked, .locked(lock_m[1]), .clk_busy,

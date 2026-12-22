@@ -6,7 +6,8 @@
 // a competing enable, a refused start and aborts by reset and loss of lock.
 module cal_fv (
     // Independent of sampler implementation, latency and input spacing.
-    input logic [1:0] hit, falling,
+    input logic cal_in,
+    input logic [1:0] tin, hit, falling,
     input logic [63:0] tick [2],
     input logic [1:0] bin [2],
     input logic clk, rst_n, lock, clk_done, wr,
@@ -14,13 +15,15 @@ module cal_fv (
     input logic [31:0] data,
     input logic [3:0] be
 );
+    wire cal_run;
+    wire [1:0] sample_data;
     ts #(.NCH(2), .FIFO_AW(1), .NREF(1), .NOW_TO(4)) dut (
         .clk_s(clk), .rst_s_n(rst_n), .avs_address(addr), .avs_read(1'b0),
         .avs_write(wr), .avs_writedata(data), .avs_byteenable(be),
         .avs_readdata(), .avs_readdatavalid(), .avs_waitrequest(),
-        .clk_f(clk), .cnt_f(), .sample_data(), .hit, .falling, .tick, .bin,
+        .clk_f(clk), .cnt_f(), .sample_data, .hit, .falling, .tick, .bin,
         .pll_locked(lock),
-        .tin(2'd0), .cnt_out(), .pout(), .irq(), .clk_sel(), .clk_req(),
+        .tin, .cal_in, .cal_run, .cnt_out(), .pout(), .irq(), .clk_sel(), .clk_req(),
         .clk_done(clk_done), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 
@@ -38,8 +41,9 @@ module cal_fv (
         No_stale_done: assert (!(busy && dut.cal_done));
         Selection: assert (mask == (busy ? (2'b01 << dut.cal_ch) : 2'b00));
         One_channel: assert (!busy || dut.cal_ch < 2);
-        Ring: assert (dut.cal_run_s == (busy && age <= dut.u_cal.CAL_RESTORE));
-        Switch: assert (dut.cal_mux_s == (dut.cal_run_s ? mask : 2'b00));
+        Run: assert (cal_run == (busy && age <= dut.u_cal.CAL_RESTORE));
+        Switch: assert (dut.cal_mux_s == (cal_run ? mask : 2'b00));
+        Inputs: assert (sample_data == ((tin & ~dut.cal_mux_s) | ({2{cal_in}} & dut.cal_mux_s)));
         Gate: assert (dut.u_cal.cal_gate_s == (busy && age > dut.u_cal.CAL_OPEN && age <= dut.u_cal.CAL_CLOSE));
         // With or without acknowledgement, the age cannot wrap or stall.
         Bounded: assert (!busy || age <= dut.u_cal.CAL_FINISH);

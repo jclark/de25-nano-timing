@@ -54,6 +54,7 @@ structure Input where
   pll : Bool
   refs : BitVec 4
   pins : BitVec 2
+  calIn : Bool
   resolved : BitVec 2
   a : System.Access
   active : Bool
@@ -74,6 +75,7 @@ def bus (s : State) (i : Input) : Integrated.Input :=
       present := s.ref.present.zeroExtend 7
       measured := Reference.measured s.ref
       pins := i.pins
+      calIn := i.calIn
       hit := System.pair (Sampler.hit s.left) (Sampler.hit s.right)
       fall := System.pair s.left.last s.right.last
       ticks := Sampler.tick s.left ++ Sampler.tick s.right

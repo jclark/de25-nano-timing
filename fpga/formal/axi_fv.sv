@@ -27,6 +27,7 @@ module axi_fv #(parameter int WIDTH = 8) (
     wire [63:0] tick [2] = '{64'd1, 64'd2};
     wire [1:0] bin [2] = '{2'd0, 2'd1};
     ts #(.NCH(2), .FIFO_AW(1)) core (
+        .cal_run(), .cal_in(1'b0),
         .clk_s(clk), .clk_f(clk), .rst_s_n(reset_n), .pll_locked(1'b1),
         .avs_address(address), .avs_read(read), .avs_write(write),
         .avs_writedata(writedata), .avs_byteenable(byteenable),

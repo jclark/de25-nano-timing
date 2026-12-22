@@ -25,6 +25,7 @@ module axi_target (
     ts_axi_lite_regs adapter (.*);
     ts #(.NCH(21), .HAS_PEROUT(1), .NREF(4), .PRESCALE('hf0000),
          .INTERNAL('h100000), .REF_INFO('h93529150)) core (
+        .cal_run(), .cal_in(1'b0),
         .clk_s(clk), .rst_s_n(reset_n), .clk_f, .pll_locked(1'b1),
         .avs_address(address), .avs_read(read), .avs_write(write),
         .avs_writedata(writedata), .avs_byteenable(byteenable),

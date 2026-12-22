@@ -10,7 +10,7 @@ integrated = dict(
                  clk_sel='s.reg.selection', avs_readdata='s.reg.result',
                  avs_readdatavalid='s.reg.valid', irq='s.reg.irq', pout='s.pulse.pin',
                  avs_waitrequest='i.active && Snapshot.stall s.snap (System.snapIn s i.a)',
-                 sample_data='i.p.pins &&& ~~~s.cal.mux'),
+                 sample_data='Fabric.sampleData i.p.pins s.cal.mux i.p.calIn', cal_run='s.cal.run'),
     registers={}, unfold='')
 
 instances = {
@@ -24,8 +24,7 @@ def bindings(module, jobs):
     registers = {}
     for job, (prefix, field) in instances.items():
         for name, expr in jobs[job]['registers'].items():
-            if name != 'cal_run_s':
-                registers[prefix + name] = expr.replace('s.', f's.{field}.', 1)
+            registers[prefix + name] = expr.replace('s.', f's.{field}.', 1)
     for name, expr in jobs['Capture']['registers'].items():
         key = 'u_capture.' + name
         bits = nets[key]['bits']

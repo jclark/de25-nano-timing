@@ -1,8 +1,7 @@
 import TsSpec.Micro.Refinement
 
 /-! Representation of the flattened ts instance. One disable handshake
-serves both channels. The instance has no oscillator, so the unused
-calibration run bit disappears in synthesis. -/
+serves both channels. The calibration source is external. -/
 namespace TsSpec.Micro.Integrated
 
 abbrev State := System.State
@@ -28,7 +27,7 @@ def shared (s : State) : State :=
 
 def initial (s : State) :=
   Fabric.initial s.reg ∧ Ring.initial s.fifo ∧ Snapshot.initial s.snap ∧
-  Calibration.initial {s.cal with run := false} ∧ Periodic.initial s.pulse ∧
+  Calibration.initial s.cal ∧ Periodic.initial s.pulse ∧
   Capture.initial s.a ∧ Capture.initial (shared s).b
 
 def step (s : State) (e : Edges) (i : Input) :=

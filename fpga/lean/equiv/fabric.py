@@ -5,7 +5,7 @@ fabric = dict(
     inputs=dict(rst_s_n='i.resetN', avs_address='i.addr', avs_read='i.rd', avs_write='i.wr',
                 avs_writedata='i.value', avs_byteenable='i.bytes', pll_locked='i.pll',
                 clk_done='i.done', clk_cur='i.current', clk_fail='i.failure', clk_lost='i.lost',
-                ref_ok='i.present', ref_valid='i.measured', tin='i.pins', hit='i.hit',
+                ref_ok='i.present', ref_valid='i.measured', tin='i.pins', cal_in='i.calIn', hit='i.hit',
                 falling='i.fall', tick='i.ticks', bin='i.bins'),
     registers=dict(cnt_f='s.counter', lock_m='s.locked', cd_m1='s.received.first',
                    cd_m2='s.received.last', cd_s='s.done', cd_d='s.seen',
@@ -19,8 +19,9 @@ fabric = dict(
                    avs_readdatavalid='s.valid', avs_readdata='s.result'),
     outputs=dict(cnt_f='s.counter', cnt_out='s.counter', clk_req='s.request', clk_sel='s.selection',
                  avs_readdata='s.result', avs_readdatavalid='s.valid', avs_waitrequest='i.stall',
-                 sample_data='i.pins &&& ~~~i.mux', pout='i.output', irq='s.irq'),
-    unfold='step, Sync.push, addr, write, control, clear, busy, resync, lock, lostNow, mask, '
+                 sample_data='sampleData i.pins i.mux i.calIn', cal_run='i.calRun',
+                 pout='i.output', irq='s.irq'),
+    unfold='step, sampleData, Sync.push, addr, write, control, clear, busy, resync, lock, lostNow, mask, '
            'status, calCount, divisor, data, merge, setDiv, Registers.ID, Registers.VERSION, Registers.INFO, Registers.FREQ, '
            'Registers.STATUS, Registers.CTRL, Registers.CLEAR, Registers.ENABLE, Registers.INTERNAL, '
            'Registers.NOW_LO, Registers.NOW_HI, Registers.EVT, Registers.EVT_LO, Registers.EVT_HI, '
@@ -50,7 +51,7 @@ children = {
         wr_pw_hi='write i Registers.WIDTH_HI', wr_pw_lo='write i Registers.WIDTH_LO')),
     'u_cal': ('ts_cal', dict(
         cal_busy='i.calBusy', cal_ch='i.calChannel', cal_count='i.counts', cal_done='i.calDone',
-        cal_mask='i.mask', cal_mux_s='i.mux', cal_run_s='i.ring', bin='i.bins',
+        cal_mask='i.mask', cal_mux_s='i.mux', cal_run_s='i.calRun', bin='i.bins',
         cal_wch="i.value.extractLsb' 0 5", clk_busy='busy s', falling='i.fall',
         hit='i.hit', idle='i.idle', locked='lock s',
         start='control i Registers.CAL && i.bytes.getLsbD 1 && i.value.getLsbD 8'))

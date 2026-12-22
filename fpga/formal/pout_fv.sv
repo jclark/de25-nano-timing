@@ -86,6 +86,7 @@ module pout_fv (
     logic        readdatavalid, waitrequest, irq, pout;
     ts #(.NCH(1), .FIFO_AW(1), .INTERNAL(32'd1), .NREF(1), .REF_INFO(32'h0000_0040),
          .NOW_TO(4), .HAS_PEROUT(1'b1)) dut (
+        .cal_run(), .cal_in(1'b0),
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),

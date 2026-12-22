@@ -303,7 +303,7 @@ def main(argv):
     # the gate by itself or a shortened chain would also be a loop.
     synth = read(rpt + 'drc.synthesized.rpt')
     loops = table(synth, 'LNT-30011 - Design Contains Combinational Loops') or []
-    ring = {'u_ts|ring_gate'} | {'u_ts|g_delay[%d].delay_cell' % i for i in range(1, 63)}
+    ring = {'u_ts_ring|ring_gate'} | {'u_ts_ring|g_delay[%d].delay_cell' % i for i in range(1, 63)}
     ok = len(loops) == 1 and len(loops[0]) >= 3 and set(loops[0][2].split()) == ring
     check('ring', ok, 'gate and 62 delay cells' if ok else
           'expected just the 63-cell calibration loop, found %s' % [r[:2] for r in loops])

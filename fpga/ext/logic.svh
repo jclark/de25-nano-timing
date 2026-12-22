@@ -96,6 +96,9 @@ tsclk #(.NREF(4)) u_tsclk (
     wire [TS_NCH-1:0] ts_sample, ts_hit, ts_falling;
     wire [63:0] ts_tick [TS_NCH], ts_cnt_f;
     wire [$clog2(TS_BINS)-1:0] ts_bin [TS_NCH];
+    wire ts_cal_run, ts_cal_in;
+    ts_ring_agilex5 u_ts_ring (.run(ts_cal_run), .out(ts_cal_in));
+
     ts_fourphase #(.NCH(TS_NCH), .CAP_B(32'h000c_ff00)) u_sampler (
         .clk_f(ts_clk), .clk_f90(ts_clk90), .clk_a0(ts_sclk0), .clk_a90(ts_sclk90),
         .sample_in(ts_sample), .cnt_f(ts_cnt_f), .hit(ts_hit), .falling(ts_falling),
@@ -114,6 +117,8 @@ tsclk #(.NREF(4)) u_tsclk (
         .avs_readdata      (ts_csr_readdata),
         .avs_readdatavalid (ts_csr_readdatavalid),
         .avs_waitrequest   (ts_csr_waitrequest),
+        .cal_run           (ts_cal_run),
+        .cal_in            (ts_cal_in),
         .clk_f             (ts_clk),
         .cnt_f             (ts_cnt_f),
         .sample_data       (ts_sample),

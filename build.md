@@ -133,7 +133,8 @@ Bump it whenever a changed core image leaves the build machine.
 |---|---|
 | `fpga/core.conf` | Core name (`timing`) |
 | `fpga/src/ts_axi_lite_regs.sv` | AXI4-Lite to the internal register port |
-| `fpga/src/ts.sv` | Register decode, counter, calibration input switch and ring oscillator |
+| `fpga/src/ts.sv` | Register decode, counter and calibration input switch |
+| `fpga/src/agilex5/ts_ring_agilex5.sv` | Agilex 5 ring oscillator for bin calibration |
 | `fpga/src/ts_fourphase.sv`, `ts_decode.sv` | Four-phase sampling, channel grouping, sample alignment and latency-corrected tick and bin |
 | `fpga/src/ts_capture.sv`, `ts_fifo.sv` | Held transfers, missed counts and queue |
 | `fpga/src/ts_snapshot.sv`, `ts_cal.sv`, `ts_perout.sv` | Snapshot, calibration and output handshakes |
@@ -198,7 +199,7 @@ This drives pulses at random times on channels that timestamp rising edges, fall
 A burst of 2048 transitions one tick apart exercises multiple missed edges per system clock, byte wrap and a pending record held behind a full queue.
 The congestion test keeps all 21 channels competing for one free slot at a time and checks two complete rounds through the registers.
 The bin calibration test supplies edges in known, unequal proportions in the four bins, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
-It tests the digital logic with simulated oscillator edges. The routed ring needs a board to measure its frequency and phase distribution.
+The bench drives simulated edges directly on `cal_in` and checks `cal_run`. The routed ring needs a board to measure its frequency and phase distribution.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
 Before that, it checks that both edges of 1 us pulses are timestamped.
 It also tests arming while the previous pulse is high, cancellation, targets in the past and disabling the output.
@@ -238,7 +239,8 @@ for job in axi decode event arbiter cal tsclk ts10m pout; do sby -f "$job.sby" |
 - `arbiter.sby` proves round-robin selection on the 21-channel, 64-entry FIFO by induction.
   Between resets, CLEARs and clock resynchronisations, at most 20 successful insertions can bypass a continuously pending channel.
   Covers exercise that worst case, wraparound and a full queue.
-- `cal.sby` proves by induction that bin calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
+- `cal.sby` proves by induction that bin calibration reserves just one disabled channel, keeps both of its enables off and asserts `cal_run` for a bounded time even if the counter clock stops.
+  It checks that only the selected channel switches to `cal_in` and all others keep their own inputs.
   It uses the full burst length with two channels and allows any response from the counter side.
   It checks acceptance even with a previous acknowledgement high and failure if it persists at gate opening.
   Its covers include competing writes, counting while another channel is enabled, reset and loss of lock.

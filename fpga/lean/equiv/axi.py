@@ -23,7 +23,7 @@ axi = dict(
 
 
 def wiring(work):
-    # Leave the vendor subsystem opaque. Preserve its named connections.
+    # Check the wiring at the boundaries of the vendor subsystem and oscillator.
     wrapper = work / 'hook.sv'
     uart = ',\n'.join(f'output wire uart{n}_serial_sout, uart{n}_serial_sout_oe, '
                        f'uart{n}_modem_out1_n, uart{n}_modem_out2_n, '
@@ -32,6 +32,8 @@ def wiring(work):
                        f'uart{n}_modem_dsr_n, uart{n}_modem_dcd_n, uart{n}_modem_ri_n'
                        for n in range(1, 4))
     wrapper.write_text(f"""
+(* blackbox *) module ts_ring_agilex5 (input wire run, output wire out);
+endmodule
 (* blackbox *) module baseline (
     input wire clock, ts_ref_clk, ts_pll_reset_reset,
     output wire ts_clk_clk, ts_clk90_clk, ts_sclk0_clk, ts_sclk90_clk, ts_pll_locked_export,
@@ -96,4 +98,10 @@ endmodule
         used.update(bits)
     if len(adapter['address']) != 8 or ts['irq'] != top['ports']['fpga2hps_interrupts']['bits'][:1]:
         raise ValueError('wrong local address width or IRQ')
-    print('AXI: register, clock, reset, IRQ and bridge wiring match', flush=True)
+    ring = pins('u_ts_ring', 'ts_ring_agilex5')
+    for port, signal in [('run', 'cal_run'), ('out', 'cal_in')]:
+        bits = ring[port]
+        if len(bits) != 1 or not isinstance(bits[0], int) or bits != ts[signal] or bits[0] in used:
+            raise ValueError(f'wrong calibration source wiring at {port}')
+        used.update(bits)
+    print('Hook: AXI, clock, reset, IRQ and calibration source wiring match', flush=True)
