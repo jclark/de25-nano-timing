@@ -1,9 +1,8 @@
 # Installing and using the timing core
 
-These instructions are for a DE25-Nano running [de25-nano-debian](https://github.com/jclark/de25-nano-debian) v0.3.1 or later.
+These instructions are for a DE25-Nano running [de25-nano-debian](https://github.com/jclark/de25-nano-debian) v0.5 or later.
 If your board is on an earlier release, update it first following the "Updating" section of de25-nano-debian's `install.md`.
-The driver package also needs the base's `linux-headers-de25-nano` package and the kernel it names, which no release of the base has yet:
-until one does, build them with a checkout of the base's `main` (its Tasks K and P) and install them first.
+The driver package needs the base's kernel headers, which v0.5 was the first release to include.
 There is no release of this repository yet, so you need to build the two Debian packages yourself following [build.md](build.md).
 Use a base checkout of v0.4 or later for the FPGA build. If building with
 HDLCD, use the [matching kernel and overlay](build.md#choosing-the-base).

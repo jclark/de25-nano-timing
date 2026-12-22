@@ -23,7 +23,8 @@ The timing core must be compiled with the same Quartus version as the base HPS i
 ### Choosing the base
 
 The released base and the development HDLCD base use different video hardware.
-For HDLCD, point `BASE` at the `hdlcd` checkout (revision `6d7c190`).
+HDLCD is under development on the base's `hdlcd` branch. Point `BASE` at
+a checkout of a revision that supports both HDMI clock rates.
 Use its matching kernel with the two HDLCD fixes and built-in display,
 HDMI bridge and GPIO drivers described in its `kernel/README.md`.
 Keep the combined overlay with its image. The base supplies LPDDR4B and
