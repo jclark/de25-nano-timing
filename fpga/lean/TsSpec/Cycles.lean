@@ -20,6 +20,14 @@ theorem cycles_mono {c : Clock} (pos : 0 < c.nominal) {a b : Int} (le : a ≤ b)
     cycles c a ≤ cycles c b :=
   Int.ediv_le_ediv (by decide) (Int.mul_le_mul_of_nonneg_right le (Int.le_of_lt pos))
 
+/-- The counter is zero when the design is configured, so a tick at
+the nominal period is the time since then. For 2^63 ns, about 292
+years, the cycles fit in the signed nanoseconds Linux takes. -/
+theorem cycles_fit {c : Clock} (pos : 0 < c.nominal) {tick : Int} (h : 0 ≤ tick)
+    (uptime : tick * c.nominal < 2^63 * 2^32) :
+    0 ≤ cycles c tick ∧ cycles c tick < 2^63 :=
+  ⟨cycles_nonneg pos h, Int.ediv_lt_of_lt_mul (by decide) uptime⟩
+
 /-- While the clock runs at its nominal rate, its time and the
 untruncated cycles differ by a constant. -/
 theorem cycles_offset {c : Clock} (nominal : c.rate = c.nominal) (tick : Int) :

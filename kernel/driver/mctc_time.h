@@ -17,7 +17,10 @@ static inline mctc_q32 mctc_time_at(u64 anchor_cyc, u64 anchor_ns, u32 frac,
 	       ((mctc_q32)tick - anchor_cyc) * mult;
 }
 
-/* Cycles: the tick at the nominal period, truncated. No anchor applies. */
+/*
+ * Cycles: the tick at the nominal period, truncated. No anchor applies. The
+ * counter starts at zero, so they fit in an s64 for 2^63 ns, about 292 years.
+ */
 static inline u64 mctc_cycles(u64 base_mult, u64 tick)
 {
 	return mctc_time_at(0, 0, 0, base_mult, tick) >> MCTC_SHIFT;

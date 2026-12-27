@@ -236,6 +236,7 @@ void cycles(void)
 	u32 lo, hi, status, frac;
 	u64 mult, anchor, ns, base_mult = PERIOD_400MHZ;
 	u64 tick = (u64)hi << 32 | lo;
+	/* Within 2^63 ns of configuration, when the counter was zero (cycles_fit). */
 	__CPROVER_assume(tick <= KTIME_MAX / 5 * 2);
 	u64 want = cycles_400mhz(tick);
 	m.mult = mult;
@@ -625,6 +626,7 @@ void crosscycles(void)
 	struct mctc m = { .base = base, .capture = &backend, .generation = generation,
 		.mult = mult, .base_mult = base_mult, .anchor_cyc = anchor, .anchor_ns = ns };
 	struct system_device_crosststamp cts = { .clock_id = 2 };
+	/* As in cycles(): within 2^63 ns of configuration (cycles_fit). */
 	__CPROVER_assume(tick >= 1 && tick <= KTIME_MAX / 5 * 2);
 	u64 want = cycles_400mhz(tick + 1);
 	sample = tick;
