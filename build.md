@@ -284,6 +284,7 @@ It fails on any error, warning or unfinished proof.
 - `TsSpec/Driver.lean` models capture mask writes, IDLE polling, snapshot reads and the bounded interrupt drain under the driver lock. `TsSpec/Epoch.lean` proves that the tick cutoff excludes records held or queued at the IDLE boundary.
 - `TsSpec/Missed.lean` specifies packed counters and sticky uncertainty and proves the driver's modulo-256 difference across an interval of transfers.
 - `TsSpec/OutputDriver.lean` covers cancellation, scheduling, programming, retry and interrupt acknowledgement. `TsSpec/Adjust.lean` covers changes to the clock mapping and the effect of rearming failure.
+- `TsSpec/Cycles.lean` covers the cycle reads: the nominal conversion, its independence of every adjustment, the snapshot and the single hub capture.
 - `TsSpec/Setup.lean` covers reference selection, switch outcomes, divider programming and calibration.
   It proves that a histogram with at least 4096 edges gives one centre per bin in nondecreasing order within the tick, including empty bins.
 
