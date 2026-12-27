@@ -43,6 +43,11 @@ int stamp(u64 a, u64 ns, u32 frac, u64 mult, u64 tick, s64 center, s64 skew,
 	return 1;
 }
 
+u64 cycles(u64 base, u64 tick)
+{
+	return mctc_cycles(base, tick);
+}
+
 int target(u64 a, u64 ns, u32 frac, u64 mult, u64 wanted, u64 *tick)
 {
 	return mctc_target(a, ns, frac, mult, wanted, tick);

@@ -27,6 +27,11 @@
  * not overflow however long ago the anchor was set, and nothing has to read
  * the counter periodically.
  *
+ * The counter converted at the nominal rate from FREQ, with no anchor, is the
+ * clock's free-running cycle counter (getcyclesx64, getcrosscycles). No
+ * adjustment changes it, so virtual clocks can be built on it while the clock
+ * itself stays adjustable.
+ *
  * The counter's clock comes from a PLL whose reference the hardware can switch
  * (NREF in INFO): reference 0, the board's own oscillator, or a 10 MHz input
  * (of one of two kinds: for an oscillator, or for an external reference). The
@@ -39,7 +44,8 @@
  * Check STATUS after each read sequence and once per second while idle.
  *
  * An optional capture operation returns a validated pair of raw ticks
- * for PTP_SYS_OFFSET_PRECISE. See mctc_smtg.c for the Agilex 5 hardware.
+ * for PTP_SYS_OFFSET_PRECISE and PTP_SYS_OFFSET_PRECISE_CYCLES. See
+ * mctc_smtg.c for the Agilex 5 hardware.
  */
 
 #include <linux/bitfield.h>
@@ -660,8 +666,9 @@ static int mctc_adjtime(struct ptp_clock_info *info, s64 delta)
 	return ret;
 }
 
-static int mctc_gettimex64(struct ptp_clock_info *info, struct timespec64 *ts,
-			   struct ptp_system_timestamp *sts)
+/* gettimex64 and getcyclesx64 differ only in the conversion. */
+static int mctc_read_ns(struct ptp_clock_info *info, struct timespec64 *ts,
+			struct ptp_system_timestamp *sts, bool nominal)
 {
 	struct mctc *mctc = container_of(info, struct mctc, info);
 	unsigned long flags;
@@ -673,12 +680,24 @@ static int mctc_gettimex64(struct ptp_clock_info *info, struct timespec64 *ts,
 		spin_unlock_irqrestore(&mctc->lock, flags);
 		return -EIO;
 	}
-	ns = mctc_cyc2ns(mctc, now);
+	ns = nominal ? mctc_cycles(mctc->base_mult, now) : mctc_cyc2ns(mctc, now);
 	spin_unlock_irqrestore(&mctc->lock, flags);
 
 	*ts = ns_to_timespec64(ns);
 
 	return 0;
+}
+
+static int mctc_gettimex64(struct ptp_clock_info *info, struct timespec64 *ts,
+			   struct ptp_system_timestamp *sts)
+{
+	return mctc_read_ns(info, ts, sts, false);
+}
+
+static int mctc_getcyclesx64(struct ptp_clock_info *info, struct timespec64 *ts,
+			     struct ptp_system_timestamp *sts)
+{
+	return mctc_read_ns(info, ts, sts, true);
 }
 
 static int mctc_settime64(struct ptp_clock_info *info,
@@ -1034,8 +1053,9 @@ static int mctc_xtstamp_get_time(ktime_t *device,
 	return 0;
 }
 
-static int mctc_getcrosststamp(struct ptp_clock_info *info,
-			       struct system_device_crosststamp *cts)
+/* getcrosststamp and getcrosscycles. Cycles need no mapping, so no retry. */
+static int mctc_cross(struct ptp_clock_info *info,
+		      struct system_device_crosststamp *cts, bool nominal)
 {
 	struct mctc *mctc = container_of(info, struct mctc, info);
 	struct system_time_snapshot snap;
@@ -1065,17 +1085,30 @@ retry:
 		if (mctc_failed(mctc))
 			return -EIO;
 		/* MDIO can sleep. Never use a mapping changed mid-capture. */
-		if (generation != mctc->generation) {
+		if (!nominal && generation != mctc->generation) {
 			if (retries--)
 				goto retry;
 			return -EAGAIN;
 		}
-		xt.device = ns_to_ktime(mctc_cyc2ns(mctc, pair.tick));
+		xt.device = ns_to_ktime(nominal ? mctc_cycles(mctc->base_mult, pair.tick) :
+					mctc_cyc2ns(mctc, pair.tick));
 	}
 	xt.system = pair.system;
 
 	return get_device_system_crosststamp(mctc_xtstamp_get_time, &xt, &snap,
 					     cts);
+}
+
+static int mctc_getcrosststamp(struct ptp_clock_info *info,
+			       struct system_device_crosststamp *cts)
+{
+	return mctc_cross(info, cts, false);
+}
+
+static int mctc_getcrosscycles(struct ptp_clock_info *info,
+			       struct system_device_crosststamp *cts)
+{
+	return mctc_cross(info, cts, true);
 }
 
 static const struct ptp_clock_info mctc_info = {
@@ -1086,6 +1119,7 @@ static const struct ptp_clock_info mctc_info = {
 	.adjfine		= mctc_adjfine,
 	.adjtime		= mctc_adjtime,
 	.gettimex64		= mctc_gettimex64,
+	.getcyclesx64		= mctc_getcyclesx64,
 	.settime64		= mctc_settime64,
 	.enable			= mctc_enable,
 };
@@ -1750,8 +1784,10 @@ static int mctc_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	if (mctc->capture)
+	if (mctc->capture) {
 		mctc->info.getcrosststamp = mctc_getcrosststamp;
+		mctc->info.getcrosscycles = mctc_getcrosscycles;
+	}
 
 	ret = platform_get_irq(pdev, 0);
 	if (ret < 0)

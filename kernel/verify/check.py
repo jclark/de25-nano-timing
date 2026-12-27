@@ -119,7 +119,7 @@ def prove(job):
     flags = ['-DFRACTIONAL'] if variant == 'frac' else []
     if name == 'mdio':
         flags.append('-DCONFIG_ARM_ARCH_TIMER')
-    if name == 'cross':
+    if name in ('cross', 'crosscycles'):
         flags.append('-Icross')
     if variant == 'mutant':
         flags.extend(['-Imutant', '-DTIMEOUT_WITNESS'])
@@ -194,8 +194,8 @@ if __name__ == '__main__':
     Path('cross/mctc_main.c').write_text(code.replace(
         'goto retry;', 'do { release(g); goto retry; } while (0);'))
     jobs = ['enable', 'calibration', 'pop', 'interrupt', 'interrupt-frac', 'missed',
-            'timestamp', 'timestamp-frac', 'snapshot', 'adjust', 'request', 'disarm',
-            'discovery', 'mdio', 'cross', 'pulse', 'shutdown', 'enable-mutant']
+            'timestamp', 'timestamp-frac', 'snapshot', 'cycles', 'adjust', 'request', 'disarm',
+            'discovery', 'mdio', 'cross', 'crosscycles', 'pulse', 'shutdown', 'enable-mutant']
     entries = set(re.findall(r'^void (\w+)\(void\)\n\{', (here / 'proof.c').read_text(), re.M))
     require(entries == {job.partition('-')[0] for job in jobs}, 'Review CBMC entry points')
     with ThreadPoolExecutor(max_workers=4) as pool:

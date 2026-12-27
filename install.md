@@ -30,8 +30,8 @@ when `apt full-upgrade` brings a new kernel, it brings that kernel's headers too
 `sudo dkms status` lists the kernels the module is built for.
 Linux loads it at boot whenever the `timing` core is active.
 
-**Install core 0.15 and module 0.14 together.** They use [register interface 0.1](interface.md).
-Modules 0.13 through 0.13.2 also support this interface but lack the skew correction. Cores before 0.14 and modules before 0.13 use a different ID and different counter units. Mixing generations prevents the driver from binding.
+**Install core 0.15 and module 0.15 together.** They use [register interface 0.1](interface.md).
+Modules 0.13 through 0.14 also support this interface. Module 0.14 lacks the cycle reads, and modules 0.13 through 0.13.2 also lack the skew correction. Cores before 0.14 and modules before 0.13 use a different ID and different counter units. Mixing generations prevents the driver from binding.
 
 After rebooting, check that everything came up:
 

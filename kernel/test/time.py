@@ -22,6 +22,8 @@ def build(directory, frac):
     lib.stamp.argtypes = [c_uint64, c_uint64, c_uint32, c_uint64, c_uint64, c_int64, c_int64,
                           c_uint64, POINTER(c_uint64), POINTER(c_int32)]
     lib.target.argtypes = [c_uint64, c_uint64, c_uint32, c_uint64, c_uint64, POINTER(c_uint64)]
+    lib.cycles.argtypes = [c_uint64, c_uint64]
+    lib.cycles.restype = c_uint64
     lib.centers.argtypes = [POINTER(c_int64), POINTER(c_uint32), c_uint32, c_uint64]
     return lib
 
@@ -41,6 +43,13 @@ def check_time(a, ns, f, rate, tick, center, base, wanted, skew=0):
         assert ok == (ns*S + f <= wanted*S and wanted <= MAX_NS and target <= MAX_TICK)
         if ok:
             assert out.value == target
+
+
+def check_cycles(base, tick):
+    wanted = tick*base//S
+    if wanted <= MAX_NS:
+        for lib in libs:
+            assert lib.cycles(base, tick) == wanted
 
 
 def table(counts, period=PERIOD):
@@ -94,4 +103,10 @@ with tempfile.TemporaryDirectory() as tmp:
         check_time(a, ns, rng.randrange(S), rate, a + rng.randint(-10**9, 10**9),
                    rng.randrange(base), base, rng.randint(ns, MAX_NS),
                    rng.randint(-3*base, 3*base))
-    print("Q32 calibration, skew, event and target checks passed with both PTP layouts")
+    for hz in [10**6, 123456789, 400000000, 10**9]:
+        base = (10**9*S + hz//2)//hz
+        for tick in [0, 1, 2, 3, MAX_NS*S//base, MAX_NS*S//base + 1, MAX_TICK]:
+            check_cycles(base, tick)
+        for _ in range(1000):
+            check_cycles(base, rng.randrange(MAX_TICK))
+    print("Q32 calibration, skew, event, target and cycle checks passed with both PTP layouts")

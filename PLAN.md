@@ -22,7 +22,8 @@ on the board are in [TODO.md](TODO.md).
   inputs through Linux's DPLL subsystem.
 - [Cycle counter reads](plan/sys-offset-cycles.md). Give Linux the MCTC
   counter as the clock's cycle counter, for virtual clocks and the
-  `PTP_SYS_OFFSET_*_CYCLES` ioctls.
+  `PTP_SYS_OFFSET_*_CYCLES` ioctls. Module 0.15 implements it. The
+  board checks remain.
 - [Faster sampling](plan/subnanosecond.md#sampling-experiments).
   Compare eight phases at 400 MHz and four at 500 MHz with the current
   sampler. A LUT delay line is a further possibility.

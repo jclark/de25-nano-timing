@@ -17,7 +17,7 @@ static u32 reg[64], mac[160], bins, divs[32], hist[128];
 static unsigned step, inject, ncleanup, irq, group, mapped, posted, reads, writes;
 static unsigned diagnostics, events, pops, arms, attempts, changes, mdio, fail_mdio;
 static unsigned mac_bytes;
-static unsigned burst, interleave, stale, nohub, mac_enabled, wrong_div, reject_arm;
+static unsigned burst, interleave, stale, nohub, mac_enabled, wrong_div, reject_arm, nominal;
 static u64 tick, sys, captured, system_cap, trigger, target, width;
 static struct ptp_clock_event last;
 static struct cleanup { void (*fn)(void *); void *ptr; } cleanup[128];
@@ -434,7 +434,10 @@ int get_device_system_crosststamp(int (*fn)(ktime_t *, struct system_counterval_
 	assert(!locked && snap->id == cts->clock_id);
 	assert(!fn(&cts->device, &cts->system, ctx));
 	assert(cts->system.cs_id == CSID_ARM_ARCH_COUNTER && cts->system.cycles == system_cap);
-	assert(cts->device == driver->anchor_ns + captured - driver->anchor_cyc);
+	if (nominal)
+		assert(cts->device == captured);
+	else
+		assert(cts->device == driver->anchor_ns + captured - driver->anchor_cyc);
 	return 0;
 }
 
@@ -446,7 +449,7 @@ static void init(unsigned nch, unsigned depth, unsigned b, unsigned caps)
 	reset.asserted = 0;
 	step = inject = reads = writes = diagnostics = events = pops = arms = 0;
 	trigger = attempts = changes = mdio = fail_mdio = 0;
-	burst = interleave = stale = nohub = mac_enabled = wrong_div = reject_arm = 0;
+	burst = interleave = stale = nohub = mac_enabled = wrong_div = reject_arm = nominal = 0;
 	clock = -1;
 	ref_rate = 1;
 	mapping.size = 256;
@@ -511,7 +514,7 @@ static void discovery(void)
 		init((i-1)%32+1, (i-1)%12+1, i, i%8);
 		nohub = 1;
 		assert(!probe());
-		assert(!driver->capture && !driver->info.getcrosststamp);
+		assert(!driver->capture && !driver->info.getcrosststamp && !driver->info.getcrosscycles);
 		assert(driver->nch == (i-1)%32+1 && driver->fifo_depth == 2U << ((i-1)%12));
 		assert(driver->channels[driver->nch-1].bins == i);
 		assert(driver->has_pout == !!(i & 2) && driver->has_falling == !!(i & 1));
@@ -691,9 +694,49 @@ static void output(void)
 	assert(mctc_irq(12, driver) == IRQ_NONE);
 	unwind();
 }
+/* Cycles at 2.5 ns per tick keep the nominal rate through every adjustment. */
+static void cycles(void)
+{
+	init(2, 4, 1, 0);
+	REG(8) = 400000000;
+	assert(!probe());
+	struct ptp_clock_info *i = &driver->info;
+	struct timespec64 ts, time;
+	struct ptp_system_timestamp sts = {};
+	assert(driver->base_mult == 5ULL << 31);
+	assert(!i->getcyclesx64(i, &ts, &sts) && sts.stage == 2);
+	assert(timespec64_to_ns(&ts) == (s64)(tick * 5 / 2));
+	assert(!i->adjfine(i, 65536) && !i->adjtime(i, -1000));
+	assert(!i->settime64(i, &(struct timespec64){ 2, 17 }));
+	assert(!i->gettimex64(i, &time, &sts));
+	assert(!i->getcyclesx64(i, &ts, &sts));
+	assert(timespec64_to_ns(&ts) == (s64)(tick * 5 / 2));
+	assert(timespec64_to_ns(&time) < 3 * NSEC_PER_SEC);
+	tick += 3;
+	assert(!i->getcyclesx64(i, &ts, &sts));
+	assert(timespec64_to_ns(&ts) == (s64)(tick * 5 / 2));
+	REG(12) |= 512;
+	assert(i->getcyclesx64(i, &ts, &sts) == -EIO && driver->bad);
+	reads = 0;
+	assert(i->getcyclesx64(i, &ts, &sts) == -EIO && !reads);
+	assert(i->gettimex64(i, &ts, &sts) == -EIO && !reads);
+	unwind();
+}
 static void cross(void)
 {
 #ifdef CONFIG_ARM_ARCH_TIMER
+	for (unsigned mode = 0; mode < 6; mode++) {
+		init(2, 4, 1, 0);
+		assert(!probe());
+		changes = mode <= 3 ? mode : 0;
+		stale = mode >= 4 ? mode-3 : 0;
+		nominal = 1;
+		struct system_device_crosststamp cts = { .clock_id = 2 };
+		int ret = driver->info.getcrosscycles(&driver->info, &cts);
+		assert(ret == (stale ? -EIO : 0));
+		assert(attempts == 1 && trigger == 1 && mdio == 8 && !(mac[0x27c/4] & 65536));
+		unwind();
+	}
 	for (unsigned mode = 0; mode < 6; mode++) {
 		init(2, 4, 1, 0);
 		assert(!probe());
@@ -733,6 +776,7 @@ int main(void)
 	tables();
 	service();
 	output();
+	cycles();
 	cross();
 	puts("driver lifecycle and bus checks passed");
 }

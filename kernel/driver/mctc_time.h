@@ -17,6 +17,12 @@ static inline mctc_q32 mctc_time_at(u64 anchor_cyc, u64 anchor_ns, u32 frac,
 	       ((mctc_q32)tick - anchor_cyc) * mult;
 }
 
+/* Cycles: the tick at the nominal period, truncated. No anchor applies. */
+static inline u64 mctc_cycles(u64 base_mult, u64 tick)
+{
+	return mctc_time_at(0, 0, 0, base_mult, tick) >> MCTC_SHIFT;
+}
+
 /* Keep the signed residual relative to the nearest ns. The low word
  * interpreted as s32 is exactly this residual, including a tie at -0.5.
  */

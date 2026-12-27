@@ -4,7 +4,7 @@ These checks need a board. See [PLAN.md](PLAN.md) for design work.
 
 ## Register interface
 
-- Exercise reset and recovery with core 0.15 and module 0.14.
+- Exercise reset and recovery with core 0.15 and module 0.15.
   Verify that RESET invalidates the old time mapping, input selections
   and output. Reload the driver and check that the clock works again.
 - Check [fractional timestamps](plan/subnanosecond.md#fractional-external-timestamps)
