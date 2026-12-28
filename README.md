@@ -1,4 +1,4 @@
-# Multi-channel timestamping clock for the Terasic DE25-Nano
+# Multi-channel timestamping clock for the DE25-Nano
 
 This repository turns the [Terasic DE25-Nano](https://www.terasic.com.tw/), an Altera Agilex 5 SoC FPGA board, into a multi-channel timestamping clock (MCTC).
 It timestamps pulses on 16 inputs against a single counter in the FPGA, with a nominal resolution of 625 ps.
