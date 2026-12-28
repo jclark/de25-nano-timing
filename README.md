@@ -16,6 +16,8 @@ They meet at a documented [register interface](interface.md), and the FPGA-speci
 This is a working prototype, and the register interface may still change.
 There are no releases yet, so you have to build the FPGA image and the driver package yourself.
 
+This project was developed with AI assistance, using a variety of models, under my supervision.
+
 ## Features
 
 - **16 timestamp inputs** on the board's two 40-pin headers, taking 3.3 V signals.
