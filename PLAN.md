@@ -26,6 +26,8 @@ on the board are in [TODO.md](TODO.md).
 - [Faster sampling](plan/subnanosecond.md#sampling-experiments).
   Compare eight phases at 400 MHz and four at 500 MHz with the current
   sampler. A LUT delay line is a further possibility.
+- [Port to the MicroPhase PE300](plan/pe300.md). Move the gateware to an
+  Artix-7 PCIe card, with cross-timestamps through PCIe PTM.
 
 The base design supplies the [Ethernet PHC output on JP1 pin 6](wiring.md#pps-outputs).
 Any choice of another signal for that pin belongs in the base project.
