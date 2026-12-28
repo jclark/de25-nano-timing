@@ -315,7 +315,7 @@ Yosys with the slang plugin alongside Lean.
 fpga/lean/check-rtl.sh
 ```
 
-The [coverage table](fpga/lean/microarchitecture.md#what-the-proofs-cover)
+The [coverage table](fpga/lean/microarchitecture.md#proof-scope)
 lists the configurations and assumptions for each module.
 
 ### Comparing implementations

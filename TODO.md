@@ -1,6 +1,8 @@
 # To do
 
 These checks need a board. See [PLAN.md](PLAN.md) for design work.
+Besides those below, test transmit and receive on each
+[additional UART](how-it-works.md#serial-ports).
 
 ## Register interface
 
@@ -48,7 +50,3 @@ Use [JP2 pin 6 and a timestamp input](wiring.md#measuring-outputs-against-inputs
 - Try a start time in the past, change the request while running and turn it off.
 - Keep the FIFO full and check that pulses continue.
 - Check the edge shape and pulse width on an oscilloscope.
-
-## Serial ports
-
-Test transmit and receive on each [additional UART](how-it-works.md#serial-ports).

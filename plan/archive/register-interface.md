@@ -13,7 +13,7 @@ the counter units, snapshot and event read protocols, timestamp hub and
 periodic output unchanged. The driver can discover different bin counts
 and calibration data without knowing how a channel samples its input.
 
-## Where it stands
+## Current state
 
 The [version 0.1 specification](../../interface.md) keeps the 256-byte register
 space and the three reads per event. Indexed channel and histogram
@@ -27,7 +27,7 @@ ticks and per-channel bins. The optional Agilex hub operation supplies raw
 counter pairs to the common driver. The [verification guide](../../build.md#lean-proofs)
 describes the model and the implementation checks.
 
-## What the interface has
+## Contents
 
 - An identifier and a version.
 - A description of the hardware including the number of channels, counter
@@ -38,7 +38,7 @@ describes the model and the implementation checks.
   timestamp hubs, kept apart from the core interface; the device tree binding kept apart
   too.
 
-## The names
+## Names
 
 The interface is the multi-channel timestamping clock, MCTC, and the driver is named after
 it, not this board: the driver `ptp_jclark_mctc`, its compatible `jclark,mctc`, the PHC's

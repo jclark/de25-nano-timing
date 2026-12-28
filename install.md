@@ -293,34 +293,17 @@ This happens only at shutdown and causes no other harm.
 
 ## Troubleshooting
 
-### `de25-fpga select timing` says the flash must be written
-
-The HPS image in the board's flash is not the one the `timing` core was built for.
-This does not happen on a board running the base core.
-Run `sudo de25-fpga status` to see what is in flash and on the SD card.
-
-### `modprobe` cannot find `ptp_jclark_mctc`
-
-dkms builds the module only for kernels whose headers are installed.
-Run `sudo dkms status`: if the running kernel is not listed, install `linux-headers-$(uname -r)`, and dkms builds the module for it.
-
-### No `/dev/ptp*` device appears after `modprobe`
-
-Run `dmesg | grep mctc`.
-A message saying `ID ..., not an MCTC` means a different core (such as the base core) is running.
-
-### A 10 MHz input is reported as not present
-
-Either no 10 MHz signal is reaching the pin, or its frequency is more than 0.24% off 10 MHz.
-An unconnected pin is reported as not present; a pin driven by a circuit with no signal at its own input may not be reported reliably either.
-Presence detection tests only the edge rate, so a signal that passes the rate check is still rejected if it does not lock the PLL.
-
-### No events are received on a channel
-
-Check that the input is connected and not held high.
-All inputs have internal pull-ups, and timestamp rising edges unless a program asks for falling edges or both.
-
-### Kernel log messages about missed edges
-
-Edges are arriving faster than they can be read from the FIFO.
-See [Timestamps and 625 ps resolution](how-it-works.md#timestamps-and-625-ps-resolution) for the rate limits.
+- **`de25-fpga select timing` says the flash must be written.** The HPS image in the board's flash is not the one the `timing` core was built for.
+  This does not happen on a board running the base core.
+  Run `sudo de25-fpga status` to see what is in flash and on the SD card.
+- **`modprobe` cannot find `ptp_jclark_mctc`.** dkms builds the module only for kernels whose headers are installed.
+  Run `sudo dkms status`: if the running kernel is not listed, install `linux-headers-$(uname -r)`, and dkms builds the module for it.
+- **No `/dev/ptp*` device appears after `modprobe`.** Run `dmesg | grep mctc`.
+  A message saying `ID ..., not an MCTC` means a different core (such as the base core) is running.
+- **A 10 MHz input is reported as not present.** Either no 10 MHz signal is reaching the pin, or its frequency is more than 0.24% off 10 MHz.
+  An unconnected pin is reported as not present; a pin driven by a circuit with no signal at its own input may not be reported reliably either.
+  Presence detection tests only the edge rate, so a signal that passes the rate check is still rejected if it does not lock the PLL.
+- **No events are received on a channel.** Check that the input is connected and not held high.
+  All inputs have internal pull-ups, and timestamp rising edges unless a program asks for falling edges or both.
+- **Kernel log messages about missed edges.** Edges are arriving faster than they can be read from the FIFO.
+  See [Timestamps and 625 ps resolution](how-it-works.md#timestamps-and-625-ps-resolution) for the rate limits.

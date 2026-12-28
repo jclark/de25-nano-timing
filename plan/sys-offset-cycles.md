@@ -35,7 +35,7 @@ change would move all the virtual clocks.
 Only `igc`, `mlx5` and `tsnep` supply `getcyclesx64` in v7.4. Each has
 a second hardware counter.
 
-## Why the MCTC should supply them
+## Benefits for the MCTC
 
 The [MCTC counter](../how-it-works.md#overview) is never written. The
 clock's time is a software anchor and rate on top of it. That is the
@@ -80,7 +80,7 @@ The driver needs no version check. It already needs v7.2 for
 `ktime_get_snapshot_id()`, and that kernel has the callbacks and the
 ioctls.
 
-## What it leaves alone
+## Unaffected functions
 
 - **External timestamps** stay in the clock's time. Linux has no cycle
   form of an `extts` event, and a virtual clock has no `extts` channels.
@@ -117,4 +117,4 @@ ioctls.
 - **Loss of continuity.** A reset or a clock switch breaks the
   counter's continuity. Virtual clocks built on it are then wrong until
   they are set again. Settle this with
-  [suspend and resume](../PLAN.md#suspend-and-resume).
+  [suspend and resume](../PLAN.md#open-work).

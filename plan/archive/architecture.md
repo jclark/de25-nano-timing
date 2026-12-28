@@ -14,7 +14,7 @@ a userspace application. A portable driver must retain the fine timing
 information supplied by the bins. The DE25-Nano is the first implementation.
 Another FPGA should be able to implement the interface and use the same driver.
 
-## Start here
+## Related documents
 
 The [version 0.1 register specification](../../interface.md) defines the
 implemented protocol. See the [verification guide](../../build.md#lean-proofs)

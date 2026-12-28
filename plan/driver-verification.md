@@ -15,7 +15,7 @@ operations below. Prove that every allowed execution meets the contract.
 Keep the contract independent of the program so it can rule out mistakes
 in the algorithm itself. This phase needs no C frontend.
 
-### What an execution means
+### Execution model
 
 Represent a thread by its private state and its next operation. Threads
 include callbacks, the hard IRQ handler, the delayed worker, probe and

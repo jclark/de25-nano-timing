@@ -8,7 +8,7 @@ the edge. The driver estimates the time within that interval and converts it
 to PHC time. See the
 [register layout](../../interface.md#access-and-discovery).
 
-## What a tick and a bin mean
+## Ticks and bins
 
 Tick `t` starts when the counter loads `t`. At 400 MHz it lasts 2.5 ns.
 Each channel divides a tick into `B` intervals numbered from 0 to `B − 1`
@@ -49,7 +49,7 @@ The driver looks up centre 99 for that channel. It can handle a four-bin
 channel alongside it using exactly the same calculation. Include this
 combination when checking the event format and calibration table access.
 
-### Why separate them?
+### Separate tick and bin fields
 
 On the previous prototype EVT returned valid, channel and direction. EVT_LO and EVT_HI
 together carried `B × (p + 4) + q` in 64 bits. Subtracting
@@ -121,7 +121,7 @@ to tick 102 at 1,000,000,003 ns before the interrupt. The event time is
 1 s and 2 ns with correction +939,524,096. This needs a signed difference
 even though both ticks are unsigned.
 
-## Who guarantees what?
+## Responsibilities
 
 ### Enabling an input
 

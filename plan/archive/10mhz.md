@@ -77,7 +77,7 @@ With a 10 MHz oscillator on pin 3 of one header and a GNSS receiver's PPS on an 
   a 10 MHz reference connected to pin 1.
 - **Nothing connected**: the core runs with every clock from the 50 MHz.
 
-## How it is done (2026-12-06)
+## Implementation (2026-12-06)
 
 Implemented in `fpga/src/tsclk.sv`, `fpga/src/ts.sv` and the driver; checked by
 `fpga/sim/run-clk.sh` and the proofs in `fpga/formal/`. What the open questions became:

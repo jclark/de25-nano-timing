@@ -86,7 +86,7 @@ internal channel comes last:
 - Simulation (`run-ts.sh`): pulses through the registers as the driver makes them, the
   clock on which each rises and falls, and each one's interrupt with no channel enabled.
 
-## Still open
+## Open questions
 
 - What JP1 pin 6 carries is the base's to decide: EMAC0's PHC's output, as now, or a choice.
 - The delay from the output register to the pin (measured with a jumper from JP2 pin 6 to an

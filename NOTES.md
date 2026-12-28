@@ -52,7 +52,7 @@ The measurements cover a limited temperature range. They give no bound on
 drift from a cold start outside that range or on the skew between inputs.
 The oscillator bypasses the route from the pin to the input switch.
 
-## How the timestamp hub's fabric counter input works
+## Timestamp hub's fabric counter input
 
 The SoC's timestamp hubs (SMTG) are described in Altera's HPS manual, but the fabric counter input is not documented in the HPS component user guide.
 It is a single bus shared by all three hubs, carrying a clock and a 64-bit counter value.
@@ -79,7 +79,7 @@ Pins 3 were not tested in that standalone compile.
 
 In the full design built on de25-nano-debian, all four pins are used as the 10 MHz inputs, routed to the counter PLL through a fabric clock multiplexer rather than directly (pin 3 has no direct path to any PLL, and JP1 pin 1 reaches only the base design's system PLL).
 
-## Which PLL sites accept a fabric reference
+## PLL sites for fabric references
 
 Both the counter PLL and the base design's PLL for `EMAC0`'s PHC take their reference from a fabric clock multiplexer rather than a dedicated clock pin.
 On the A5EB013B, a PLL fed from the fabric locks only when placed in an HVIO block on the left or right edge of the die.
@@ -134,7 +134,7 @@ A one-deep target buffer (like `fec`) would allow shorter periods with the same 
 
 Because the hardware knows nothing about period, phase or pulse width in nanoseconds, supporting standard Linux options such as duty cycle and phase requires no extra FPGA logic.
 
-### Why there is no 10 MHz output
+### 10 MHz output
 
 A 10 MHz output that follows the PTP clock, including its frequency adjustments, would need an external clean-up PLL to be useful as a reference.
 The FPGA could generate the right average frequency by placing each edge on the counter tick nearest the clock's time, but the ticks are 2.5 ns apart, so each edge would be up to 1.25 ns early or late.

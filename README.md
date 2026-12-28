@@ -13,6 +13,9 @@ Everything in that image keeps working, including Ethernet with its own PHC, HDM
 The timestamping core and the driver themselves are not tied to de25-nano-debian or the DE25-Nano.
 They meet at a documented [register interface](interface.md), and the FPGA-specific parts are kept separate so they can be replaced.
 
+This is a working prototype, and the register interface may still change.
+There are no releases yet, so you have to build the FPGA image and the driver package yourself.
+
 ## Features
 
 - **16 timestamp inputs** on the board's two 40-pin headers, taking 3.3 V signals.
@@ -43,28 +46,22 @@ Standard Linux reports timestamps in whole nanoseconds.
 A [kernel patch](install.md#reading-timestamps) makes the fractional part available too.
 See [Accuracy and calibration](how-it-works.md#accuracy-and-calibration) for details.
 
-## Status
-
-This is a working prototype, and the register interface may still change.
-There are no releases yet, so you have to build the FPGA image and the driver package yourself.
-The FPGA build requires Altera's Quartus Prime Pro 26.3.
-[TODO.md](TODO.md) lists what remains to be tested on the board, and [PLAN.md](PLAN.md) describes possible future work.
-
 ## Getting started
 
 1. Set up the board with [de25-nano-debian](https://github.com/jclark/de25-nano-debian) v0.5 or later.
 2. Build the two packages following [build.md](build.md).
+   The FPGA build requires Altera's Quartus Prime Pro 26.3.
 3. Install them following [install.md](install.md), which also covers using the clock.
 4. Connect your signals using the pinouts in [wiring.md](wiring.md).
 
 The FPGA design is installed alongside the base design.
 You choose which one loads at boot, and switching between them does not write to the board's flash.
 
-## How it is verified
+## Verification
 
 The hardware and the driver are modelled in [Lean 4](https://lean-lang.org/), with proofs of properties such as how edges become timestamps.
-The SystemVerilog is then compared with the model, checked formally with SymbiYosys and simulated with Verilator.
-Parts of the C driver are checked with CBMC.
+The SystemVerilog is compared with the model using [Yosys](https://yosyshq.net/yosys/), checked formally using [SymbiYosys](https://symbiyosys.readthedocs.io/) with the [Bitwuzla](https://bitwuzla.github.io/) solver, and simulated with [Verilator](https://www.veripool.org/verilator/).
+Parts of the C driver are checked with [CBMC](https://www.cprover.org/cbmc/), a bounded model checker for C.
 [build.md](build.md#comparing-implementations) explains how to run the checks and what each one covers.
 
 ## Documentation
@@ -76,6 +73,8 @@ Parts of the C driver are checked with CBMC.
 - [interface.md](interface.md): the register interface, independent of the board.
 - [sampler.md](sampler.md): replacing the part that samples the inputs.
 - [NOTES.md](NOTES.md): reasons for design choices and findings about the hardware.
+- [TODO.md](TODO.md): what remains to be tested on the board.
+- [PLAN.md](PLAN.md): possible future work.
 
 The FPGA design is in `fpga/` and the driver is in `kernel/`.
 

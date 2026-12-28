@@ -4,7 +4,7 @@ Publish the working four-phase MCTC with its [register interface](../interface.m
 portable Linux driver and a worked example of verification across the
 hardware and software boundary. Preserve the existing history.
 
-## Before publication
+Before publication:
 
 - Check the factored core and driver together on a board, including
   [reset and recovery](../TODO.md#register-interface).

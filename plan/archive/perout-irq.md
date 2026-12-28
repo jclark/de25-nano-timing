@@ -5,7 +5,7 @@
 This proposal changed core 0.9 and module 0.6. The text records where core 0.10
 and module 0.7 differed from the proposal.
 
-## What is wrong now
+## Drawbacks of channel 21
 
 The MCTC's periodic output (JP2 pin 6) is also the input of channel 21. The driver turns
 channel 21 on whenever the output is on, whether or not any program asked for it
@@ -28,7 +28,7 @@ the only source of the MCTC's interrupt, not because anything needs the measurem
 Channel 20 is different and stays: it timestamps EMAC0's PHC's periodic output (JP1 pin 6) on
 the MCTC's counter, which ties the two clocks together in hardware.
 
-## The change
+## Proposed change
 
 Give `PEROUT` an interrupt of its own and remove channel 21.
 

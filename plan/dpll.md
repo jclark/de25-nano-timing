@@ -32,7 +32,7 @@ source through sysfs files of its own from v5.15 (`773bda964921`, `clock_source`
 `available_clock_sources`), and implements DPLL since the subsystem's first release
 (`09eeb3aecc6c`); its sysfs files remain. `ice` and `mlx5` use DPLL too.
 
-## How it maps onto the register interface
+## Mapping to the register interface
 
 The [register interface](../interface.md#clock-references) already describes
 one counter PLL with manual selection. On the DE25-Nano the available

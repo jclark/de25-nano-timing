@@ -72,7 +72,7 @@ can limit a build well before the field width does.
    and expected sampling instants in the integration benches for a new sampler.
    A proof over resolved inputs cannot establish physical resolution.
 
-## What can be reused
+## Reusable checks
 
 The following checks compile without a sampler. A change confined to the
 sampler leaves their logic and assumptions intact.

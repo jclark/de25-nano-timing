@@ -34,7 +34,7 @@ and reference controller distinguish positive and negative edges.
 The RTL comparison advances each synchroniser by one stage per receiving
 edge. The [delay proofs](#clock-crossings) vary what the first stage sees.
 
-## What the proofs cover
+## Proof scope
 
 The RTL comparison uses a separate instance for each row. The model
 names are also the command-line arguments.
@@ -338,7 +338,7 @@ connects the resulting FIFO position to the register block's IRQ and
 the exact position and timestamp in the driver's notification stream.
 See the [service assumptions and example](driver.md#from-a-captured-edge-to-a-ptp-notification).
 
-## How the RTL comparison works
+## RTL comparison method
 
 Yosys elaborates each instance, lowers processes and memories to cells,
 and writes JSON. [netlist.py](equiv/netlist.py) translates the logic

@@ -10,8 +10,6 @@ something out and find out, by itself, whether it works. Synthesis into a bitstr
 What helps: checks a machine can run and judge on its own; fast feedback; properties
 stated once and proved, not tested case by case.
 
-## What there is now
-
 The SystemVerilog is written by hand, and checked by a Verilator test bench
 (`fpga/sim/run-ts.sh`, seconds): random edges on every channel, each timestamp checked to
 the quarter period, the missed counts, the FIFO, the snapshot register, the interrupt and

@@ -16,7 +16,7 @@ trace for the first failing assertion of each job, go in `fpga/work/driver`.
 The [kernel build](../../build.md#kernel-module) checks the actual Linux
 types, macros, format strings and module linkage for the chosen kernel.
 
-## What is checked
+## Scope
 
 The [independent Lean model](../../fpga/lean/driver.md) has its own
 proofs of lock handoff, ordered MMIO and histories starting at probe.
@@ -49,7 +49,7 @@ one of these operations.
 | Cross-timestamp and SMTG. Return a pair from one trigger under one mapping. | `Driver.Across.convert` in Adjust proves equal generations preserve the mapping with fewer than 2⁶⁴ changes during capture. | `cross` checks all three attempts with arbitrary combinations of one mapping change and backend timeout per attempt, healthy STATUS and 1 ns/tick. `mdio` checks both counter addresses, all divider codes, command order and arbitrary captured words. | Host runs the hub with bracket violations, each of eight MDIO failures and real adjustment calls during capture. The hub must latch both counters together. Brackets alone cannot prove simultaneity. Linux performs interpolation. |
 | Shutdown, probe failure and unbind. Stop work, prevent new enables, release IRQ before PTP and keep mappings live until callbacks finish. | Mask and generation invariants cover shared state during service. | `shutdown` checks cancellation, readiness, cached state and ordered writes for arbitrary masks and capabilities. | Host injects failure at each managed acquisition on a successful probe path, runs reverse cleanup, calls enable during publication and removal, and runs IRQ at request and release. It checks clock, reset and node references. Linux must drain callbacks and synchronously cancel work. |
 
-## How the checks fit together
+## Connection between the model and the C code
 
 [Ownership.lean](../../fpga/lean/TsSpec/Ownership.lean) defines the decision
 taken on an external timestamp request. [DriverContract.lean](../../fpga/lean/DriverContract.lean)
