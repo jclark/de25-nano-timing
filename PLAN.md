@@ -1,8 +1,7 @@
 # Plan
 
 The FPGA and Linux driver implement [MCTC interface 0.1](interface.md).
-The next milestone is [publication](plan/public.md). The remaining checks
-on the board are in [TODO.md](TODO.md).
+The remaining checks on the board are in [TODO.md](TODO.md).
 
 ## Open work
 

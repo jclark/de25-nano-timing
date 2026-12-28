@@ -1,6 +1,6 @@
 # MCTC architecture before publication
 
-> Archived. The FPGA and driver implement [MCTC 0.1](../../interface.md). See the [verification guide](../../build.md#lean-proofs) for proof coverage and the [publication plan](../public.md) for the remaining work.
+> Archived. The FPGA and driver implement [MCTC 0.1](../../interface.md). See the [verification guide](../../build.md#lean-proofs) for proof coverage and the [plan](../../PLAN.md) for the remaining work.
 
 Publish a working MCTC with an interface we expect to keep, a modular FPGA
 implementation, one Linux driver and a useful demonstration of formal
@@ -90,7 +90,7 @@ Aim to publish once the factored design works on hardware, the portable
 driver delivers fractional external timestamps with the patch, and the
 event example connects the Lean work to the code we ship. Update the build,
 interface and verification documentation together. Preserve the existing
-history. See [publication](../public.md) for the documentation and privacy review.
+history.
 
 Further proofs, skew characterisation, faster sampling and upstream submission
 can proceed in public. A second FPGA implementation is useful evidence of
