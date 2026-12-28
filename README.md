@@ -2,11 +2,10 @@
 
 This repository turns the [Terasic DE25-Nano](https://www.terasic.com.tw/), an Altera Agilex 5 SoC FPGA board, into a multi-channel timestamping clock (MCTC).
 It timestamps pulses on 16 inputs against a single counter in the FPGA, with a nominal resolution of 625 ps.
-Linux sees it as a PTP hardware clock (PHC), so existing PHC programs such as chrony, [SatPulse](https://satpulse.net/), `ts2phc` and `testptp` can use it.
 
-The main use is comparing pulse-per-second (PPS) signals from several GNSS receivers or other clocks with each other and with the system clock.
-Used this way, the board acts as a multi-channel time interval counter.
-The clock can also be steered to follow one of its inputs, and the Linux system clock can be synchronised to it.
+The motivating use case is comparing the pulse-per-second (PPS) signals of multiple GNSS receivers, with the board acting as a multi-channel time interval counter.
+But to Linux it is a completely normal PTP hardware clock (PHC) without an associated network interface.
+It supports the standard PHC operations, including setting the time, adjusting the frequency, external timestamps and periodic output, so it works with existing programs such as chrony, [SatPulse](https://satpulse.net/), `ts2phc` and `testptp`.
 
 The project consists of an FPGA design and a Linux driver, packaged for [de25-nano-debian](https://github.com/jclark/de25-nano-debian), a Debian image for the board.
 Everything in that image keeps working, including Ethernet with its own PHC, HDMI and fan control.
