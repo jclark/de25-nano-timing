@@ -134,6 +134,16 @@ A one-deep target buffer (like `fec`) would allow shorter periods with the same 
 
 Because the hardware knows nothing about period, phase or pulse width in nanoseconds, supporting standard Linux options such as duty cycle and phase requires no extra FPGA logic.
 
+### Why there is no 10 MHz output
+
+A 10 MHz output that follows the PTP clock, including its frequency adjustments, would need an external clean-up PLL to be useful as a reference.
+The FPGA could generate the right average frequency by placing each edge on the counter tick nearest the clock's time, but the ticks are 2.5 ns apart, so each edge would be up to 1.25 ns early or late.
+At small frequency corrections this error repeats only a few times a second, which is too slow for a clean-up PLL to filter unless the FPGA also varies its rounding to turn the error into fast noise.
+
+Shifting the phase of an FPGA PLL would give steps of about 39 ps, but no usable way to do it was found.
+Quartus 26.3 finds no route from the fabric to the PLL's phase-shift controls at any of the four sites tried.
+Altera's documented procedure for changing the PLL's settings registers ends with a reset, which undoes the shift.
+
 ## Naming
 
 Calling the block a "time interval counter" would undersell it, even though it can be used as one.
