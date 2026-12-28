@@ -49,7 +49,7 @@ The driver looks up centre 99 for that channel. It can handle a four-bin
 channel alongside it using exactly the same calculation. Include this
 combination when checking the event format and calibration table access.
 
-### Separate tick and bin fields
+### Tick and bin field separation
 
 On the previous prototype EVT returned valid, channel and direction. EVT_LO and EVT_HI
 together carried `B × (p + 4) + q` in 64 bits. Subtracting

@@ -34,7 +34,7 @@ sample order and timing at every corner.
 - **Eight phases at 400 MHz** give nominal 312.5 ps bins. The
   `eight-phase` branch combines both edges of two 800 MHz sampler clocks.
   Port its sampler to interface 0.1. The prototype used a
-  [different timestamp encoding](archive/external-timestamps.md#separate-tick-and-bin-fields).
+  [different timestamp encoding](archive/external-timestamps.md#tick-and-bin-field-separation).
   With the current interface the counter, snapshots, timestamp hub and
   output grid all keep their 2.5 ns tick. See the placement trial in
   [place800.sh](../fpga/test-fourphase/place800.sh).
