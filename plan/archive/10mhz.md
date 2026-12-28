@@ -17,7 +17,7 @@ Pins 1 and 3 are inputs only: what is connected there drives them. They are the 
 header pins that can feed a PLL in the FPGA. Nothing need be connected to them: every clock
 can be made from the board's 50 MHz.
 
-## The clocks, the inputs and their functions
+## Clocks and inputs
 
 Clocks:
 
@@ -40,7 +40,7 @@ One input can drive both PHCs; they then run at the same rate. Measuring the inp
 drives the FPGA PHC shows nothing, since it always comes out exact. EMAC0's PHC is measured
 already: its PPS is on an internal channel.
 
-## Decided
+## Decisions
 
 - **One FPGA PHC**, for all 16 channels of both headers, not one per header. The
   hubs' counter input from the FPGA is one bus shared by all three hubs, so only one FPGA

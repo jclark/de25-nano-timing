@@ -53,7 +53,7 @@ modules cleanly along that boundary:
     hand-written SystemVerilog is preferred over Sparkle's emitted text, Yosys equivalence
     checking (`equiv_induct`) can prove it bit-for-bit equivalent to the Sparkle module.
 
-## Done
+## Outcome
 
 The experiment's result is three reusable skills (`symbiyosys-formal`, `verilator-sim`
 and `lean-hw-spec`) and a settled workflow:

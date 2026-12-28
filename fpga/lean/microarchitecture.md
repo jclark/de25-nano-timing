@@ -1,4 +1,4 @@
-# From the interface to the hardware
+# Hardware models
 
 For new hardware behaviour, start in Lean. Describe the observable effect
 in the [bus model](TsSpec/Bus.lean) if the interface changes. Write a
@@ -336,7 +336,7 @@ stages still to cross, then the round-robin distance to the pending
 channel. [`Driver.Delivery.capture_to_notification`](TsSpec/Delivery.lean)
 connects the resulting FIFO position to the register block's IRQ and
 the exact position and timestamp in the driver's notification stream.
-See the [service assumptions and example](driver.md#from-a-captured-edge-to-a-ptp-notification).
+See the [service assumptions and example](driver.md#event-delivery).
 
 ## RTL comparison method
 

@@ -6,7 +6,7 @@ phase is implementation correspondence. Keep the scope of each
 comparison explicit, particularly where the session model uses a
 separate operation contract.
 
-## Phase 1 — Prove the design in Lean
+## Phase 1: Lean model
 
 Start with what a Linux caller can observe. Specify the permitted return
 values, timestamps, events, output edges and effects on later requests.
@@ -46,7 +46,7 @@ reader outside the lock. Treat the hub mutex, MCTC lock, two register
 blocks and architectural counter as distinct. Identify any ordering
 needed between them explicitly.
 
-### First milestone — Channel enable during calibration
+### Channel enable during calibration
 
 1. Start with one lock, two callers, an arbitrary valid channel and
    arbitrary activity on the other channels. Include the enabled, rising
@@ -82,7 +82,7 @@ completion invariant and the caller-visible success contract. Include
 successful executions to check that the assumptions admit useful
 behaviour.
 
-### Extend the model
+### Remaining operations
 
 | Area | Existing Lean results to reuse | Remaining composition work |
 |---|---|---|
@@ -97,7 +97,7 @@ under explicit clock, fairness and service bounds. Finish Phase 1 with
 a theorem over executions from probe, a list of environmental assumptions
 and a mapping from every public operation to its contract and proof.
 
-## Phase 2 — Establish implementation correspondence
+## Phase 2: C implementation
 
 Use the Phase 1 operations as the target for a mechanical comparison
 with production code. Map concrete locations, control flow and kernel

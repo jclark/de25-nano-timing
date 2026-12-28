@@ -63,7 +63,7 @@ A reference that feeds several PLLs is a pin shared between their devices. Names
 and devices (what a connector or an output is called on the board) are in neither the
 registers nor the driver: DPLL's label fields would come from the device tree.
 
-## Open
+## Open questions
 
 - **Switching while the clock is in use.** [Interface 0.1](../interface.md#initialisation-and-failure)
   requires a new time mapping after a switch and forbids switching under

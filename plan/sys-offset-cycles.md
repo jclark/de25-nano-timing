@@ -52,7 +52,7 @@ clocks, and a program can read the counter against the system clock
 whatever is steering the MCTC clock. On a 10 MHz reference that
 compares the reference itself with the system clock.
 
-## The change
+## Proposed change
 
 All of it is in `kernel/driver/mctc_main.c`.
 
@@ -106,7 +106,7 @@ ioctls.
     `settime` and `adjfine`, and that the virtual clock keeps its own
     time through both.
 
-## Open
+## Open questions
 
 - **A failed read under a virtual clock.** The core's virtual clock
   ignores the error from the cycle read and uses zero. This already

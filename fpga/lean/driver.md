@@ -14,7 +14,7 @@ code is a [separate phase](../../plan/driver-verification.md).
 [Replay and the C checks](../../kernel/verify/README.md) give additional
 evidence about the implementation.
 
-## Two orders matter
+## Lock and device ordering
 
 Consider an enable racing a sysfs calibration. CPU A starts calibration,
 observes the CAL response, reserves the channel and releases the lock.
@@ -58,7 +58,7 @@ semantics to arbitrary racing RAM accesses. The lock and MMIO projections
 are separate. There is no assumed global order between MCTC, the hub
 and the architectural timer.
 
-## The proof from probe
+## Session invariants
 
 [Session](TsSpec/Session.lean) describes finite prefixes starting with
 the CLEAR transaction at probe. A prefix may end with a calibration in
@@ -87,7 +87,7 @@ For instance, output service can change the pulse state while preserving
 the channel registers. Its detailed timing contract is proved separately.
 A history is not a cycle-accurate schedule of the Linux kernel.
 
-## From a captured edge to a PTP notification
+## Event delivery
 
 Start with [`Delivery.capture_to_notification`](TsSpec/Delivery.lean).
 It follows one accepted sample through the clocked array and the
@@ -155,7 +155,7 @@ Progress needs [clock and scheduling bounds](TsSpec/Polling.lean).
 Safety of finite prefixes assumes no fixed number of polls and makes
 no promise that a sleeping thread runs again.
 
-## Witnesses
+## Example executions
 
 `Memory.missing_readback` permits the final ENABLE to remain pending
 at unlock on a rising-only device. `Memory.after_readback` proves mask

@@ -26,7 +26,7 @@ of reading the FIFO.
 See also [the register interface plan](register-interface.md),
 [how it works](../../how-it-works.md) and [the calibration plan](../calibration.md).
 
-## Design the interface and factor both implementations together
+## Interface and implementation structure
 
 Write a standalone interface specification for an implementer. Give the
 interface a version and define how a driver discovers capabilities and
@@ -56,7 +56,7 @@ Keep the same source buildable with stock and [patched PTP headers](../subnanose
 Check that whole nanoseconds agree and the signed fraction recovers the
 calibrated, rate-adjusted timestamp, including ties and second rollover.
 
-## A meaningful Lean result before publication
+## Lean proofs
 
 Use the interface as the common specification. The RTL must produce only
 permitted observations. The driver must work for every behaviour the

@@ -1,4 +1,4 @@
-# The periodic output's own interrupt, in place of channel 21
+# Periodic output interrupt
 
 > Archived. The output has its own interrupt. The register details below describe the prototype. See [PEROUT](../../interface.md#periodic-output) for the current protocol.
 
