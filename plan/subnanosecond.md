@@ -1,19 +1,26 @@
 # Sub-nanosecond timing
 
 The [four-phase sampler](../sampler.md) has a nominal resolution of 625 ps.
-We can preserve this resolution in userspace by keeping the fraction
-when subtracting timestamps. Narrower bins are a separate experiment.
+Linux PTP events normally carry whole nanoseconds. An interface for the
+fraction is implemented in the kernel patch and the driver. What remains is
+to use it in an application. Narrower bins are a separate experiment.
 
 ## Fractional external timestamps
 
-The MCTC driver already supports the [Linux PTP core patch](https://github.com/jclark/linux/commit/23169f571cbec129255518d07ab93bf2ffd55608)
-on `ptp-extts-frac/v7.4`. With patched headers it advertises
-`PTP_TIMESTAMP_FRAC` and supplies `ptp_clock_event.timestamp_frac`.
+The kernel interface for sub-nanosecond timestamps is implemented:
+
+- **Kernel:** a [PTP core patch](https://github.com/jclark/linux/commit/23169f571cbec129255518d07ab93bf2ffd55608)
+  on the branch `ptp-extts-frac/v7.4` adds `PTP_TIMESTAMP_FRAC`, with which
+  userspace requests the fraction. A stock kernel does not have it.
+- **Driver:** built against patched headers, the MCTC driver advertises
+  `PTP_TIMESTAMP_FRAC` and supplies `ptp_clock_event.timestamp_frac`.
+  Built against stock headers, it reports whole nanoseconds.
+
 Both builds use the same [timestamp calculation](../how-it-works.md#bin-calibration).
 The [host tests](../build.md#comparing-implementations) check both event layouts.
 
-The remaining work is to use the fraction in an application and check
-the full path on a board.
+The remaining work is in userspace: use the fraction in an application
+and check the full path on a board.
 
 1. Build the [module](../build.md#kernel-module) against the patched
    kernel and request [fractional timestamps](../install.md#reading-timestamps)
@@ -31,13 +38,17 @@ each experiment. Compare the widest calibrated bin and the distribution
 of timestamp errors with the four-phase 400 MHz design. Check the fitted
 sample order and timing at every corner.
 
-- **Eight phases at 400 MHz** give nominal 312.5 ps bins. The
-  `eight-phase` branch combines both edges of two 800 MHz sampler clocks.
-  Port its sampler to interface 0.1. The prototype used a
+- **Eight phases at 400 MHz** give nominal 312.5 ps bins, from both edges
+  of four 400 MHz sampler clocks. The counter, snapshots, timestamp hub and
+  output grid all keep their 2.5 ns tick, and the driver needs no change.
+  This depends on [matching the sampler routes](../NOTES.md#matching-the-sampler-routes).
+  Check that timing closes over several fitter seeds and after unrelated
+  changes to the design. Twelve phases, 208 ps bins, are the limit of one PLL.
+- **Eight phases with 800 MHz clocks** were the earlier approach, on the
+  `eight-phase` branch and in [place800.sh](../fpga/test-fourphase/place800.sh).
+  They need two sampler clocks instead of four, but leave little timing
+  margin. The prototype used a
   [different timestamp encoding](archive/external-timestamps.md#tick-and-bin-field-separation).
-  With the current interface the counter, snapshots, timestamp hub and
-  output grid all keep their 2.5 ns tick. See the placement trial in
-  [place800.sh](../fpga/test-fourphase/place800.sh).
 - **Four phases at 500 MHz** give nominal 500 ps bins and a 2 ns tick.
   The higher frequency affects the whole counter domain. Review the
   counter and divider paths, retime sample alignment if necessary,

@@ -24,13 +24,15 @@ The experiments established four things:
 - The 0-degree sampler was late in the baseline because that clock also drove several hundred other registers.
   Giving the samplers dedicated clocks eliminated that skew.
 - A LAB (logic array block) accepts at most two clock signals, and rising and falling edges of one clock count as two.
-  A channel's four samplers therefore cannot sit in one LAB, so the input signal must branch to two LABs.
+  A channel's four samplers therefore cannot sit in one LAB, so the input signal must branch to at least two LABs.
 - With variant D, the clock reaches all samplers within about 60 ps.
-  The remaining skew comes from the router's choice of paths into and inside each LAB, which Quartus does not let you control.
-  Placement alone bottoms out at roughly 100 to 175 ps.
+  The remaining skew comes from the router's choice of paths into and inside each LAB.
+  Placement alone bottoms out at roughly 100 to 175 ps. A skew constraint on the routes does better: see [Matching the sampler routes](#matching-the-sampler-routes).
 - The fast and slow corners of the timing model differ by about a factor of two, so a static correction derived from the timing model would still leave tens of picoseconds of error.
 
-The design uses variant D, placing each header's samplers in a reserved two-LAB region near where that header's pins enter the fabric.
+The design uses variant D, placing each header's samplers in a reserved region of four LABs, two columns by two rows, near where that header's pins enter the fabric.
+A LAB takes at most 20 of these registers, ten channels on both edges of one clock.
+JP1's group has eleven channels, one of them the internal MAC PPS, so it does not fit in two LABs.
 
 Which channels end up worst changes with each compile's routing.
 In three compiles of the same source, one, three and four channels had a spread above 250 ps, and not the same channels each time.
@@ -38,6 +40,30 @@ That is why [bin calibration](how-it-works.md#bin-calibration) measures bin widt
 The calibration switch must feed all four samples through one common output. If the fitter made a separate switch for each sample, the paths of the oscillator and of the signal could have different skews.
 The oscillator loop consists of a gated inverter and 62 delay cells, long enough to aim for several sampling periods per half cycle. The system clock limits how long it runs, independently of PLL lock.
 The timing constraints cut the loop at the gate. The build checks that synthesis retained every cell and introduced no other loop.
+
+### Matching the sampler routes
+
+The inputs are asynchronous, so the design marks the paths to the samplers as false paths.
+That removes a deadline that means nothing, but it also leaves the router no reason to make an input's routes to its samplers alike.
+
+`set_max_skew` from an input pin to that input's samplers gives it one. Quartus 26.3 applies it to false paths too, and the router acts on it.
+In a small test design with four phases in two LABs, a 100 ps target narrowed the modelled bins from 325–908 ps to 508–705 ps at the same fitter seed.
+The current design does not use this constraint yet.
+
+- Quartus never reports the target as met. Its skew figure stays around 2 ns or more even when the modelled sampling instants agree closely.
+  Left in force for the timing analyser, the constraint fails the build. Apply it only in `quartus_fit`, and judge the result by the sampling instants from `window6.sh`.
+- With the routes matched, more phases are worth having. In the same test design, the RMS error of a calibrated timestamp came close to that of equal bins with 6, 8, 10 and 12 phases:
+
+| Phases | Sampler clocks at 400 MHz | LABs per header | Worst channel, RMS error | Equal bins |
+|---|---|---|---|---|
+| 4 | 2 | 2 | 185 ps | 180 ps |
+| 6 | 3 | 3 | 124 ps | 120 ps |
+| 8 | 4 | 4 | 97 ps | 90 ps |
+| 10 | 5 | 6 | 81 ps | 72 ps |
+| 12 | 6 | 6 | 69 ps | 60 ps |
+
+These figures come from the timing model, which leaves out clock jitter and differences between individual flip-flops.
+Every sampler clock runs at 400 MHz with both edges in use. An IOPLL has seven outputs, so with one for the counter, twelve phases is the most a single PLL can supply.
 
 ### Temperature sensitivity of bin centres
 

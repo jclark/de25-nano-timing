@@ -9,8 +9,8 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   against the [Lean driver model](fpga/lean/driver.md) under Linux memory
   and device ordering rules.
 - [Fractional external timestamps](plan/subnanosecond.md#fractional-external-timestamps).
-  The driver supplies the fraction on a patched kernel. Use it in an
-  application and check the result with a PPS source.
+  The kernel interface is implemented, in a PTP core patch and the driver.
+  Use the fraction in an application and check the result with a PPS source.
 - [Skew calibration](plan/calibration.md#skew-calibration).
   Measure the relative delay of each input and check the build's estimates.
   [Bin calibration](how-it-works.md#bin-calibration) already measures the
@@ -27,8 +27,8 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   counter as the clock's cycle counter, for virtual clocks and the
   `PTP_SYS_OFFSET_*_CYCLES` ioctls.
 - [Faster sampling](plan/subnanosecond.md#sampling-experiments).
-  Compare eight phases at 400 MHz and four at 500 MHz with the current
-  sampler. A LUT delay line is a further possibility.
+  Compare eight phases from four 400 MHz sampler clocks, and four phases
+  at 500 MHz, with the current sampler. A LUT delay line is a further possibility.
 - [Port to the MicroPhase PE300](plan/pe300.md). Move the gateware to an
   Artix-7 PCIe card, with cross-timestamps through PCIe PTM.
 
