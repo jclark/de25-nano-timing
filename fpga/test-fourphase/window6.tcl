@@ -61,7 +61,7 @@ foreach_in_collection oc [get_available_operating_conditions] {
   foreach c $chans {
     lassign $c ch p g i
     if {$g eq "a"} { set reg "u_sampler|g_a.u_cap_a|r\[%d\]\[$i\]" } else { set reg "u_sampler|g_b.u_cap_b|r\[%d\]\[$i\]" }
-    foreach k {0 1 2 3 4 5 6 7} {
+    foreach k {0 1 2 3 4 5 6 7 8 9 10 11} {
       foreach t {setup hold} {
         report_timing -rise_from [get_ports $p] -to [get_registers [format $reg $k]] -$t -false_path \
           -npaths 1 -detail full_path -file "rptw6/${name}__${ch}_${k}_$t.rpt"

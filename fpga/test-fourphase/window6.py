@@ -5,7 +5,7 @@
 import re, glob, sys, collections
 # Channels window6.tcl reports (20 is internal, not on a pin).
 CHANNELS = list(range(20))
-PHASES, PERIOD = 8, 2.5     # samples per tick of the counter; the tick, ns
+PHASES, PERIOD = 12, 2.5     # samples per tick of the counter; the tick, ns
 # A separate copy of the mux per sampler could give calibration edges
 # different skew from input edges. Check the fitted cell on all four paths.
 mux = {}

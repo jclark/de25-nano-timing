@@ -2,9 +2,9 @@
 #  - passes up fabric_subsys's ts_csr (the timestamper's registers);
 #  - the timestamper's clocks: a PLL with a 10 MHz reference from the fabric (src/tsclk.sv's
 #    clock mux: the board's 50 MHz divided by 5, or a 10 MHz input on header pin 1 or 3), with
-#    six 400 MHz outputs: 0 the counter and the timestamper's fast-side logic (ts_clk);
-#    1 to 4 the samplers only, 0 to 135 degrees in steps of 45 (ts_sclk0 to 3);
-#    5 at 90 degrees, for hops of the samples into ts_clk's domain (ts_clk90). Its reset is
+#    seven 400 MHz outputs: 0 the counter and the timestamper's fast-side logic (ts_clk);
+#    1 to 6 the samplers, 0 to 150 degrees in steps of 30 (ts_sclk0 to 5); 4, at 90 degrees,
+#    also for hops of the samples into ts_clk's domain. Its reset is
 #    exported: tsclk holds it while the mux changes.
 # Header pins 1 and 3 reach a PLL only through the fabric's clock network (pin 3 has no route
 # to any PLL; pin 1's PLLs are the base's system PLL on JP1 and one on JP2): the PLL is
@@ -30,8 +30,8 @@ mk ts_pll altera_iopll
 setp gui_reference_clock_frequency 10.0
 setp gui_operation_mode direct
 setp gui_use_locked true
-setp gui_number_of_clocks 6
-foreach {i ps} {0 0.0 1 0.0 2 312.5 3 625.0 4 937.5 5 625.0} {
+setp gui_number_of_clocks 7
+foreach {i ps} {0 0.0 1 0.0 2 208.3 3 416.7 4 625.0 5 833.3 6 1041.7} {
     setp gui_output_clock_frequency$i 400.0
     setp gui_ps_units$i ps
     setp gui_phase_shift$i $ps
@@ -46,9 +46,7 @@ add_interface ts_pll_reset reset sink
 set_interface_property ts_pll_reset EXPORT_OF ts_pll.reset
 add_interface ts_clk clock source
 set_interface_property ts_clk EXPORT_OF ts_pll.outclk0
-add_interface ts_clk90 clock source
-set_interface_property ts_clk90 EXPORT_OF ts_pll.outclk5
-for {set i 0} {$i < 4} {incr i} {
+for {set i 0} {$i < 6} {incr i} {
     add_interface ts_sclk$i clock source
     set_interface_property ts_sclk$i EXPORT_OF ts_pll.outclk[expr {$i + 1}]
 }

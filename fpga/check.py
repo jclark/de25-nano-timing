@@ -38,7 +38,7 @@ CLOCKS = {
     'ts_clk50': (20.0, 0.0),
     **{'ts_ref%d' % i: (100.0, 0.0) for i in range(1, 5)},
     **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i: (2.5, r) for i, r in
-       enumerate((0.0, 0.0, 0.312, 0.625, 0.937, 0.625))},
+       enumerate((0.0, 0.0, 0.208, 0.416, 0.625, 0.833, 1.041))},
 }
 # What names this design's logic (in the fitter's ignored assignments), and its constraint
 # files (the Design Assistant gives each ignored constraint's file).
@@ -338,7 +338,7 @@ def main(argv):
             seen.add((grp, ph))
             if not region or not (region[0] <= int(x) <= region[2] and region[1] <= int(y) <= region[3]):
                 bad.append('%s phase %s at X%s Y%s, outside %s' % (grp, ph, x, y, region))
-        missing = [(g, str(p)) for g in ('u_cap_a', 'u_cap_b') for p in range(8) if (g, str(p)) not in seen]
+        missing = [(g, str(p)) for g in ('u_cap_a', 'u_cap_b') for p in range(12) if (g, str(p)) not in seen]
         if missing:
             bad.append('no placement found for %s' % missing)
         data['sampler_locations'] = placed

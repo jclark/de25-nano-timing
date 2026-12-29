@@ -8,7 +8,7 @@
 #   (set_net_delay) so that they reach their first stages within half a system clock.
 # The inputs (header pins, and the MAC's PPS output) are asynchronous: their first registers
 # are the samplers (ts_capn), the start of each channel's synchroniser. The
-# samplers' hops into the counter clock's domain (sampler clocks to ts_clk and ts_clk90) are
+# samplers' hops into the counter clock's domain (sampler clocks to ts_clk, by way of the 90-degree one) are
 # between outputs of one PLL and stay timed.
 set CNT_CLK [get_clocks {*ts_pll|altera_iopll_inst_outclk0}]
 set SYS_CLK [get_clocks {*u_sys_pll|iopll_0_outclk0}]
@@ -20,7 +20,7 @@ set_false_path -to   [get_registers {*u_ts|u_capture|ack_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|u_snapshot|snap_m1}]
 set_false_path -to   [get_registers {*u_sampler|*u_cap_*|r*}]
 
-# For the fitter only. Each input reaches its eight samplers alike: the bins are as even as these
+# For the fitter only. Each input reaches its twelve samplers alike: the bins are as even as these
 # routes, and the router works to this bound although the paths are false ones. The timing
 # analyser's figure for it has some 2 ns of allowances in it whatever the routes, so it is not a
 # pass or fail there: test-fourphase/window6.sh measures the sampling instants and check.py checks
@@ -51,8 +51,8 @@ foreach {ts_pin ts_sampler} {
 } {
     set_max_skew -from [get_ports $ts_pin] -to [get_registers "*u_sampler|$ts_sampler"] 0.100
 }
-set_clock_uncertainty -add -setup -from [get_clocks {*ts_pll|altera_iopll_inst_outclk[0-5]}] \
-    -to [get_clocks {*ts_pll|altera_iopll_inst_outclk0 *ts_pll|altera_iopll_inst_outclk5}] 0.100
+set_clock_uncertainty -add -setup -from [get_clocks {*ts_pll|altera_iopll_inst_outclk[0-6]}] \
+    -to [get_clocks {*ts_pll|altera_iopll_inst_outclk0 *ts_pll|altera_iopll_inst_outclk4}] 0.100
 # The enables' two-stage synchronisers: time for the first stage to settle (check.py, MTBF).
 set_max_delay -from [get_registers {*u_ts|u_capture|en_m1[*] *u_ts|u_capture|fall_m1[*]}] 1.200
 set_max_delay -from [get_registers {*u_ts|u_capture|en_f[*] *u_ts|u_capture|fall_f[*]}] -to $CNT_CLK 2.200

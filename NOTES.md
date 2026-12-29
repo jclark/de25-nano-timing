@@ -30,8 +30,8 @@ The experiments established four things:
   Placement alone bottoms out at roughly 100 to 175 ps. A skew constraint on the routes does better: see [Matching the sampler routes](#matching-the-sampler-routes).
 - The fast and slow corners of the timing model differ by about a factor of two, so a static correction derived from the timing model would still leave tens of picoseconds of error.
 
-The design extends variant D to eight phases: both edges of four dedicated sampler clocks.
-Each header's samplers are in a reserved region of four LABs, two columns by two rows, near where that header's pins enter the fabric.
+The design extends variant D to twelve phases: both edges of six sampler clocks.
+Each header's samplers are in a reserved region of six LABs, two columns by three rows, near where that header's pins enter the fabric.
 A LAB takes at most 20 of these registers, ten channels on both edges of one clock, so a header's eight PPS inputs and two 10 MHz inputs fill the region.
 The internal MAC PPS channel is a group of its own without a region. Its bins are uneven.
 
@@ -73,7 +73,8 @@ The timing analysis allows about 0.9 ns for the mismatch between two outputs of 
 With only the two edges of the counter clock to choose from, the last sample of a period had 1.56 ns. Some fits met that and others missed it by a few picoseconds, after changes in unrelated parts of the design as well as with other seeds.
 Better placement cannot help, because the clocks take most of the time.
 
-The design therefore adds a PLL output at 90 degrees, which gives an edge every quarter period.
+The design therefore also uses a clock at 90 degrees, which gives an edge every quarter period.
+With twelve phases the PLL has no output to spare, so this is the sampler clock at 90 degrees, the one exception to the rule that sampler clocks drive only samplers. The extra registers on it have not made its bins stand out in the timing model.
 Each sample goes to the last such edge within a period of its sampling, then back three quarters of a period at a time to the counter clock's rising edge, and waits there for the rest.
 No hop between two clocks is shorter than 1.875 ns. The samples arrive four periods after the period began, which the tick correction takes into account.
 
