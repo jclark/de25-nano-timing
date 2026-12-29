@@ -30,9 +30,10 @@ The experiments established four things:
   Placement alone bottoms out at roughly 100 to 175 ps. A skew constraint on the routes does better: see [Matching the sampler routes](#matching-the-sampler-routes).
 - The fast and slow corners of the timing model differ by about a factor of two, so a static correction derived from the timing model would still leave tens of picoseconds of error.
 
-The design uses variant D, placing each header's samplers in a reserved region of four LABs, two columns by two rows, near where that header's pins enter the fabric.
-A LAB takes at most 20 of these registers, ten channels on both edges of one clock.
-JP1's group has eleven channels, one of them the internal MAC PPS, so it does not fit in two LABs.
+The design extends variant D to eight phases: both edges of four dedicated sampler clocks.
+Each header's samplers are in a reserved region of four LABs, two columns by two rows, near where that header's pins enter the fabric.
+A LAB takes at most 20 of these registers, ten channels on both edges of one clock, so a header's eight PPS inputs and two 10 MHz inputs fill the region.
+The internal MAC PPS channel is a group of its own without a region. Its bins are uneven.
 
 Which channels end up worst changes with each compile's routing.
 In three compiles of the same source, one, three and four channels had a spread above 250 ps, and not the same channels each time.
@@ -48,7 +49,7 @@ That removes a deadline that means nothing, but it also leaves the router no rea
 
 `set_max_skew` from an input pin to that input's samplers gives it one. Quartus 26.3 applies it to false paths too, and the router acts on it.
 In a small test design with four phases in two LABs, a 100 ps target narrowed the modelled bins from 325–908 ps to 508–705 ps at the same fitter seed.
-The current design does not use this constraint yet.
+The design uses it, in `ts.sdc`.
 
 - Quartus never reports the target as met. Its skew figure stays around 2 ns or more even when the modelled sampling instants agree closely.
   Left in force for the timing analyser, the constraint fails the build. Apply it only in `quartus_fit`, and judge the result by the sampling instants from `window6.sh`.
@@ -64,6 +65,19 @@ The current design does not use this constraint yet.
 
 These figures come from the timing model, which leaves out clock jitter and differences between individual flip-flops.
 Every sampler clock runs at 400 MHz with both edges in use. An IOPLL has seven outputs, so with one for the counter, twelve phases is the most a single PLL can supply.
+
+### Moving the samples to the counter clock
+
+All the samples of one period must reach the counter clock together.
+The timing analysis allows about 0.9 ns for the mismatch between two outputs of the PLL, and the hop itself needs about 0.65 ns, even between neighbouring LABs.
+With only the two edges of the counter clock to choose from, the last sample of a period had 1.56 ns. Some fits met that and others missed it by a few picoseconds, after changes in unrelated parts of the design as well as with other seeds.
+Better placement cannot help, because the clocks take most of the time.
+
+The design therefore adds a PLL output at 90 degrees, which gives an edge every quarter period.
+Each sample goes to the last such edge within a period of its sampling, then back three quarters of a period at a time to the counter clock's rising edge, and waits there for the rest.
+No hop between two clocks is shorter than 1.875 ns. The samples arrive four periods after the period began, which the tick correction takes into account.
+
+The fitter is also asked for 100 ps more setup margin at 400 MHz than the timing analyser needs. It stops working on a path that meets its target, so without this a passing build can have no margin.
 
 ### Temperature sensitivity of bin centres
 

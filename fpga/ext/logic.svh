@@ -12,7 +12,8 @@ assign spim1_miso = 1'b1;
 wire         ts_irq, uart1_irq, uart2_irq, uart3_irq;
 assign fpga2hps_interrupts = {28'b0, uart3_irq, uart2_irq, uart1_irq, ts_irq};
 
-wire         ts_clk, ts_clk90, ts_sclk0, ts_sclk90, ts_pll_locked;
+wire         ts_clk, ts_clk90, ts_pll_locked;
+wire [3:0]   ts_sclk;
 wire         ts_ref, ts_pll_rst;
 wire [2:0]   ts_clk_sel, ts_clk_cur;
 wire         ts_clk_req, ts_clk_done, ts_clk_fail, ts_clk_lost;
@@ -89,18 +90,18 @@ tsclk #(.NREF(4)) u_tsclk (
     // references 1-4 (JP1 pins 1, 3, JP2 pins 1, 3), each with a divider (timestamps every Nth
     // edge). Channel 20 is internal: the MAC's PPS output, on its way to JP1 pin 6. The
     // timestamper's own periodic output goes to JP2 pin 6; it is not a channel.
-    // Four bins per tick of the 400 MHz counter.
+    // Eight bins per tick of the 400 MHz counter: both edges of four sampler clocks.
     assign jp1_gnd = '0;
     assign jp2_gnd = '0;
-    localparam int TS_NCH = 21, TS_BINS = 4;
+    localparam int TS_NCH = 21, TS_BINS = 8;
     wire [TS_NCH-1:0] ts_sample, ts_hit, ts_falling;
     wire [63:0] ts_tick [TS_NCH], ts_cnt_f;
     wire [$clog2(TS_BINS)-1:0] ts_bin [TS_NCH];
     wire ts_cal_run, ts_cal_in;
     ts_ring_agilex5 u_ts_ring (.run(ts_cal_run), .out(ts_cal_in));
 
-    ts_fourphase #(.NCH(TS_NCH), .CAP_B(32'h000c_ff00)) u_sampler (
-        .clk_f(ts_clk), .clk_f90(ts_clk90), .clk_a0(ts_sclk0), .clk_a90(ts_sclk90),
+    ts_multiphase #(.NCH(TS_NCH), .PHASES(TS_BINS), .CAP_B(32'h000c_ff00), .CAP_C(32'h0010_0000)) u_sampler (
+        .clk_f(ts_clk), .clk_f90(ts_clk90), .clk_s(ts_sclk),
         .sample_in(ts_sample), .cnt_f(ts_cnt_f), .hit(ts_hit), .falling(ts_falling),
         .tick(ts_tick), .bin(ts_bin));
 

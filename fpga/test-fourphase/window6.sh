@@ -13,5 +13,5 @@ cp "$here/window6.tcl" "$design/"
 grep -E '^Gray corner |Worst-case slack is .*set_max_skew ' "$design/window6.log"
 python3 "$here/window6.py" "$design/rptw6" --check-mux
 echo "sampler registers per location (three lines a register):"
-grep -h -o -E "FF_X[0-9]+_Y[0-9]+_N[0-9]+ *;[^;]*;[^;]*u_cap_[ab]\|r[0-3]\[[0-9]+\]" "$design"/rptw6/Slow_fix4_0C_Model__*_setup.rpt |
-    sed -E 's/_N[0-9]+ .*(u_cap_[ab])\|r([0-3]).*/ \1 phase \2/' | sort | uniq -c
+grep -h -o -E "FF_X[0-9]+_Y[0-9]+_N[0-9]+ *;[^;]*;[^;]*u_cap_[ab]\|r\[[0-9]+\]\[[0-9]+\]" "$design"/rptw6/Slow_fix4_0C_Model__*_setup.rpt |
+    sed -E 's/_N[0-9]+ .*(u_cap_[ab])\|r\[([0-9]+)\].*/ \1 phase \2/' | sort | uniq -c

@@ -5,6 +5,7 @@
 /fpga/sim/obj_axi/
 /fpga/sim/obj_clk/
 /fpga/sim/obj_bins/
+/fpga/sim/obj_multiphase*/
 # On the kernel build machine: a worktree of the kernel tree (see kernel/)
 /linux/
 __pycache__/

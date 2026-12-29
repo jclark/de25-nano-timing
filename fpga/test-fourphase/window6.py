@@ -5,7 +5,7 @@
 import re, glob, sys, collections
 # Channels window6.tcl reports (20 is internal, not on a pin).
 CHANNELS = list(range(20))
-PHASES, PERIOD = 4, 2.5     # samples per tick of the counter; the tick, ns
+PHASES, PERIOD = 8, 2.5     # samples per tick of the counter; the tick, ns
 # A separate copy of the mux per sampler could give calibration edges
 # different skew from input edges. Check the fitted cell on all four paths.
 mux = {}
@@ -24,7 +24,7 @@ def parse(f, kind, ch, check_mux=False):
     launch = tot([l for l in arr.splitlines() if 'clock path' in [x.strip() for x in l.split(';')]][0])
     darr = float(re.search(r'Data Arrival Time\s*;\s*([-\d.]+)', t).group(1))
     latch = float(re.search(r';\s*([-\d.]+)\s*;\s*[-\d.]+\s*;[^\n]*latch edge time', req).group(1))
-    clk = tot([l for l in req.splitlines() if re.search(r'u_cap_[ab]\|r\d\[\d+\]\|clk', l)][0])
+    clk = tot([l for l in req.splitlines() if re.search(r'u_cap_[ab]\|r\[\d+\]\[\d+\]\|clk', l)][0])
     pll = tot([l for l in req.splitlines() if re.search(r'ts_pll\|\S*\|out_clk\[\d+\]', l)][0])
     row = [l for l in req.splitlines() if (' uTsu ' if kind == 'setup' else ' uTh ') in l][0]
     return darr - launch, clk - latch, pll - latch, float(row.split(';')[2])
@@ -46,18 +46,26 @@ def instant(paths):
     r, c, _, s = paths['setup']
     return r, c + (s + paths['hold'][3]) / 2 - r
 
+def bin_sizes(at):
+    """The gaps between successive sampling instants, ns, from phase 0's."""
+    offset = sorted((PERIOD / PHASES * k + x - at[0]) % PERIOD for k, x in enumerate(at))
+    return [b - a for a, b in zip(offset, offset[1:] + [PERIOD])]
+
 def main():
     res = read_reports(sys.argv[1], '--check-mux' in sys.argv)
     for corner in sorted(res):
-        print('==', corner, '(phases 1-3 relative to phase 0, ps; spread = max - min of the four; route of phase 0, ns)')
+        print('==', corner, '(phases relative to phase 0, ps; bins, ps; rms error of a calibrated timestamp; spread = max - min; route of phase 0, ns)')
         worst = 0
         at = {key: instant(paths) for key, paths in res[corner].items()}
         for ch in sorted({c for c, _ in at}):
             v = [at[(ch, k)][1] for k in range(PHASES)]
             d = [(x - v[0]) * 1000 for x in v]
             worst = max(worst, max(d) - min(d))
-            print('  ch%-2d %+5.0f %+5.0f %+5.0f   spread %4.0f   route %.3f   phase 0 vs ch0 %+5.0f' % (
-                ch, d[1], d[2], d[3], max(d) - min(d), at[(ch, 0)][0], (v[0] - at[(0, 0)][1]) * 1000))
+            bins = [1000 * b for b in bin_sizes(v)]
+            rms = (sum(b ** 3 for b in bins) / (12000 * PERIOD)) ** 0.5
+            print('  ch%-2d %s   bins %s   rms %3.0f   spread %4.0f   route %.3f   phase 0 vs ch0 %+5.0f' % (
+                ch, ' '.join('%+4.0f' % x for x in d), ' '.join('%3.0f' % b for b in bins), rms,
+                max(d) - min(d), at[(ch, 0)][0], (v[0] - at[(0, 0)][1]) * 1000))
         print('  worst spread %.0f ps' % worst)
 
 if __name__ == '__main__':

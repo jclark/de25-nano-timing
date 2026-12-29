@@ -31,13 +31,14 @@ import json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DESIGN = os.path.join(HERE, 'work/build/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55')
-SPREAD_WARN = 450   # ps; past compiles gave 180 to 443 at the worst corner
+SPREAD_WARN = 250   # ps, at the worst corner
 
 # This design's clocks: name -> (period ns, rise ns).
 CLOCKS = {
     'ts_clk50': (20.0, 0.0),
     **{'ts_ref%d' % i: (100.0, 0.0) for i in range(1, 5)},
-    **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i: (2.5, 0.625 * (i % 2)) for i in range(4)},
+    **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i: (2.5, r) for i, r in
+       enumerate((0.0, 0.0, 0.312, 0.625, 0.937, 0.625))},
 }
 # What names this design's logic (in the fitter's ignored assignments), and its constraint
 # files (the Design Assistant gives each ignored constraint's file).
@@ -330,14 +331,14 @@ def main(argv):
     if window6:
         w6 = read(window6)
         # Where the samplers went: "N FF_Xx_Yy u_cap_a phase p".
-        placed = re.findall(r'^\s*\d+ FF_X(\d+)_Y(\d+) (u_cap_[ab]) phase (\d)', w6, re.M)
+        placed = re.findall(r'^\s*\d+ FF_X(\d+)_Y(\d+) (u_cap_[ab]) phase (\d+)', w6, re.M)
         seen = set()
         for x, y, grp, ph in placed:
             region = next((v for k, v in want.items() if k.endswith(grp)), None)
             seen.add((grp, ph))
             if not region or not (region[0] <= int(x) <= region[2] and region[1] <= int(y) <= region[3]):
                 bad.append('%s phase %s at X%s Y%s, outside %s' % (grp, ph, x, y, region))
-        missing = [(g, str(p)) for g in ('u_cap_a', 'u_cap_b') for p in range(4) if (g, str(p)) not in seen]
+        missing = [(g, str(p)) for g in ('u_cap_a', 'u_cap_b') for p in range(8) if (g, str(p)) not in seen]
         if missing:
             bad.append('no placement found for %s' % missing)
         data['sampler_locations'] = placed
