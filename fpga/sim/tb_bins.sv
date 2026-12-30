@@ -6,11 +6,12 @@ module tb_bins;
     always #1250 clk_f = ~clk_f;
     always #5019 clk_s = ~clk_s;
 
-    wire [3:0] done;
+    wire [4:0] done;
     bin_test #(.BINS(1))   single_bin (.clk_f, .clk_s, .done(done[0]));
     bin_test #(.BINS(5))   uneven    (.clk_f, .clk_s, .done(done[1]));
     bin_test #(.BINS(8))   eight     (.clk_f, .clk_s, .done(done[2]));
     bin_test #(.BINS(128)) largest   (.clk_f, .clk_s, .done(done[3]));
+    bin_test #(.BINS(12))  twelve    (.clk_f, .clk_s, .done(done[4]));
 
     initial begin
         wait (&done);

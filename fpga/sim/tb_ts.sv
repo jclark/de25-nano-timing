@@ -2,7 +2,7 @@
 //
 // Pulses at random times on channels 0 to 16, which timestamp rising edges (0 to 5), both edges
 // (6 to 11) or falling edges (12 to 16). The bench counts the sampling instants itself
-// (every quarter period: both edges of the 0 and 90 degree clocks), so it knows the exact
+// (both edges of every sampler clock), so it knows the exact
 // timestamp each edge must get: the first sampling instant starts tick 1, bin 0. Events are read through the registers as Linux would and checked against that.
 // Phases: 1. read whenever the interrupt is raised (as a driver would); 2. stop reading, so the
 // FIFO fills and edges are missed; 3. read again (polling). The interrupt is checked on every
@@ -16,7 +16,7 @@
 // cancelling; a target already passed; the enable.
 // Plusargs: +seed=N, +us=N (length of phase 1 in microseconds).
 `timescale 1ps/1ps
-module tb_ts;
+module tb_ts #(parameter int PHASES = 12);
     localparam int NCH = 21;              // as the design: edges on 0 to 16, 17 to 20 idle
     localparam logic [31:0] INTERNAL = 32'h0010_0000, CAP_B = 32'h000c_ff00;
     // Rising edges: channels 0 to 11 (and the idle ones); falling edges: 6 to 16.
@@ -25,10 +25,19 @@ module tb_ts;
     localparam int TF2 = 1250;            // half period of the fast clock: 400 MHz
     localparam int TS2 = 5019;            // half period of the system clock: about 99.6 MHz
 
-    localparam int TQ = TF2 / 2;          // a quarter period
-    logic clk_f = 0, clk_f90 = 0, clk_s = 0, rst_s_n = 0;
-    always #TF2 clk_f = ~clk_f;
-    initial begin #TQ; forever #TF2 clk_f90 = ~clk_f90; end
+    localparam int HALF = PHASES/2;
+    logic [HALF-1:0] clocks = '0;
+    for (genvar k = 0; k < HALF; k++) begin : phase
+        initial begin
+            #(TF2 + k*TF2/HALF);
+            forever begin
+                clocks[k] = ~clocks[k];
+                #TF2;
+            end
+        end
+    end
+    wire clk_f = clocks[0];
+    logic clk_s = 0, rst_s_n = 0;
     always #TS2 clk_s = ~clk_s;
 
     logic [7:0]  address = 0;
@@ -44,12 +53,12 @@ module tb_ts;
 
     wire [NCH-1:0] sample_data, hit, direction;
     wire [63:0] cnt_f, tick [NCH];
-    wire [1:0] bin [NCH];
-    ts_fourphase #(.NCH(NCH), .CAP_B(CAP_B)) sampler (
-        .clk_f, .clk_f90, .clk_a0(clk_f), .clk_a90(clk_f90),
+    wire [$clog2(PHASES)-1:0] bin [NCH];
+    ts_multiphase #(.PHASES(PHASES), .NCH(NCH), .CAP_B(CAP_B), .CAP_C(INTERNAL)) sampler (
+        .clk_f, .clk_f90(clocks[PHASES/4]), .clk_s(clocks),
         .sample_in(sample_data), .cnt_f, .hit, .falling(direction), .tick, .bin);
 
-    ts #(.NCH(NCH), .INTERNAL(INTERNAL), .HAS_PEROUT(1'b1)) dut (
+    ts #(.BINS(PHASES), .NCH(NCH), .INTERNAL(INTERNAL), .HAS_PEROUT(1'b1)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
@@ -63,9 +72,9 @@ module tb_ts;
     // The bench's own count of fast clock edges.
     longint unsigned kf = 0;
     always @(posedge clk_f) kf <= kf + 1;
-    // The bench's count of sampling instants (edges of either clock).
+    // The bench's count of sampling instants (both edges of every clock).
     longint unsigned kq = 0;
-    always @(clk_f or clk_f90) if ($time > 0) kq++;   // not the initial values at time 0
+    always @(clocks) if ($time > 0) kq++;   // not the initial values at time 0
     // The counter copy for the SMTG hubs must equal the counter on every clock.
     int hub_mismatch = 0;
     always @(negedge clk_f) if (dut.cnt_out != dut.cnt_f) hub_mismatch++;
@@ -118,21 +127,26 @@ module tb_ts;
     task automatic drive(int ch, bit v);
         tin[ch] = v;
         if (v ? EN_M[ch] : FL_M[ch]) begin
-            expv[ch][qt[ch] % QN] = kq + 3; expe[ch][qt[ch] % QN] = !v; qt[ch]++;
+            expv[ch][qt[ch] % QN] = kq + PHASES - 1; expe[ch][qt[ch] % QN] = !v; qt[ch]++;
             generated[ch]++;
         end
     endtask
+    function automatic bit on_sample(longint unsigned t);
+        for (int k = 0; k < HALF; k++)
+            if (t % TF2 == k*TF2/HALF) return 1;
+        return 0;
+    endfunction
     task automatic edges(int ch);
         int unsigned w;
         forever begin
             w = 600_000 + ($urandom % 5_400_000);     // 0.6 to 6 us low: the channels then give
                                                       // about two thirds of the rate drain() can read
-            if (((w + $time) % TQ) == 0) w++;         // never exactly on a sampling instant
+            if (on_sample(w + $time)) w++;         // never exactly on a sampling instant
             #(w);
             if (stop_edges) break;
             drive(ch, 1);
             w = 20_000 + ($urandom % 200_000);         // 20 to 220 ns high
-            if (((w + $time) % TQ) == 0) w++;
+            if (on_sample(w + $time)) w++;
             #(w);
             drive(ch, 0);
         end
@@ -175,8 +189,8 @@ module tb_ts;
             if (!e[31]) break;
             rd(A_EVT_LO, lo); rd(A_EVT_HI, hi);
             if (e[23:16] >= NCH) fail($sformatf("bad channel %0d", e[23:16]));
-            else check_event(int'(e[23:16]), 4 * {hi, lo} + e[15:0], e[30]);
-            if (e[29:24] != 0 || e[15:0] > 3) fail($sformatf("EVT %h: reserved bits", e));
+            else check_event(int'(e[23:16]), PHASES * {hi, lo} + e[15:0], e[30]);
+            if (e[29:24] != 0 || e[15:0] >= PHASES) fail($sformatf("EVT %h: reserved bits", e));
         end
     endtask
 
@@ -267,8 +281,8 @@ module tb_ts;
     endtask
 
     // Put a known, unequal number of edges in each interval between
-    // successive sampling clocks. An edge after 270 degrees must count in
-    // step 3 even though its first high sample is phase 0 of the next period.
+    // successive sampling clocks. An edge after the last phase belongs to
+    // the final bin even though its first high sample is phase 0 of the next period.
     localparam logic [7:0] A_CAL = 8'h98, A_BIN = 8'h9c, A_COUNT = 8'ha0;
     task automatic burst(int ch, int n);
         logic [31:0] d;
@@ -286,11 +300,11 @@ module tb_ts;
         repeat (32) @(posedge clk_s);
         if (!cal_run) fail("calibration source disabled during burst");
         tin[0] = 1;
-        for (int k = 0; k < 4; k++) begin
+        for (int k = 0; k < PHASES; k++) begin
             want = n * (k + 1);
             repeat (want) begin
                 @(posedge clk_f);
-                #(k*TQ + 300);
+                #((2*k+1)*TF2/PHASES);
                 cal_in = 1'b1;
                 #6100;
                 cal_in = 1'b0;
@@ -307,7 +321,7 @@ module tb_ts;
         end
         if (cal_run) fail("calibration source still enabled after burst");
         if (d != 32'h400 + ch) fail($sformatf("CAL completion %h", d));
-        for (int k = 0; k < 4; k++) begin
+        for (int k = 0; k < PHASES; k++) begin
             wr(A_BIN, k); rd(A_COUNT, d);
             if (d != n * (k + 1)) fail($sformatf("step %0d got %0d want %0d", k, d, n*(k+1)));
         end
@@ -321,7 +335,7 @@ module tb_ts;
         rd(A_EVT, d); if ((d >> 16) != 32'hc000 + ch) fail("input not restored");
         wr(A_FALLING, 0);
         wr(A_ENABLE, 0);
-        $display("calibration: channel %0d, %0d rising edges", ch, 10*n);
+        $display("calibration: channel %0d, %0d rising edges", ch, PHASES*(PHASES+1)/2*n);
     endtask
 
     // Fill with channel 20, leaving the cursor at 0. Then keep every
@@ -375,7 +389,7 @@ module tb_ts;
         #300;
         repeat (2048) begin
             tin[0] = ~tin[0];
-            #(4*TQ);
+            #(2*TF2);
         end
         repeat (12) @(posedge clk_s);
         wr(A_ENABLE, 0);
@@ -423,7 +437,7 @@ module tb_ts;
         rd(8'h88, d); if (d != 0) fail("UNCERTAIN");
         for (int i = 0; i < 32; i++) begin
             wr(8'h8c, i);
-            rd(8'h90, d); if (d != (i < NCH ? 32'h10004 : 0)) fail("CHINFO");
+            rd(8'h90, d); if (d != (i < NCH ? 32'h10000 + PHASES : 0)) fail("CHINFO");
         end
         wr(8'h9c, 65535);
         rd(A_COUNT, d); if (d != 0) fail("invalid CALBIN");
@@ -440,8 +454,8 @@ module tb_ts;
         rd(A_CAL, d); if (d != 32'h0) fail("invalid CAL start");
         congestion();
         back_to_back();
-        burst(8, 1200);
-        burst(20, 750);
+        burst(8, 200);
+        burst(20, 125);
         // ENABLE by bytes: byte 1 only, then the rest.
         byteenable = 4'b0010; wr(A_ENABLE, 32'hffff_ffff); byteenable = 4'hf;
         rd(A_ENABLE, d); if (d != (ALL & 32'h0000_ff00)) fail($sformatf("ENABLE %h after a byte-1 write", d));
@@ -547,9 +561,9 @@ module tb_ts;
             r0 = received[6]; f0 = nmiss[6];
             repeat (50) begin
                 int unsigned w;
-                w = 3_000_000 + ($urandom % 1000); if ((($time + w) % TQ) == 0) w++;
+                w = 3_000_000 + ($urandom % 1000); if (on_sample(w + $time)) w++;
                 #(w); drive(6, 1);
-                w = 1_000_000; if ((($time + w) % TQ) == 0) w++;
+                w = 1_000_000; if (on_sample(w + $time)) w++;
                 #(w); drive(6, 0);
                 drain();
             end

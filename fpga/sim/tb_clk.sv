@@ -52,7 +52,7 @@ module pll_model (input logic clk, input logic refin, input logic rst, input log
         else locked <= !refuse && good >= 20 && ($time - tr) < 200000 && !(chatter && ch >= 20);
 endmodule
 
-module tb_clk;
+module tb_clk #(parameter int PHASES = 12);
     localparam int NCH = 3;               // 0: an ordinary input, 1: reference 1, 2: reference 2
     localparam int TF2 = 1250;            // the counter clock: 400 MHz
     localparam int TS2 = 5000;            // the system clock: 100 MHz
@@ -60,9 +60,18 @@ module tb_clk;
     localparam int GL = 12;               // gate: 2^12 clocks
     localparam int GATE_PS = (1 << GL) * 2 * T50;
 
-    logic clk_free = 0, clk_free90 = 0, clk_s = 0, clk50 = 0, rst_s_n = 0, rst_n = 0;
-    always #TF2 clk_free = ~clk_free;
-    initial begin #(TF2 / 2); forever #TF2 clk_free90 = ~clk_free90; end
+    localparam int HALF = PHASES/2;
+    logic [HALF-1:0] clocks = '0;
+    for (genvar k = 0; k < HALF; k++) begin : phase
+        initial begin
+            #(TF2 + k*TF2/HALF);
+            forever begin
+                clocks[k] = ~clocks[k];
+                #TF2;
+            end
+        end
+    end
+    logic clk_s = 0, clk50 = 0, rst_s_n = 0, rst_n = 0;
     always #TS2 clk_s = ~clk_s;
     always #T50 clk50 = ~clk50;
 
@@ -81,8 +90,8 @@ module tb_clk;
     logic ts_ref, ts_rst, ts_lk;
     logic ts_refuse = 0, ts_chatter = 0;
     pll_model p_ts (.clk(clk50), .refin(ts_ref), .rst(ts_rst), .refuse(ts_refuse), .chatter(ts_chatter), .locked(ts_lk));
-    wire clk_f   = clk_free   & ts_lk;     // no lock, no clock
-    wire clk_f90 = clk_free90 & ts_lk;
+    wire [HALF-1:0] gated = clocks & {HALF{ts_lk}}; // no lock, no clock
+    wire clk_f = gated[0];
 
     logic [2:0] clk_sel, ts_cur;
     logic clk_req, clk_done, clk_fail, clk_lost, ref_valid;
@@ -103,12 +112,12 @@ module tb_clk;
     assign tin = {refs[1], refs[0], 1'b0};
     wire [NCH-1:0] sample_data, hit, direction;
     wire [63:0] cnt_f, tick [NCH];
-    wire [1:0] bin [NCH];
-    ts_fourphase #(.NCH(NCH)) sampler (
-        .clk_f, .clk_f90, .clk_a0(clk_f), .clk_a90(clk_f90),
+    wire [$clog2(PHASES)-1:0] bin [NCH];
+    ts_multiphase #(.PHASES(PHASES), .NCH(NCH)) sampler (
+        .clk_f, .clk_f90(gated[PHASES/4]), .clk_s(gated),
         .sample_in(sample_data), .cnt_f, .hit, .falling(direction), .tick, .bin);
 
-    ts #(.NCH(NCH), .INTERNAL(32'd0), .NREF(4), .REF_INFO(32'h9453_9251),
+    ts #(.BINS(PHASES), .NCH(NCH), .INTERNAL(32'd0), .NREF(4), .REF_INFO(32'h9453_9251),
          .PRESCALE(32'h6)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
@@ -227,7 +236,7 @@ module tb_clk;
         rd(8'h0c, st); check(!st[3], "CLEAR acknowledges loss");
 
         // A free-running oscillator of period 25025 ps advances by 25 ps
-        // each cycle, visiting all four bins 25 times each per 100 rises.
+        // each cycle, visiting 100 distinct positions per sweep.
         // Channel 1 is still the PLL reference. Its divider must not be
         // applied to the counts or the reference disconnected from the PLL.
         wr(8'h98, 257);
@@ -241,9 +250,9 @@ module tb_clk;
         rd(8'h98, d); check(d == 32'h401, "reference calibration completed");
         rd(8'h0c, st); check(st[0] && !st[3] && st[6:4] == 1, "reference still locked");
         n = 0;
-        for (int k = 0; k < 4; k++) begin
+        for (int k = 0; k < PHASES; k++) begin
             wr(8'h9c, k); rd(8'ha0, d);
-            check(d >= 6520 && d <= 6575, $sformatf("step %0d: %0d rises", k, d));
+            check(d >= 261*(100/PHASES) && d <= 262*((100+PHASES-1)/PHASES), $sformatf("step %0d: %0d rises", k, d));
             n += d;
         end
         check(n == 26188 || n == 26189, $sformatf("655.36 us: %0d rises", n));

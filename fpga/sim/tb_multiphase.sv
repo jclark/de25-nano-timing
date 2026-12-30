@@ -2,7 +2,7 @@
 // direction that its time gives.
 `timescale 1ps/1ps
 module tb_multiphase;
-    parameter int PHASES = 6;
+    parameter int PHASES = 12;
     localparam int NCH = 5, T = 2400, H = PHASES/2, STEP = T/PHASES;
     logic clk_f = 0, clk_f90 = 0; logic [H-1:0] clk_s = '0; logic [63:0] cnt_f = 64'hffff_ffff_ffff_ff00;
     logic [NCH-1:0] in = '0, hit, falling; logic [63:0] tick [NCH]; logic [$clog2(PHASES)-1:0] bin [NCH];
@@ -41,6 +41,6 @@ module tb_multiphase;
         #(64'(20000)*5*T);
         for (int i = 0; i < NCH; i++) if (q[i].size() != 0) begin bad++; $display("ch%0d %0d lost", i, q[i].size()); end
         $display("PHASES %0d: %0d edges, %0d errors, bins %p", PHASES, seen, bad, histo);
-        if (bad != 0 || seen != 5*20000) $fatal(1, "FAIL"); $finish;
+        if (bad != 0 || seen != NCH*20000) $fatal(1, "FAIL"); $finish;
     end
 endmodule

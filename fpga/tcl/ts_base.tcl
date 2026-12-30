@@ -33,7 +33,7 @@ setp gui_use_locked true
 set sampler_clocks 6
 setp gui_number_of_clocks [expr {$sampler_clocks + 1}]
 for {set i 0} {$i <= $sampler_clocks} {incr i} {
-    set ps [format %.1f [expr {1250.0 * max(0, $i - 1) / $sampler_clocks}]]
+    set ps [format %.1f [expr {1250.0 * ($i == 0 ? 0 : $i - 1) / $sampler_clocks}]]
     setp gui_output_clock_frequency$i 400.0
     setp gui_ps_units$i ps
     setp gui_phase_shift$i $ps
