@@ -99,15 +99,12 @@ stays high. Define rearming, falling-edge operation, minimum input spacing
 and the accounting for an edge arriving while busy. Exercise disable,
 reset and clock loss mid-burst. No partial burst should become an event.
 
-Keep one event per resolved input edge at the [sampler boundary](../sampler.md#signals-at-the-boundary).
-Check the corrected tick and bin across tick boundaries and counter wrap.
 Compare averaging with measured bin centres and with nominal centres.
-If nominal centres suffice, the result could use a fine uniform subdivision
-of the tick with calibration disabled on that channel. For example, 4096
-output bins would encode the estimate without implying that level of
-physical precision. The core currently shares one bin count and the driver
-limits tables to 128 entries. Evaluate per-channel counts and calculating
-uniform centres directly before choosing the encoding.
+If the measured centres help, apply them to each observation in the FPGA
+before averaging. In either case, use the proposed
+[calibration interface](calibration-interface.md) to report one tick
+and fraction per resolved input edge. Check the estimate across tick
+boundaries and counter wrap.
 
 The starting point for the burst technique is
 [Wu and Shi's wave union launcher B](https://lss.fnal.gov/archive/2008/conf/fermilab-conf-08-498-e.pdf).

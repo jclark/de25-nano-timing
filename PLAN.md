@@ -9,6 +9,9 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   from sampled edges through driver callbacks, including input skew.
   Check the C implementation against the model under Linux memory and
   device ordering rules.
+- [Calibration interface](plan/calibration-interface.md). Let the FPGA
+  calculate and apply sampler calibration while userspace can inspect,
+  save and restore the values. Keep the driver independent of the sampler.
 - [Skew calibration](plan/skew-calibration.md).
   Measure the relative delay of each input and check the build's estimates.
   Verify the corrections with a common edge.
