@@ -11,6 +11,10 @@ must approve (anything that writes the flash, shutting down or restarting the bo
 - For new hardware behaviour, implement the Lean model and its properties
   first. Derive the SystemVerilog from that design, then check the RTL
   against the model. Keep sampler-specific details behind the sampler interface.
+- Likewise for new driver behaviour: model the operation and prove its
+  properties in the [Lean driver model](fpga/lean/driver.md) first. Write the
+  C to that model, then extend the [C checks](kernel/verify/README.md) to
+  compare the C with it.
 - No names of private machines, addresses, accounts or passwords, in files or in commit
   messages.
 - Commit messages: a short subject and, for anything of substance, a body saying what

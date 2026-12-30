@@ -13,8 +13,8 @@ that hub are outside the register interface.
 
 One tick is one counter clock period. FREQ gives the nominal number of
 ticks per second. The unsigned 64-bit counter advances by one on each
-clock edge, modulo 2⁶⁴. Tick t begins on the edge that loads t. Its
-initial value is arbitrary. NOW, the counter supplied to a hub, event
+clock edge, modulo 2⁶⁴. Tick t begins on the edge that loads t. It is
+zero when the design is configured, and nothing else writes it. NOW, the counter supplied to a hub, event
 ticks and output targets use this same scale. Widths are in ticks.
 Adjusting the software clock leaves the counter alone.
 

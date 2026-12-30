@@ -218,6 +218,46 @@ void snapshot(void)
 	}
 }
 
+/* Cycles at 400 MHz, 2.5 ns per tick, written without a product. The
+ * solver cannot compare products at an arbitrary rate: Lean and the Q32
+ * comparison cover every rate. */
+#define PERIOD_400MHZ (5ULL << 31)
+static u64 cycles_400mhz(u64 tick) { return 2*tick + tick/2; }
+
+/* Cycles of the snapshot tick, whatever the mapping, the result once the
+ * clock is invalid and with no access once it already was. */
+void cycles(void)
+{
+	unsigned choice;
+	bool bad = choice & 1;
+	struct mctc m = { .base = base, .bad = bad };
+	struct timespec64 ts;
+	struct ptp_system_timestamp sts = {};
+	u32 lo, hi, status, frac;
+	u64 mult, anchor, ns, base_mult = PERIOD_400MHZ;
+	u64 tick = (u64)hi << 32 | lo;
+	/* Within 2^63 ns of configuration, when the counter was zero (cycles_fit). */
+	__CPROVER_assume(tick <= KTIME_MAX / 5 * 2);
+	u64 want = cycles_400mhz(tick);
+	m.mult = mult;
+	m.base_mult = base_mult;
+	m.anchor_frac = frac;
+	m.anchor_ns = ns;
+	m.anchor_cyc = anchor;
+	if (!bad) {
+		rd(0x20, lo);
+		rd(0x24, hi);
+		rd(12, status);
+		if (!good(status))
+			masks(false, 0, 0);
+	}
+	int ret = mctc_getcyclesx64(&m.info, &ts, &sts);
+	assert(!locked && pos == length && sts.stage == (bad ? 0 : 2));
+	assert(ret == (!bad && good(status) ? 0 : -EIO) && m.bad == (bad || !good(status)));
+	if (!ret)
+		assert(converted == want);
+}
+
 void disarm(void)
 {
 	struct mctc m = { .base = base };
@@ -571,6 +611,40 @@ void cross(void)
 	if (!rc) {
 		assert(cts.device == tick + n + (n-1));
 		assert(cts.system.cycles == tick - n && cts.system.cs_id == CSID_ARM_ARCH_COUNTER);
+	}
+}
+
+/* One capture under an arbitrary mapping, even when the mapping changes
+ * during it. A STATUS failure gives EIO. */
+void crosscycles(void)
+{
+	unsigned changes, timeouts;
+	u32 status;
+	u64 tick, generation, mult, anchor, ns, base_mult = PERIOD_400MHZ;
+	struct mctc_capture backend = { .read = capture };
+	struct mctc m = { .base = base, .capture = &backend, .generation = generation,
+		.mult = mult, .base_mult = base_mult, .anchor_cyc = anchor, .anchor_ns = ns };
+	struct system_device_crosststamp cts = { .clock_id = 2 };
+	/* As in cycles(): within 2^63 ns of configuration (cycles_fit). */
+	__CPROVER_assume(tick >= 1 && tick <= KTIME_MAX / 5 * 2);
+	u64 want = cycles_400mhz(tick + 1);
+	sample = tick;
+	race = changes;
+	failures = timeouts;
+	int rc = -ETIMEDOUT;
+	if (!(timeouts & 1)) {
+		rd(12, status);
+		rc = good(status) ? 0 : -EIO;
+		if (rc)
+			masks(false, 0, 0);
+	}
+	int result = mctc_getcrosscycles(&m.info, &cts);
+	if (result == -EIO) release(&m.lock); /* cleanup on return */
+	assert(!locked && pos == length && attempts == 1);
+	assert(result == rc && conversions == !rc);
+	if (!rc) {
+		assert(cts.device == want);
+		assert(cts.system.cycles == tick - 1 && cts.system.cs_id == CSID_ARM_ARCH_COUNTER);
 	}
 }
 

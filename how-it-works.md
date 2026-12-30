@@ -348,6 +348,7 @@ The driver never touches `EMAC0` (the board's Ethernet port) or the Ethernet PHC
 To take a cross-timestamp, the driver toggles `EMAC1`'s general-purpose output to trigger the hub and reads the two captured values through `EMAC1`'s MDIO registers.
 It checks that each captured value lies between readings taken just before and just after the trigger, and returns the pair through `PTP_SYS_OFFSET_PRECISE`.
 If the PHC mapping changes during capture, the driver retries up to twice, then returns `-EAGAIN`.
+`PTP_SYS_OFFSET_PRECISE_CYCLES` returns the same pair with the counter in cycles, which no mapping change affects, so it never retries.
 One call takes about 0.4 ms, almost all of it spent on MDIO reads.
 
 When the counter runs on reference 0, the MCTC counter and the SoC system counter run from the same onboard 50 MHz oscillator, so their difference stays constant and successive cross-timestamps agree to a count or two.
@@ -371,6 +372,10 @@ The hub's own fixed delay between its two captures (at most a few counts) has no
 - one periodic output (`perout`), supporting `PTP_PEROUT_DUTY_CYCLE` and `PTP_PEROUT_PHASE`, when the hardware advertises one in `INFO[21]` (see [Periodic output](#periodic-output))
 - `gettimex64` (`PTP_SYS_OFFSET_EXTENDED`) from a `NOW` snapshot bracketed by two system clock readings
 - `getcrosststamp` (`PTP_SYS_OFFSET_PRECISE`) via the `EMAC1` SMTG hub
+- `getcyclesx64` (`PTP_SYS_OFFSET_EXTENDED_CYCLES`) and `getcrosscycles` (`PTP_SYS_OFFSET_PRECISE_CYCLES`), the same two reads of the counter converted at the nominal rate from `FREQ`, truncated to whole nanoseconds, with no anchor or rate adjustment.
+  These are the clock's free-running cycles: no `settime`, `adjtime` or `adjfine` changes them.
+  Linux builds virtual clocks on them, so the MCTC clock stays adjustable while virtual clocks exist.
+  Cycles count from zero when the core image loads
 - software `settime`, `adjtime` and `adjfine`, initialized to the Linux system time when the driver loads
 
 The driver has no programmable pins: the channel number in an `extts` request is the MCTC channel, and periodic output 0 is JP2 pin 6.

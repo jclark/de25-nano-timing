@@ -10,6 +10,12 @@ Besides those below, test transmit and receive on each
   Verify that RESET invalidates the old time mapping, input selections
   and output. Reload the driver and check that the clock works again.
 
+- Check both cycle ioctls across time steps and rate changes. Compare
+  precise cycle and PHC readings at the nominal rate, allowing for
+  truncation to whole nanoseconds.
+- Create a virtual clock. Check that the physical clock accepts time
+  and rate changes and that the virtual clock keeps its own time.
+
 ## 10 MHz inputs
 
 - Repeat power cycles and check reference selection and lock at startup.

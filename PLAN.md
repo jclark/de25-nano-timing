@@ -17,12 +17,10 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   lock. Decide when a resume can keep the old time mapping and how to
   recover if [STATUS](interface.md#initialisation-and-failure) shows a
   fault. Account for active timestamp inputs, queued events, calibration
-  tables and any pending output pulse.
+  tables and any pending output pulse. Decide how to handle a failed
+  cycle read and loss of counter continuity under a virtual clock.
 - [Clock reference control](plan/dpll.md). Expose the counter PLL and its
   inputs through Linux's DPLL subsystem.
-- [Cycle counter reads](plan/sys-offset-cycles.md). Give Linux the MCTC
-  counter as the clock's cycle counter, for virtual clocks and the
-  `PTP_SYS_OFFSET_*_CYCLES` ioctls.
 - [Burst averaging](plan/burst-averaging.md). Aim to halve the error in
   a PPS time difference by timing several edges from each input pulse
   with the twelve-phase sampler. Measure the added jitter first.
@@ -47,5 +45,6 @@ an active plan. Use the [interface specification](interface.md) and
 - [10 MHz inputs](plan/archive/10mhz.md),
   [PPS outputs](plan/archive/pps-outputs.md) and
   [periodic output interrupt](plan/archive/perout-irq.md)
-- [Calibration interface](plan/archive/calibration-interface.md)
+- [Calibration interface](plan/archive/calibration-interface.md) and
+  [cycle counter reads](plan/archive/sys-offset-cycles.md)
 - [Verifying SystemVerilog](plan/archive/correct-verilog.md)

@@ -112,6 +112,8 @@ struct ptp_clock_info {
 	int (*gettimex64)(struct ptp_clock_info *, struct timespec64 *, struct ptp_system_timestamp *);
 	int (*enable)(struct ptp_clock_info *, struct ptp_clock_request *, int);
 	int (*getcrosststamp)(struct ptp_clock_info *, struct system_device_crosststamp *);
+	int (*getcyclesx64)(struct ptp_clock_info *, struct timespec64 *, struct ptp_system_timestamp *);
+	int (*getcrosscycles)(struct ptp_clock_info *, struct system_device_crosststamp *);
 };
 
 struct device_node { int refs; };
