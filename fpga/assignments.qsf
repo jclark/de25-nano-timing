@@ -1,4 +1,4 @@
-# Fitter seed chosen for the spread of the four sampling instants.
+# Fitter seed chosen for the spread of the sampling instants.
 set_global_assignment -name SEED 4
 
 #============================================================

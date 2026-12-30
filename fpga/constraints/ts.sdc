@@ -20,7 +20,7 @@ set_false_path -to   [get_registers {*u_ts|u_capture|ack_m1[*]}]
 set_false_path -to   [get_registers {*u_ts|u_snapshot|snap_m1}]
 set_false_path -to   [get_registers {*u_sampler|*u_cap_*|r*}]
 
-# For the fitter only. Each input reaches its twelve samplers alike: the bins are as even as these
+# For the fitter only. Each input reaches its samplers alike: the bins are as even as these
 # routes, and the router works to this bound although the paths are false ones. The timing
 # analyser's figure for it has some 2 ns of allowances in it whatever the routes, so it is not a
 # pass or fail there: test-fourphase/window6.sh measures the sampling instants and check.py checks
@@ -115,7 +115,7 @@ set_false_path -from [get_ports {jp1_34_uart1_rx jp2_10_uart2_rx jp2_34_uart3_rx
 # ts_ref_in, on the PLL's input (ts_pll_in.sdc), which stops these there. All are asynchronous
 # to each other. Nothing is clocked by a 10 MHz pin: the pins reach logic only as data (the
 # detectors' synchronisers, the samplers) and the PLL's reference. (So the Design Assistant's
-# CDC-50001 and CDC-50012 for the samplers of channels 17-20 are expected: the four-phase
+# CDC-50001 and CDC-50012 for the samplers of channels 16-19 are expected: the
 # samplers are those inputs' first synchroniser stage.)
 create_clock -add -name ts_clk50 -period 20.000  [get_ports ts_clk50]
 create_clock -add -name ts_ref1  -period 100.000 [get_ports jp1_1_10m]

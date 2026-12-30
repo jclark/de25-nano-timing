@@ -70,10 +70,8 @@ def channels(reports, pin_report):
 
 def bins(paths, ch):
     """The gaps between successive sampling instants, from phase 0's."""
-    n, period = window6.PHASES, window6.PERIOD
-    at = [window6.instant(paths[(ch, k)])[1] for k in range(n)]
-    offset = sorted((period / n * k + at[k] - at[0]) % period for k in range(n))
-    edges = [ps(x) for x in offset] + [ps(period)]
+    at = [window6.instant(paths[(ch, k)])[1] for k in range(window6.PHASES)]
+    edges = [ps(x) for x in window6.bin_edges(at)]
     return [b - a for a, b in zip(edges, edges[1:])]
 
 

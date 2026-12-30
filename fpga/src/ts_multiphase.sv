@@ -1,8 +1,8 @@
 // A sampler (sampler.md) with PHASES samples per period of clk_f, evenly spaced: both edges of
-// PHASES/2 clocks that drive nothing but the samplers. PHASES is a multiple of 4; one bin per phase.
+// PHASES/2 clocks (the 90-degree clock can also drive alignment). PHASES is a multiple of 4; one bin per phase.
 module ts_multiphase #(
     parameter int NCH = 1,
-    parameter int PHASES = 6,
+    parameter int PHASES = 12,
     parameter logic [31:0] CAP_B = 0,       // channels of the second placement group
     parameter logic [31:0] CAP_C = 0,       // channels that need no placement (internal signals)
     localparam int BIN_W = $clog2(PHASES)
@@ -30,27 +30,33 @@ module ts_multiphase #(
     if (|IN_A) begin : g_a
         localparam int N = $countones(IN_A);
         logic [N-1:0] d, q [PHASES];
-        for (genvar i = 0; i < NCH; i++) if (IN_A[i]) begin : g_map
-            assign d[gpos(IN_A, i)] = sample_in[i];
-            for (genvar k = 0; k < PHASES; k++) begin : g_q assign a[k][i] = q[k][gpos(IN_A, i)]; end
+        for (genvar i = 0; i < NCH; i++) begin : g_channel
+            if (IN_A[i]) begin : g_map
+                assign d[gpos(IN_A, i)] = sample_in[i];
+                for (genvar k = 0; k < PHASES; k++) begin : g_q assign a[k][i] = q[k][gpos(IN_A, i)]; end
+            end
         end
         ts_capn #(.N(N), .PHASES(PHASES)) u_cap_a (.clk_s, .d, .q);
     end
     if (|IN_B) begin : g_b
         localparam int N = $countones(IN_B);
         logic [N-1:0] d, q [PHASES];
-        for (genvar i = 0; i < NCH; i++) if (IN_B[i]) begin : g_map
-            assign d[gpos(IN_B, i)] = sample_in[i];
-            for (genvar k = 0; k < PHASES; k++) begin : g_q assign a[k][i] = q[k][gpos(IN_B, i)]; end
+        for (genvar i = 0; i < NCH; i++) begin : g_channel
+            if (IN_B[i]) begin : g_map
+                assign d[gpos(IN_B, i)] = sample_in[i];
+                for (genvar k = 0; k < PHASES; k++) begin : g_q assign a[k][i] = q[k][gpos(IN_B, i)]; end
+            end
         end
         ts_capn #(.N(N), .PHASES(PHASES)) u_cap_b (.clk_s, .d, .q);
     end
     if (|IN_C) begin : g_c
         localparam int N = $countones(IN_C);
         logic [N-1:0] d, q [PHASES];
-        for (genvar i = 0; i < NCH; i++) if (IN_C[i]) begin : g_map
-            assign d[gpos(IN_C, i)] = sample_in[i];
-            for (genvar k = 0; k < PHASES; k++) begin : g_q assign a[k][i] = q[k][gpos(IN_C, i)]; end
+        for (genvar i = 0; i < NCH; i++) begin : g_channel
+            if (IN_C[i]) begin : g_map
+                assign d[gpos(IN_C, i)] = sample_in[i];
+                for (genvar k = 0; k < PHASES; k++) begin : g_q assign a[k][i] = q[k][gpos(IN_C, i)]; end
+            end
         end
         ts_capn #(.N(N), .PHASES(PHASES)) u_cap_c (.clk_s, .d, .q);
     end
@@ -63,30 +69,22 @@ module ts_multiphase #(
     localparam int Q = PHASES / 4;
     logic [NCH-1:0] w [PHASES];
     for (genvar k = 0; k < PHASES; k++) begin : g_align
-        // where the first hop ends, in quarters of a period after the period's start
-        localparam int FIRST = k == 0 ? 4 : k % Q == 0 ? k / Q + 3 : k / Q + 4;
-        localparam int HOPS = 1 + FIRST % 4;
-        localparam int PAD = 4 - (FIRST + 3 * (HOPS - 1)) / 4;   // whole periods still to wait
-        logic [NCH-1:0] s [HOPS];
-        for (genvar h = 0; h < HOPS; h++) begin : g_hop
-            localparam int EDGE = HOPS - 1 - h;
-            wire [NCH-1:0] from;
-            if (h == 0) assign from = a[k]; else assign from = s[h-1];
+        // Phase zero waits a whole tick. Each subsequent group of Q phases
+        // lands on the same quarter edge. Once on edge 0, stay there.
+        localparam int FIRST = k == 0 ? 0 : (k - 1) / Q;
+        logic [NCH-1:0] s [5];
+        assign s[0] = a[k];
+        for (genvar h = 0; h < 4; h++) begin : g_hop
+            localparam int EDGE = FIRST > h ? FIRST - h : 0;
+            wire [NCH-1:0] from = s[h];
             logic [NCH-1:0] r = '0;
             if (EDGE == 0)      begin : e0 always_ff @(posedge clk_f)   r <= from; end
             else if (EDGE == 1) begin : e1 always_ff @(posedge clk_f90) r <= from; end
             else if (EDGE == 2) begin : e2 always_ff @(negedge clk_f)   r <= from; end
             else                begin : e3 always_ff @(negedge clk_f90) r <= from; end
-            assign s[h] = r;
+            assign s[h+1] = r;
         end
-        logic [NCH-1:0] wait_f [PAD+1];
-        assign wait_f[0] = s[HOPS-1];
-        for (genvar j = 0; j < PAD; j++) begin : g_pad
-            logic [NCH-1:0] r = '0;
-            always_ff @(posedge clk_f) r <= wait_f[j];
-            assign wait_f[j+1] = r;
-        end
-        assign w[k] = wait_f[PAD];
+        assign w[k] = s[4];
     end
 
     // v1, v2: the samples of one period in time order; prev: the last sample of the one before v2.
@@ -99,6 +97,7 @@ module ts_multiphase #(
             prev[i] <= v2[i][PHASES-1];
         end
 
+    // On a hit the last sample of the old v2 is the old level for v1.
     // v2 is the period six ticks before the counter's value.
     logic [63:0] history [7];
     always_ff @(posedge clk_f) begin
@@ -128,12 +127,15 @@ endmodule
 // A group's samplers: r[k] on clk_s[k]'s rising edge, r[k + PHASES/2] on its falling edge. A
 // module of its own for the placement regions and timing constraints.
 /* verilator lint_off DECLFILENAME */
-module ts_capn #(parameter int N = 1, PHASES = 6) (
+module ts_capn #(parameter int N = 1, PHASES = 12) (
     input  logic [PHASES/2-1:0] clk_s,
     input  logic [N-1:0] d,
     output logic [N-1:0] q [PHASES]
 );
+    // Each clock writes distinct elements of r.
+    /* verilator lint_off MULTIDRIVEN */
     (* preserve *) logic [N-1:0] r [PHASES] = '{default: '0};
+    /* verilator lint_on MULTIDRIVEN */
     for (genvar k = 0; k < PHASES/2; k++) begin : p
         always_ff @(posedge clk_s[k]) r[k] <= d;
         always_ff @(negedge clk_s[k]) r[k + PHASES/2] <= d;

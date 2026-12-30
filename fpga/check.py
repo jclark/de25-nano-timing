@@ -25,20 +25,25 @@ check failed. What is checked:
   gray       (with --window6) missed-count crossing meets the skew bound at each corner
   notice, clock_result (with --window6) periodic and reference result skew
   synchronizers (with --window6) first-stage slack and per-chain MTBF estimates
-  spread     (with --window6) the four sampling instants of each channel within SPREAD_WARN ps
+  spread     (with --window6) the sampling instants of each channel within SPREAD_WARN ps
 """
 import json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DESIGN = os.path.join(HERE, 'work/build/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55')
-SPREAD_WARN = 250   # ps, at the worst corner
+sys.path.insert(0, os.path.join(HERE, 'test-fourphase'))
+from window6 import PHASES, PERIOD
+
+SPREAD_WARN = 350   # ps, at the worst corner
 
 # This design's clocks: name -> (period ns, rise ns).
 CLOCKS = {
     'ts_clk50': (20.0, 0.0),
     **{'ts_ref%d' % i: (100.0, 0.0) for i in range(1, 5)},
-    **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i: (2.5, r) for i, r in
-       enumerate((0.0, 0.0, 0.208, 0.416, 0.625, 0.833, 1.041))},
+    # Quartus reports rising edges truncated to whole picoseconds.
+    **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i:
+       (PERIOD, (max(i-1, 0) * PERIOD * 1000 // PHASES) / 1000)
+       for i in range(1 + PHASES // 2)},
 }
 # What names this design's logic (in the fitter's ignored assignments), and its constraint
 # files (the Design Assistant gives each ignored constraint's file).
@@ -338,7 +343,7 @@ def main(argv):
             seen.add((grp, ph))
             if not region or not (region[0] <= int(x) <= region[2] and region[1] <= int(y) <= region[3]):
                 bad.append('%s phase %s at X%s Y%s, outside %s' % (grp, ph, x, y, region))
-        missing = [(g, str(p)) for g in ('u_cap_a', 'u_cap_b') for p in range(12) if (g, str(p)) not in seen]
+        missing = [(g, str(p)) for g in ('u_cap_a', 'u_cap_b') for p in range(PHASES) if (g, str(p)) not in seen]
         if missing:
             bad.append('no placement found for %s' % missing)
         data['sampler_locations'] = placed

@@ -1,13 +1,16 @@
 # Sampling instant of each v6 sampler for a rising edge at its pin, relative to the channel's
-# phase 0, in ps (0 = an exact quarter period). As window.py: the centre of the register's
+# phase 0, in ps (0 = the nominal phase). As window.py: the centre of the register's
 # setup/hold window = (clock arrival - latch edge) + (uTsu incr + uTh incr) / 2 - pin-to-register
 # route. Usage: python3 window6.py DIR/rptw6 [--check-mux]
 import re, glob, sys, collections
+from pathlib import Path
 # Channels window6.tcl reports (20 is internal, not on a pin).
 CHANNELS = list(range(20))
-PHASES, PERIOD = 12, 2.5     # samples per tick of the counter; the tick, ns
+BOARD = Path(__file__).resolve().parents[1] / 'ext/logic.svh'
+PHASES = int(re.search(r'localparam int TS_BINS = (\d+);', BOARD.read_text())[1])
+PERIOD = 2.5  # ns
 # A separate copy of the mux per sampler could give calibration edges
-# different skew from input edges. Check the fitted cell on all four paths.
+# different skew from input edges. Check the fitted cell on all paths.
 mux = {}
 def parse(f, kind, ch, check_mux=False):
     """One report, in ns: the route from the pin to the register, the clock's arrival there
@@ -46,10 +49,15 @@ def instant(paths):
     r, c, _, s = paths['setup']
     return r, c + (s + paths['hold'][3]) / 2 - r
 
-def bin_sizes(at):
-    """The gaps between successive sampling instants, ns, from phase 0's."""
-    offset = sorted((PERIOD / PHASES * k + x - at[0]) % PERIOD for k, x in enumerate(at))
-    return [b - a for a, b in zip(offset, offset[1:] + [PERIOD])]
+def bin_edges(at):
+    """The decoder counts old levels, so interior samples can trade places.
+    Phase zero anchors the reported delay. The final sample decides the hit
+    and must precede the next window without overtaking an interior sample.
+    """
+    offsets = [PERIOD * k / PHASES + x - at[0] for k, x in enumerate(at)]
+    if not all(0 < x < offsets[-1] < PERIOD for x in offsets[1:-1]):
+        raise ValueError(f'sampling instants cross a window boundary: {offsets}')
+    return sorted(offsets) + [PERIOD]
 
 def main():
     res = read_reports(sys.argv[1], '--check-mux' in sys.argv)
@@ -61,7 +69,11 @@ def main():
             v = [at[(ch, k)][1] for k in range(PHASES)]
             d = [(x - v[0]) * 1000 for x in v]
             worst = max(worst, max(d) - min(d))
-            bins = [1000 * b for b in bin_sizes(v)]
+            try:
+                edges = bin_edges(v)
+            except ValueError as e:
+                sys.exit(f'{corner} ch{ch}: {e}')
+            bins = [1000 * (b-a) for a, b in zip(edges, edges[1:])]
             rms = (sum(b ** 3 for b in bins) / (12000 * PERIOD)) ** 0.5
             print('  ch%-2d %s   bins %s   rms %3.0f   spread %4.0f   route %.3f   phase 0 vs ch0 %+5.0f' % (
                 ch, ' '.join('%+4.0f' % x for x in d), ' '.join('%3.0f' % b for b in bins), rms,

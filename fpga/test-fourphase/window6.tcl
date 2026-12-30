@@ -1,7 +1,7 @@
-# v6 (full design): for each header channel's four samplers, the setup and hold checks of a
+# v6 (full design): for each header channel's samplers, the setup and hold checks of a
 # rising edge from its pin, at every corner, into rptw6/. The pin-to-sampler paths are false
 # paths in ts.sdc; an input delay on the pins gives them a launch clock and -false_path reports
-# them. Run in the design directory: fpga/q quartus_sta -t window6.tcl. Parse with window6.py.
+# them. Run via window6.sh with TS_PHASES from the board wiring. Parse with window6.py.
 project_open top -revision baseline_a55
 # Include the first stages in the MTBF estimate for this analysis only.
 # Automatic identification alone omits them from the design MTBF.
@@ -60,8 +60,8 @@ foreach_in_collection oc [get_available_operating_conditions] {
   report_max_skew -detail summary -stdout
   foreach c $chans {
     lassign $c ch p g i
-    if {$g eq "a"} { set reg "u_sampler|g_a.u_cap_a|r\[%d\]\[$i\]" } else { set reg "u_sampler|g_b.u_cap_b|r\[%d\]\[$i\]" }
-    foreach k {0 1 2 3 4 5 6 7 8 9 10 11} {
+    set reg [format {u_sampler|g_%s.u_cap_%s|r[%%d][%d]} $g $g $i]
+    for {set k 0} {$k < $::env(TS_PHASES)} {incr k} {
       foreach t {setup hold} {
         report_timing -rise_from [get_ports $p] -to [get_registers [format $reg $k]] -$t -false_path \
           -npaths 1 -detail full_path -file "rptw6/${name}__${ch}_${k}_$t.rpt"
