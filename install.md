@@ -179,6 +179,7 @@ The driver checks the advertised array length. A four-bin table from an earlier 
 Each number must have a digit before the point and one to ten digits after it. A leading `+` is optional.
 After rounding to the nearest multiple of 2⁻³² ns, the centres must be in nondecreasing order, at least 0.0 and less than 2.5 ns.
 Consecutive empty bins can give identical centres.
+If the FPGA refuses the values, the write returns `Invalid argument` and the old table stays in use.
 Disable timestamping on that channel before replacing a table. Each event uses the table active when the driver pops it from the FPGA.
 An invalid write or failed measurement leaves the table unchanged.
 A software timeout can leave a command running. Wait for the port to become idle and read the file again to determine the result.

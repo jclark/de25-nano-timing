@@ -66,6 +66,7 @@ static u64 adjust_by_scaled_ppm(u64 x, long ppm)
 #define PTP_CLOCK_EXTTS 1
 #define CSID_ARM_ARCH_COUNTER 1
 #define HZ 250
+#define PAGE_SIZE 4096UL
 #define THIS_MODULE NULL
 #define GFP_KERNEL 0
 #define MODULE_DESCRIPTION(x)
@@ -174,8 +175,15 @@ static void put_node(struct device_node **p) { if (*p) (*p)->refs--; }
 u32 readl(void *);
 void writel(u32, void *);
 #define poll_once(addr,val,cond) ({ (val) = readl(addr); (cond) ? 0 : -ETIMEDOUT; })
+#ifdef __CPROVER__
+#define poll_atomic poll_once
+#else
+/* A second read, so that a host case can delay the reply. */
+#define poll_atomic(addr,val,cond) \
+	({ int late = poll_once(addr,val,cond); late ? poll_once(addr,val,cond) : 0; })
+#endif
 #define readl_poll_timeout_atomic(addr,val,cond,d,t) \
-	({ assert(locked && (d) && (t)); poll_once(addr,val,cond); })
+	({ assert(locked && (d) && (t)); poll_atomic(addr,val,cond); })
 #define readl_poll_timeout(addr,val,cond,d,t) \
 	({ assert(!locked && (d) && (t)); poll_once(addr,val,cond); })
 void diagnostic(const char *, ...) __attribute__((format(printf, 1, 2)));

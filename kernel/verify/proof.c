@@ -317,13 +317,15 @@ void calibration(void)
 	struct mctc m = { .base = base, .channels = channels, .base_mult = 1ULL << 32,
 			  .ready = true, .nch = 32 };
 	unsigned ch, opts;
-	u32 enabled, reserved, cal, idle, start, finish, status;
+	u32 enabled, reserved, cal, idle, start, finish, status, refused;
 	__CPROVER_assume(ch < 32);
 	owner = 1U << ch;
 	channels[ch].can_calibrate = true;
 	m.enabled = m.rising = enabled;
 	m.calibrating = reserved;
 	shutting_down = opts & 1;
+	bool replace = opts & 2;
+	u32 command = replace ? 4096 : opts & 4 ? 2048 : 256;
 	sleeping = &m;
 	rd(12, 1);
 	int rc = -EBUSY;
@@ -333,17 +335,23 @@ void calibration(void)
 			rd(0x84, idle);
 			rc = -ETIMEDOUT;
 			if (idle & owner) {
-				expect(0x98, 256 | ch, true);
+				expect(0x98, command | ch, true);
 				rd(0x98, start);
 				rc = -EIO;
+				if (!(start & 1536) && (start & 31) == ch && replace) {
+					rd(12, refused);
+					if (good(refused))
+						rc = -EINVAL;
+					else
+						masks(false, 0, 0);
+				}
 				if ((start & 1536) && (start & 31) == ch) {
 					sleep_begin = length;
 					rd(0x98, finish);
 					if (finish & 512)
 						rc = -ETIMEDOUT;
-					else if ((finish & 1024) && (finish & 31) == ch) {
-						rc = 0;
-					}
+					else if ((finish & 31) == ch)
+						rc = finish & 1024 ? 0 : replace ? -EINVAL : -EIO;
 					sleep_end = length;
 					if (shutting_down) rc = -EIO;
 					else {
@@ -357,7 +365,7 @@ void calibration(void)
 			}
 		}
 	}
-	int result = mctc_apply(&m, ch, false, MCTC_CAL_START);
+	int result = mctc_apply(&m, ch, false, command);
 	assert(locked && m.lock);
 	release(&m.lock); /* cleanup of the returning scope */
 	assert(pos == length && result == rc);

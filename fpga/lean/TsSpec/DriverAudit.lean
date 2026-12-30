@@ -3,6 +3,7 @@ import TsSpec.CalPort
 import TsSpec.DeliveryExample
 import TsSpec.Delivery
 import TsSpec.Tables
+import TsSpec.Startup
 import Lean
 import TsSpec.Results
 import TsSpec.SelectionExamples
@@ -15,8 +16,9 @@ run_cmd do
   let checked := [
     ``TsSpec.Micro.Divide.quotient,
     ``TsSpec.CalPort.decimal_exact, ``TsSpec.CalPort.exact_readback, ``TsSpec.CalPort.atomic, ``TsSpec.CalPort.independent,
-    ``Manual.publish, ``TsSpec.CalPort.rejected, ``TsSpec.CalPort.automatic, ``TsSpec.CalPort.public_event,
+    ``Manual.publish, ``TsSpec.CalPort.rejected, ``TsSpec.CalPort.refused_values, ``TsSpec.CalPort.automatic, ``TsSpec.CalPort.public_event,
     ``Delivery.capture_to_notification, ``Delivery.board_delivery, ``Examples.Delivery.edge,
+    ``Startup.restored, ``Startup.busy_refuses, ``Startup.Attempt.continues, ``Startup.Attempts.sound,
     ``initial_tables, ``Session.tables, ``Tables.read, ``Session.safe, ``Session.removed, ``Probe.start, ``Probe.channels, ``Probe.names, ``convert.exact, ``Lifetime.Prefix.live,
     ``Enable.authorized, ``Enable.success_masks, ``Enable.other, ``Enable.errors,
     ``History.publish, ``History.boundary, ``Halt.off, ``Lock.Execution.visible, ``Lock.Execution.published,

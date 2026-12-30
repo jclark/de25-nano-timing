@@ -28,13 +28,15 @@ def check (x : Header) : Bool := decide (
   1000000 ≤ x.freq.toNat ∧ x.freq.toNat ≤ 1000000000)
 
 /-- Generic Linux discovery. Name words are read in little-endian byte order.
+Every byte after the name must be zero.
 A channel with no array still gets its software skew control. -/
 def validName (words : Nat → Word) :=
   let bytes := (List.range 16).map fun k =>
     ((words (k / 4)).extractLsb' (8 * (k % 4)) 8).toNat
   let name := bytes.takeWhile (· != 0)
   !name.isEmpty && name.length < 16 && name != [115,107,101,119] &&
-    name.all fun b => 0x21 ≤ b && b ≤ 0x7e && b != 0x2e && b != 0x2f
+    (name.all fun b => 0x21 ≤ b && b ≤ 0x7e && b != 0x2e && b != 0x2f) &&
+    (bytes.drop name.length).all (· == 0)
 
 def channelOK (info : Word) (name : Nat → Word) :=
   let length := (info.extractLsb' 0 16).toNat
@@ -53,7 +55,10 @@ theorem names :
     channelOK 3 (fun i => if i = 0 then 0x007e4121 else 0) ∧
     !channelOK 1 (fun i => if i = 0 then 0x77656b73 else 0) ∧
     !channelOK 1 (fun _ => 0x612e62) ∧ !channelOK 1 (fun _ => 0x2f) ∧
-    !channelOK 1 (fun _ => 0xe0) := by decide
+    !channelOK 1 (fun _ => 0xe0) ∧
+    channelOK 1 (fun i => if i = 0 then 0x61 else 0) ∧
+    !channelOK 1 (fun i => if i = 0 then 0x620061 else 0) ∧
+    !channelOK 1 (fun i => if i = 0 then 0x61 else if i = 3 then 0x01000000 else 0) := by decide
 
 /-- Specialisation for the raw ordered-bin sampler. There is one
 histogram counter per bin, including on a single-bin channel. -/

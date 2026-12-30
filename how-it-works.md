@@ -101,8 +101,8 @@ A difference in that delay between two inputs contributes to **skew**.
 The FPGA uses one table per channel to correct for unequal bin widths.
 The table in `channelN/bin_centers` gives the centre of each bin in decimal nanoseconds from the start of the 2.5 ns period.
 The driver discovers each array's name, length and support for automatic calibration.
-Once the counter clock has locked, the driver requests defaults and then automatic calibration for each channel before registering the PTP clock.
-If a burst fails, the driver warns and the FPGA keeps equal bins (`2.5 × (k + ½) / B` ns for bin k of B).
+Once the counter clock has locked, the driver restores the defaults of every channel and then calibrates each in turn before registering the PTP clock.
+If a burst fails or never ends, the driver warns and the FPGA keeps equal bins (`2.5 × (k + ½) / B` ns for bin k of B). The clock is still registered.
 Loss of the counter clock prevents registration.
 After that first pass the driver requests calibration only on demand.
 

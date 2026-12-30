@@ -46,6 +46,10 @@ Besides those below, test transmit and receive on each
   several thousand edges per input and compare the distribution across
   bins with the oscillator's distribution before rounding to nanoseconds.
 - Measure the fixed delay between the timestamp hub's two captures.
+- Decide what to do about events still in the FIFO when the clock is set or
+  adjusted. The driver converts them with the new time, so they are wrong by
+  the size of a step. It could drain the FIFO before the change or keep the
+  old mapping for ticks before it.
 
 ## Periodic output
 

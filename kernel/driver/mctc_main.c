@@ -1385,16 +1385,21 @@ static int mctc_apply(struct mctc *mctc, unsigned int ch, bool probing, u32 comm
 			return -ETIMEDOUT;
 		writel(command | ch, mctc->base + MCTC_CAL);
 		st = mctc_read(mctc, MCTC_CAL);
-		if (!(st & (MCTC_CAL_BUSY | MCTC_CAL_DONE)) || FIELD_GET(MCTC_CAL_CHAN, st) != ch)
+		if (FIELD_GET(MCTC_CAL_CHAN, st) != ch)
 			return -EIO;
+		/* On a working clock, REPLACE fails only for values the sampler refuses. */
+		if (!(st & (MCTC_CAL_BUSY | MCTC_CAL_DONE)))
+			return command == MCTC_CAL_REPLACE && !mctc_failed(mctc) ? -EINVAL : -EIO;
 		mctc->calibrating = BIT(ch);
 	}
 
 	/* The burst lasts about 656 us. Leave interrupts and other inputs live. */
 	ret = readl_poll_timeout(mctc->base + MCTC_CAL, st,
 				 !(st & MCTC_CAL_BUSY), 100, 200000);
-	if (!ret && (!(st & MCTC_CAL_DONE) || FIELD_GET(MCTC_CAL_CHAN, st) != ch))
+	if (!ret && FIELD_GET(MCTC_CAL_CHAN, st) != ch)
 		ret = -EIO;
+	else if (!ret && !(st & MCTC_CAL_DONE))
+		ret = command == MCTC_CAL_REPLACE ? -EINVAL : -EIO;
 	guard(spinlock_irqsave)(&mctc->lock);
 	mctc->calibrating = 0;
 	if ((!probing && !mctc->ready) || mctc_failed(mctc))
@@ -1488,7 +1493,8 @@ static ssize_t calibration_store(struct device *dev, struct device_attribute *at
 	u32 command;
 	int ret;
 
-	if (memchr(buf, '\0', len))
+	/* A full page may be the start of a longer write, cut inside a number. */
+	if (len >= PAGE_SIZE || memchr(buf, '\0', len))
 		return -EINVAL;
 	guard(mutex)(&mctc->cal_lock);
 	if (sysfs_streq(buf, "calibrate")) {
@@ -1546,10 +1552,11 @@ static ssize_t skew_store(struct device *dev, struct device_attribute *attr,
 	unsigned int ch = chan - mctc->channels;
 	const char *p = buf;
 	s64 skew = 0;
-	u32 cal;
+	u32 cal, idle;
 	int ret;
 
-	if (memchr(buf, '\0', len))
+	/* As in calibration_store(), refuse a write that may have been cut. */
+	if (len >= PAGE_SIZE || memchr(buf, '\0', len))
 		return -EINVAL;
 	if (!sysfs_streq(buf, "default")) {
 		ret = mctc_parse_ns(&p, &skew);
@@ -1564,11 +1571,29 @@ static ssize_t skew_store(struct device *dev, struct device_attribute *attr,
 		return -EIO;
 	cal = mctc_read(mctc, MCTC_CAL);
 	if (((mctc->calibrating | mctc->enabled) & BIT(ch)) ||
-	    ((cal & MCTC_CAL_BUSY) && FIELD_GET(MCTC_CAL_CHAN, cal) == ch) ||
-	    !(mctc_read(mctc, MCTC_IDLE) & BIT(ch)))
+	    ((cal & MCTC_CAL_BUSY) && FIELD_GET(MCTC_CAL_CHAN, cal) == ch))
 		return -EBUSY;
+	/* The capture logic takes a moment to acknowledge a disable. */
+	if (readl_poll_timeout_atomic(mctc->base + MCTC_IDLE, idle,
+				      idle & BIT(ch), 1, 200))
+		return -ETIMEDOUT;
 	chan->skew_q32 = skew;
 	return len;
+}
+
+/* 1 to 15 printable characters, usable as a file name, then only NULs. */
+static bool mctc_name_ok(const char *name, unsigned int size)
+{
+	unsigned int len = strnlen(name, size), k;
+
+	if (!len || len == size || !strcmp(name, "skew"))
+		return false;
+	for (k = 0; k < size; k++) {
+		if (k >= len ? name[k] != '\0' :
+		    name[k] < 0x21 || name[k] > 0x7e || name[k] == '/' || name[k] == '.')
+			return false;
+	}
+	return true;
 }
 
 static int mctc_channels_init(struct mctc *mctc, bool has_cal)
@@ -1615,14 +1640,10 @@ static int mctc_channels_init(struct mctc *mctc, bool has_cal)
 				word = mctc_read(mctc, MCTC_CAL_NAME0 + k);
 			chan->name[k] = (u8)word;
 			word >>= 8;
-			if (!chan->name[k])
-				break;
-			if (chan->name[k] < 0x21 || chan->name[k] > 0x7e ||
-			    chan->name[k] == '/' || chan->name[k] == '.')
-				return -EINVAL;
 		}
-		if (!k || k == sizeof(chan->name) || !strcmp(chan->name, "skew"))
-			return -EINVAL;
+		if (!mctc_name_ok(chan->name, sizeof(chan->name)))
+			return dev_err_probe(dev, -EINVAL, "channel %u calibration name invalid\n",
+					     ch);
 		sysfs_attr_init(&attr->attr);
 		attr->attr.name = chan->name;
 		attr->attr.mode = 0644;
@@ -1723,13 +1744,19 @@ static int mctc_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -EIO, "unhealthy counter after CLEAR (STATUS %#x)\n",
 				     val);
 
+	/*
+	 * A module reload leaves the FPGA running with its old arrays. Restore
+	 * every default before the first calibration, since one that times out
+	 * can keep the engine busy, and must not stop the probe.
+	 */
 	for (ch = 0; ch < mctc->nch; ch++) {
-		/* A module reload leaves the FPGA running with its old array. */
 		if (!mctc->channels[ch].length)
 			continue;
 		ret = mctc_apply(mctc, ch, true, MCTC_CAL_DEFAULT);
 		if (ret)
 			return dev_err_probe(dev, ret, "channel %u defaults failed\n", ch);
+	}
+	for (ch = 0; ch < mctc->nch; ch++) {
 		if (!mctc->channels[ch].can_calibrate)
 			continue;
 		ret = mctc_apply(mctc, ch, true, MCTC_CAL_START);

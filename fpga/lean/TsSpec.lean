@@ -55,6 +55,7 @@ import TsSpec.DeliveryExample
 import TsSpec.DriverAudit
 import TsSpec.Micro.AxiBus
 import TsSpec.CalPort
+import TsSpec.Startup
 import TsSpec.Micro.Divide
 import TsSpec.Micro.Banks
 import TsSpec.Micro.CalControl

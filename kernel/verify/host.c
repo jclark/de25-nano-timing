@@ -20,6 +20,7 @@ static unsigned command;
 static unsigned step, inject, ncleanup, irq, group, mapped, posted, reads, writes;
 static unsigned diagnostics, events, pops, arms, attempts, changes, mdio, fail_mdio;
 static unsigned mac_bytes;
+static unsigned stuck, refuse_now, idle_delay;
 static unsigned burst, interleave, stale, nohub, mac_enabled, wrong_div, reject_arm;
 static u64 tick, sys, captured, system_cap, trigger, target, width;
 static struct ptp_clock_event last;
@@ -295,7 +296,7 @@ static void apply(unsigned off, u32 v)
 			for (unsigned i = 0; i < bins; i++) assert(halves[i] == 3);
 		}
 		memset(halves, 0, sizeof(halves));
-		v = 512 | (v & 31);
+		v = (refuse_now ? 0 : 512) | (v & 31);
 		break;
 	case 0x9c: assert(!locked && v < bins && driver->cal_lock.held); break;
 	case 0xa4: case 0xa8: {
@@ -413,12 +414,18 @@ u32 readl(void *p)
 		assert(locked && irq);
 		if (pops++ < burst) return REG(off);
 		return 0;
-	case 0x84: return ~(REG(0x18) | REG(0x3c));
+	case 0x84:
+		if (idle_delay) {
+			idle_delay--;
+			return 0;
+		}
+		return ~(REG(0x18) | REG(0x3c));
 	case 0x90: return bins | ((REG(4) & BIT(22)) ? BIT(16) : 0);
 	case 0x94: return divs[REG(0x8c)] ^ wrong_div;
 	case 0x98:
 		if (!locked && (REG(off) & 512)) {
 			unsigned ch = REG(off) & 31;
+			if (stuck && command == 256) return REG(off);
 			if (interleave) {
 				assert(driver->calibrating == BIT(ch));
 				struct device_attribute *skew = &driver->channels[ch].skew_attr;
@@ -475,6 +482,7 @@ static void init(unsigned nch, unsigned depth, unsigned b, unsigned caps)
 	reset.asserted = 0;
 	step = inject = reads = writes = diagnostics = events = pops = arms = 0;
 	trigger = attempts = changes = mdio = fail_mdio = 0;
+	stuck = refuse_now = idle_delay = 0;
 	burst = interleave = stale = nohub = mac_enabled = wrong_div = reject_arm = 0;
 	clock = -1;
 	ref_rate = 1;
@@ -492,6 +500,11 @@ static void init(unsigned nch, unsigned depth, unsigned b, unsigned caps)
 	tick = 0x100000010ULL;
 	bins = b;
 	for (unsigned i = 0; i < 128; i++) hist[i] = 4096;
+}
+static void name(const char *s)
+{
+	memset(&REG(0xac), 0, 16);
+	memcpy(&REG(0xac), s, strlen(s));
 }
 static int probe(void) { return mctc_driver.probe(&pdev); }
 
@@ -515,8 +528,9 @@ static void lifetime(void)
 }
 static void discovery(void)
 {
-	for (unsigned i = 0; i < 23; i++) {
+	for (unsigned i = 0; i < 25; i++) {
 		init(1, 1, 1, 0);
+		if (i >= 14) name("");
 		switch (i) {
 		case 0: mapping.size--; break;
 		case 1: REG(0)++; break;
@@ -532,8 +546,8 @@ static void discovery(void)
 		case 11: bins = 0; REG(4) |= BIT(22); break;
 		case 12: bins = 129; break;
 		case 13: REG(0x68) = 2; break;
-		case 14: REG(0xac) = 0; break;
-		case 15: memcpy(&REG(0xac), "skew", 5); break;
+		case 14: break;
+		case 15: name("skew"); break;
 		case 16: memset(&REG(0xac), 'a', 16); break;
 		case 17: REG(0xac) = '/'; break;
 		case 18: REG(0xac) = 0x20; break;
@@ -541,14 +555,18 @@ static void discovery(void)
 		case 20: REG(0xac) = 0xe0; break;
 		case 21: REG(0xac) = '.'; break;
 		case 22: REG(0xac) = 0x612e62; break;
+		case 23: REG(0xac) = 0x620061; break; /* "a", then more after its NUL */
+		case 24: name("gain"); REG(0xb8) = 1U << 24; break;
 		}
 		assert(probe() < 0);
+		assert(diagnostics); /* every refusal says why */
+		if (i >= 14) assert(!REG(0x18) && !phc.live);
 		if (i < 11) assert(!writes);
 		if (i < 3) assert(reads == i);
 		unwind();
 	}
 	init(1, 1, 1, 0);
-	memcpy(&REG(0xac), "!A-~", 5);
+	name("!A-~");
 	assert(!probe());
 	unwind();
 	for (unsigned i = 1; i <= 128; i++) {
@@ -618,8 +636,20 @@ static void tables(void)
 	assert(!probe() && active[0][0] == 1LL << 31);
 	unwind();
 
+	/* A calibration that never ends must not stop the probe, or leave
+	 * another channel with the values of an earlier module. */
+	init(3, 6, 1, 4);
+	stuck = 1;
+	active[0][0] = active[1][0] = active[2][0] = 1;
+	assert(!probe() && driver->ready && phc.live && diagnostics >= 3);
+	for (unsigned i = 0; i < 3; i++) assert(active[i][0] == 1LL << 31);
+	assert(REG(0x98) == 512 && !driver->calibrating);
+	assert(edge(0, 2, 1) == -EBUSY && !edge(1, 2, 1) && !edge(2, 2, 1));
+	agree();
+	unwind();
+
 	init(2, 6, 3, 3);
-	memcpy(&REG(0xac), "offsets", 8);
+	name("offsets");
 	assert(!probe());
 	c = driver->channels;
 	a = &c->attr;
@@ -650,7 +680,35 @@ static void tables(void)
 	const char *bad[] = {"-0.1 0.5", "0.4 0.3", "0.4 1.0", "0.4", ".1 0.2",
 			     "0.12345678901 0.8", "0.5 0.7 ", "0.5 0.7 0.9", "0.0 99999999999.0"};
 	for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); i++)
-		assert(a->store(&pdev.dev, a, bad[i], strlen(bad[i])) < 0);
+		assert(a->store(&pdev.dev, a, bad[i], strlen(bad[i])) ==
+		       (strstr(bad[i], "999") ? -ERANGE : -EINVAL));
+	/* The FPGA can also refuse without ever showing BUSY. */
+	s64 before = active[0][0];
+	refuse_now = 1;
+	assert(a->store(&pdev.dev, a, "0.4 0.3", 7) == -EINVAL);
+	assert(a->store(&pdev.dev, a, "default", 7) == -EIO);
+	refuse_now = 0;
+	assert(active[0][0] == before && !driver->bad && !driver->calibrating);
+	/* Linux cuts a write at one page. "0.12" became "0.1" here. */
+	char big[4097];
+	memset(big, '0', sizeof(big));
+	memcpy(big + 4093, ".1", 3);
+	assert(strlen(big) == 4095 && skew->store(&pdev.dev, skew, big, 4095) == 4095);
+	assert(c->skew_q32 == 429496730 && skew->store(&pdev.dev, skew, "-1.375", 6) == 6);
+	big[4093] = '0';
+	memcpy(big + 4094, ".1", 3);
+	assert(skew->store(&pdev.dev, skew, big, 4096) == -EINVAL);
+	assert(c->skew_q32 == -(11LL << 29));
+	memset(big, ' ', 4096);
+	memcpy(big, "0.0", 3);
+	memcpy(big + 4093, "0.1", 4);
+	assert(a->store(&pdev.dev, a, big, 4096) == -EINVAL && active[0][0] == before);
+	/* A channel just disabled takes a moment to become idle. */
+	idle_delay = 1;
+	assert(skew->store(&pdev.dev, skew, "-1.375", 6) == 6 && !idle_delay);
+	idle_delay = 2;
+	assert(skew->store(&pdev.dev, skew, "0.0", 3) == -ETIMEDOUT && !idle_delay);
+	assert(c->skew_q32 == -(11LL << 29));
 	assert(a->store(&pdev.dev, a, "0.0 0.5", 7) == 7);
 	hist[0] = hist[1] = 0;
 	assert(a->store(&pdev.dev, a, "calibrate", 9) == -EIO && !active[0][0]);

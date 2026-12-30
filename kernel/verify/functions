@@ -1,5 +1,5 @@
 bus mctc_read mctc_write mctc_now mctc_failed mctc_healthy mctc_mark_bad
-probe mctc_probe mctc_channels_init mctc_clock_setup mctc_rate_ok mctc_ref_kind mctc_wait_idle mctc_switch mctc_smtg_probe
+probe mctc_probe mctc_channels_init mctc_name_ok mctc_clock_setup mctc_rate_ok mctc_ref_kind mctc_wait_idle mctc_switch mctc_smtg_probe
 capture mctc_enable mctc_write_edges mctc_channels_off mctc_pop mctc_irq mctc_check_missed
 calibration mctc_apply calibration_show calibration_store skew_show skew_store mctc_emit_ns mctc_parse_ns
 time mctc_time_at mctc_timestamp mctc_time mctc_cyc2ns mctc_reanchor mctc_adjfine mctc_adjtime mctc_settime64 mctc_gettimex64

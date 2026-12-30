@@ -185,6 +185,27 @@ theorem rejected (b : Bus.State) (cmd : Word) (hist : Option (List Nat)) (live :
     · left; rw [Bool.eq_false_iff.mpr off]; rfl
   · rfl
 
+/-- The error a sysfs write returns, from the last CAL reply and the health
+check after it. Only a refused REPLACE on a healthy device blames the values. -/
+def errno (cmd st : Word) (i : Nat) (healthy : Bool) : Int :=
+  if !healthy || st.extractLsb' 0 5 != BitVec.ofNat 5 i then -5
+  else if st.getLsbD 10 then 0
+  else if cmd &&& 0x1900 == 0x1000 then -22 else -5
+
+theorem refused_values (b : Bus.State) (cmd : Word) (op : cmd &&& 0x1900 = 0x1000)
+    (which : (cmd.extractLsb' 0 5).toNat = ch)
+    (ready : b.ready) (free : b.cal.busy = false) (idle : (b.idle d).getLsbD ch)
+    (bad : (execute d b s cmd none true).1.cal.done = false) :
+    let r := execute d b s cmd none true
+    let st := (Bus.read d r.1 CAL).1
+    r.2.active = s.active ∧ errno cmd st ch true = -22 ∧ errno cmd st ch false = -5 := by
+  have channel : (execute d b s cmd none true).1.cal.channel = ch := by
+    simp only [execute,op,which,ready,free,idle]
+    simp
+  refine ⟨rejected s d b cmd none true bad,?_,by simp [errno]⟩
+  simp only [errno,(cal_flags ..).2.1,(cal_flags ..).2.2,channel,bad,op]
+  simp
+
 theorem automatic (hist : List Nat) (len : hist.length = d.bins ch)
     (pos : 0 < periodQ32 d.freq) (enough : 4096 ≤ hist.sum) (fits : hist.sum < 524288) :
     ∃ xs, candidate d s ch 0x100 (some hist) = some xs ∧

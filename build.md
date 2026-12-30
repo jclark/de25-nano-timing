@@ -304,6 +304,7 @@ It fails on any error, warning or unfinished proof.
 - `TsSpec/CalPort.lean` models discovery, staging, readback, commands and lookup.
   It proves that a failed hardware operation keeps the whole active array,
   and that a successful replacement preserves skew and the other channels.
+- `TsSpec/Startup.lean` models the defaults and calibrations at probe. It proves that a failed calibration leaves every channel with a valid array and does not stop the probe.
 - `TsSpec/Setup.lean` covers reference selection, switch outcomes, divider programming and calibration.
   It proves that a histogram with at least 4096 edges gives one centre per bin in nondecreasing order within the tick, including empty bins.
 
