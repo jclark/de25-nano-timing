@@ -22,12 +22,42 @@ def Header.depthBits (x : Header) := (x.info.extractLsb' 8 8).toNat
 def Header.refs (x : Header) := (x.info.extractLsb' 16 4).toNat
 
 def check (x : Header) : Bool := decide (
-  256 ≤ x.size ∧ x.id = 0x4d435431 ∧ x.version = 1 ∧
+  256 ≤ x.size ∧ x.id = 0x4d435431 ∧ x.version = 2 ∧
   0 < x.channels ∧ x.channels ≤ 32 ∧ 0 < x.depthBits ∧ x.depthBits ≤ 12 ∧
   x.refs ≤ 4 ∧ x.internal &&& ~~~(BitVec.ofNat 32 (2^x.channels-1)) = 0 ∧
   1000000 ≤ x.freq.toNat ∧ x.freq.toNat ≤ 1000000000)
 
-def describe (x : Header) (ch : Nat → Word) : Option Device :=
+/-- Generic Linux discovery. Name words are read in little-endian byte order.
+A channel with no array still gets its software skew control. -/
+def validName (words : Nat → Word) :=
+  let bytes := (List.range 16).map fun k =>
+    ((words (k / 4)).extractLsb' (8 * (k % 4)) 8).toNat
+  let name := bytes.takeWhile (· != 0)
+  !name.isEmpty && name.length < 16 && name != [115,107,101,119] &&
+    name.all fun b => 0x21 ≤ b && b ≤ 0x7e && b != 0x2e && b != 0x2f
+
+def channelOK (info : Word) (name : Nat → Word) :=
+  let length := (info.extractLsb' 0 16).toNat
+  if length = 0 then !info.getLsbD 16 else length ≤ 128 && validName name
+
+def discover (x : Header) (ch : Nat → Word) (names : Nat → Nat → Word) :=
+  check x && (x.info.getLsbD 22 == (List.range x.channels).any fun i => (ch i).getLsbD 16) &&
+    (List.range x.channels).all fun i => channelOK (ch i) (names i)
+
+theorem channels {x ch names} (ok : discover x ch names) {i : Nat} (h : i < x.channels) :
+    channelOK (ch i) (names i) := by
+  exact List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 i (List.mem_range.mpr h)
+
+theorem names :
+    channelOK 0 (fun _ => 0) ∧ !channelOK 0x10000 (fun _ => 0) ∧
+    channelOK 3 (fun i => if i = 0 then 0x007e4121 else 0) ∧
+    !channelOK 1 (fun i => if i = 0 then 0x77656b73 else 0) ∧
+    !channelOK 1 (fun _ => 0x612e62) ∧ !channelOK 1 (fun _ => 0x2f) ∧
+    !channelOK 1 (fun _ => 0xe0) := by decide
+
+/-- Specialisation for the raw ordered-bin sampler. There is one
+histogram counter per bin, including on a single-bin channel. -/
+def describeBins (x : Header) (ch : Nat → Word) : Option Device :=
   let bins := fun i => ((ch i).extractLsb' 0 16).toNat
   if h : check x ∧ x.info.getLsbD 22 = ((List.range x.channels).any fun i => (ch i).getLsbD 16) ∧
       ∀ i : Fin x.channels, 0 < bins i ∧ bins i ≤ 128 then
@@ -45,11 +75,11 @@ def describe (x : Header) (ch : Nat → Word) : Option Device :=
       binsOK := by intro i b; have := h.2.2 ⟨i,b⟩; simp only at this; omega }
   else none
 
-theorem accepted {x ch d} (ok : describe x ch = some d) :
+theorem accepted {x ch d} (ok : describeBins x ch = some d) :
     check x ∧ d.channels = x.channels ∧ d.depth = 2^x.depthBits ∧
     d.falling = x.info.getLsbD 20 ∧ d.perout = x.info.getLsbD 21 ∧
     (∀ i, i < d.channels → d.bins i ≤ 128 ∧ d.bins i = ((ch i).extractLsb' 0 16).toNat) := by
-  unfold describe at ok
+  unfold describeBins at ok
   dsimp only at ok
   split at ok
   · rename_i h
@@ -58,7 +88,7 @@ theorem accepted {x ch d} (ok : describe x ch = some d) :
   · contradiction
 
 theorem dimensions {d : Device} {s : State} {size x}
-    (ok : describe (header d s size) (fun i => (read d (select d s i) CHINFO).1) = some x) :
+    (ok : describeBins (header d s size) (fun i => (read d (select d s i) CHINFO).1) = some x) :
     x.channels = d.channels ∧ x.depth = d.depth ∧
     (∀ i, i < x.channels → x.bins i = d.bins i ∧ x.bins i ≤ 128) := by
   obtain ⟨_,n,depth,_,_,b⟩ := accepted ok

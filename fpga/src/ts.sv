@@ -1,4 +1,4 @@
-// MCTC 0.1. See interface.md for the bus protocol. Offsets in bytes,
+// MCTC 0.2. See interface.md for the bus protocol. Offsets in bytes,
 // little-endian, one 32-bit word per access. Tick = one clk_f period.
 // The sampler returns latency-corrected events on clk_f (sampler.md).
 // ts_capture and ts_cal use the same stream before selection and division.
@@ -14,7 +14,7 @@
 //   1C     INTERNAL              R  Mask of channels internal to the device
 //   20     NOW_LO                R  Take snapshot, return low word
 //   24     NOW_HI                R  High word of that snapshot
-//   28     EVT                   R  31 valid, 30 falling, 23:16 channel, 15:0 bin
+//   28     EVT                   R  31 valid, 30 falling, 23:16 channel, 15:0 unsigned Q16 fraction of tick
 //   2C     EVT_LO                R  Low word of popped tick
 //   30     EVT_HI                R  High word of popped tick
 //   34     CLKSEL                RW 2:0 requested reference
@@ -27,15 +27,17 @@
 //   6C     PEROUT                RW Output control and status
 //   70, 74 TARGET_LO, TARGET_HI  RW Output target, low word first
 //   78, 7C WIDTH_LO, WIDTH_HI    RW Pulse width, low word first
-//   80     VERSION               R  31:16 major, 15:0 minor, 0x00000001
+//   80     VERSION               R  31:16 major, 15:0 minor, 0x00000002
 //   84     IDLE                  R  Mask of channels acknowledged disabled
 //   88     UNCERTAIN             R  Mask of channels whose missed counts may be incomplete
 //   8C     CHSEL                 RW 4:0 channel for CHINFO and DIV
-//   90     CHINFO                R  15:0 B, 16 calibration available for this channel
+//   90     CHINFO                R  15:0 array length, 16 automatic calibration
 //   94     DIV                   RW 23:0 divisor minus one for CHSEL
-//   98     CAL                   RW 4:0 channel, 8 START on write, 9 BUSY, 10 DONE
-//   9C     CALBIN                RW 15:0 bin for CAL_COUNT
+//   98     CAL                   RW 4:0 channel, 8 START, 9 BUSY, 10 DONE, 11 DEFAULT, 12 REPLACE
+//   9C     CALBIN                RW 15:0 array index for CAL_LO, CAL_HI and CAL_COUNT
 //   A0     CAL_COUNT             R  Number of calibration edges in the selected bin
+//   A4,A8  CAL_LO, CAL_HI        RW Active value on read, staging on write, Q32 ns
+//   AC–B8  CAL_NAME0..3         R  Calibration name, NUL padded, low byte first
 // UNCERTAIN is zero here. The bounded clock ratio and Gray counters in
 // ts_capture guarantee that the system side can recover each increment.
 // PEROUT: 0 ARM, 1 EN, 2 BUSY, 3 FIRED, 4 LEVEL, 5 IE, 6 PEND (W1C
@@ -95,244 +97,70 @@ module ts #(
     input  logic [6:0]      ref_ok,
     input  logic            ref_valid
 );
-    localparam int MW = (NCH + 3) / 4;        // MISSED words
-    initial assert (NCH >= 1 && NCH <= 32) else $fatal(1, "NCH must be 1 to 32");
-    initial assert (NREF >= 0 && NREF <= 4) else $fatal(1, "NREF must be 0 to 4");
-    localparam logic [NCH-1:0] PRE = NCH'(PRESCALE);
-
-    // System side registers that the fast side reads (declared here, before their first use).
-    logic [NCH-1:0] en_s = '0;            // ENABLE: rising edges
-    logic [NCH-1:0] fall_s = '0;          // FALLING: falling edges
-    logic [DIV_W-1:0] div_s [NCH];        // read by the fast side: written only while disabled
-    initial for (int i = 0; i < NCH; i++) div_s[i] = '0;
-
-    // ---------------------------------------------------------------- fast side
-    initial cnt_f = '0;
-    always_ff @(posedge clk_f) cnt_f <= cnt_f + 64'd1;
-    // A copy of the counter for the hubs (always equal to cnt_f), so that the path into the HPS
-    // starts on registers of its own.
-    logic [63:0] cnt_hub = '0;
-    always_ff @(posedge clk_f) cnt_hub <= cnt_f + 64'd1;
-    assign cnt_out = cnt_hub;
-
-    // Calibration. Keep the switch as one cell per channel: the route AFTER the
-    // switch, including where it branches to the samplers, must be common to
-    // real and calibration edges. The calibration input is data, never a clock.
-    initial assert (BINS >= 1 && BINS <= 65535) else $fatal(1, "BINS must be 1 to 65535");
-    initial assert (FIFO_AW >= 1 && FIFO_AW <= 12);
-    logic [NCH-1:0] cal_mux_s;
-    (* keep = 1 *) logic [NCH-1:0] sample_in;
-    assign sample_data = sample_in;
-    for (genvar i = 0; i < NCH; i++) begin : g_mux
-        assign sample_in[i] = cal_mux_s[i] ? cal_in : tin[i];
-    end
-
-    // ---------------------------------------------------------------- system side
-    logic [1:0]     lock_m;
-    // From the clock controller: a toggle (cd_*), and values set before it toggles, at the
-    // latest together with it (*_m1, *_s). The toggle is used after three stages (cd_s), the
-    // values after two: a value and the toggle that changed in the same clock of the
-    // controller may reach their first stages one system clock apart, and the values are
-    // still in place when the toggle is seen. The resync is done when cd_s changes, and a
-    // switch shows as under way until the clock after it (cd_d), so no new snapshot or
-    // event handshake can start in the clock the resync overwrites.
-    logic           cd_m1 = 1'b0, cd_m2 = 1'b0, cd_s = 1'b0, cd_d = 1'b0;
-    logic [2:0]     cur_m1 = '0, cur_s = '0;
-    logic           fail_m1 = 1'b0, fail_s = 1'b0;
-    logic [6:0]     rok_m1 = '0, rok_s = '0;
-    logic [1:0]     cst_m1 = '0, cst_s = '0;  // {ref_valid, clk_lost}
-    logic [2:0]     cur_l = '0;           // the reference and failure of the last switch to end
-    logic           fail_l = 1'b0;
-    always_ff @(posedge clk_s) begin
-        lock_m <= {lock_m[0], pll_locked};
-        cd_m1 <= clk_done; cd_m2 <= cd_m1; cd_s <= cd_m2; cd_d <= cd_s;
-        cur_m1 <= clk_cur;   cur_s <= cur_m1;
-        fail_m1 <= clk_fail; fail_s <= fail_m1;
-        rok_m1 <= ref_ok;    rok_s <= rok_m1;
-        cst_m1 <= {ref_valid, clk_lost}; cst_s <= cst_m1;
-    end
-
-    logic [2:0]  clksel = '0;
-    logic        creq = 1'b0;             // never reset: in step with the controller's done
-    // A reset cannot retract a toggle already crossing to tsclk. Finish
-    // that request first and keep SWITCHING set through the return to 0.
-    logic restore = 0;
-    wire outstanding = creq != cd_d;
-    wire clk_busy = restore || outstanding;   // until after the resync (cd_d != cd_s)
-    wire         resync = (cd_d != cd_s);
-    assign clk_sel = clksel;
-    assign clk_req = creq;
-    logic [31:0] rdata;
-    logic        irq_en;
-
+    localparam logic [5:0] R_ENABLE = 6'h06, R_EVT = 6'h0a, R_CLKSEL = 6'h0d,
+        R_FALLING = 6'h0f, R_CHSEL = 6'h23, R_CAL = 6'h26, R_CAL_COUNT = 6'h28,
+        R_CAL_LO = 6'h29, R_CAL_HI = 6'h2a, R_CAL_NAME0 = 6'h2b, R_CAL_NAME1 = 6'h2c,
+        R_CAL_NAME2 = 6'h2d, R_CAL_NAME3 = 6'h2e;
     wire [5:0] reg_i = avs_address[7:2];
-    localparam logic [5:0] R_ID = 6'h00, R_INFO = 6'h01, R_FREQ = 6'h02, R_STATUS = 6'h03,
-        R_CTRL = 6'h04, R_CLEAR = 6'h05, R_ENABLE = 6'h06, R_INTERNAL = 6'h07,
-        R_NOW_LO = 6'h08, R_NOW_HI = 6'h09, R_EVT = 6'h0a, R_EVT_LO = 6'h0b, R_EVT_HI = 6'h0c,
-        R_CLKSEL = 6'h0d, R_REFOK = 6'h0e, R_FALLING = 6'h0f,
-        R_MISSED = 6'h10,                 // R_MISSED + k, k < 8
-        R_REFINFO = 6'h18, R_REFFREQ = 6'h19, R_DIVMASK = 6'h1a,
-        R_PEROUT = 6'h1b, R_PT_LO = 6'h1c, R_PT_HI = 6'h1d, R_PW_LO = 6'h1e, R_PW_HI = 6'h1f,
-        R_VERSION = 6'h20, R_IDLE = 6'h21, R_UNCERTAIN = 6'h22, R_CHSEL = 6'h23,
-        R_CHINFO = 6'h24, R_DIV = 6'h25, R_CAL = 6'h26, R_CALBIN = 6'h27, R_CAL_COUNT = 6'h28;
-    wire rd_now = avs_read && reg_i == R_NOW_LO;
-    wire rd_evt = avs_read && reg_i == R_EVT;
-    wire clear  = avs_write && reg_i == R_CLEAR && avs_byteenable[0] && avs_writedata[0];
-
-    // Honour byte strobes on mask and data registers.
-    logic [31:0] en_mask;
-    always_comb for (int b = 0; b < 4; b++) en_mask[8*b +: 8] = {8{avs_byteenable[b]}};
-
-    logic [NCH-1:0] edg_f, req_s, ack_s, idle, cal_mask;
-    logic [3:0] miss [NCH];
-    logic [4:0] chsel;
+    logic [NCH-1:0] idle;
+    logic [4:0] chsel, channel;
     logic [15:0] calbin;
-    logic reset_seen = 1, lost = 0, was_locked = 0, was_lost = 0;
-    wire lost_now = !clk_busy && ((was_locked && !lock_m[1]) || (cst_s[0] && !was_lost));
-    logic [64+BIN_W-1:0] ts_f [NCH];
-    logic [7:0] missed [NCH];
-    logic [FIFO_AW:0] level;
-    logic empty, now_bad, pending, cal_busy, cal_done;
-    logic [31:0] evt, now_lo, now_hi, pout_status;
-    logic [63:0] evt_ts, pt_s, pw_s;
-    logic [4:0] cal_ch;
+    logic [31:0] evt, raw_data;
     logic [18:0] cal_count [BINS];
+    logic ready, cal_busy, cal_done, busy, done, accept;
+    wire [2:0] command = avs_write && reg_i == R_CAL && &avs_byteenable[1:0] ?
+        {avs_writedata[12:11], avs_writedata[8]} : 0;
+    wire [4:0] requested = avs_writedata[4:0];
+    wire [NCH-1:0] selected = NCH'(1) << requested;
 
-    ts_capture #(.NCH(NCH), .BIN_W(BIN_W), .DIV_W(DIV_W), .PRE(PRE)) u_capture (
-        .clk_f, .clk_s, .rst_s_n, .en_s, .fall_s, .ack_s, .hit, .falling, .div_s,
-        .tick, .bin, .ts_f, .edg_f, .req_s, .idle, .miss);
+    // The reservation outlives the oscillator burst. Preserve the other
+    // channels' writes during both the burst and calculation.
+    wire mask_write = busy && (reg_i == R_ENABLE || reg_i == R_FALLING);
+    wire [31:0] raw_write_data = mask_write ? avs_writedata & ~(32'd1 << channel) : avs_writedata;
+    wire raw_write = avs_write && !(busy && reg_i == R_CLKSEL) &&
+        (reg_i != R_CAL || (accept && command == 1));
 
-    ts_fifo #(.NCH(NCH), .BIN_W(BIN_W), .FIFO_AW(FIFO_AW)) u_fifo (
-        .clk_s, .rst_s_n, .clear, .clk_busy, .resync, .rd_evt,
-        .req_s, .edg_f, .miss, .ts_f, .ack_s, .missed, .level, .empty, .evt, .evt_ts);
+    ts_raw #(.NCH(NCH), .FIFO_AW(FIFO_AW), .FREQ_HZ(FREQ_HZ), .INTERNAL(INTERNAL), .BINS(BINS), .NREF(NREF), .REF_INFO(REF_INFO),
+             .REF_HZ(REF_HZ), .PRESCALE(PRESCALE), .DIV_W(DIV_W), .NOW_TO(NOW_TO), .HAS_PEROUT(HAS_PEROUT)) u_raw (
+        .avs_write(raw_write), .avs_writedata(raw_write_data), .avs_readdata(raw_data), .*);
 
-    ts_snapshot #(.NOW_TO(NOW_TO)) u_snapshot (
-        .clk_s, .clk_f, .rst_s_n, .clk_busy, .clear, .rd_now,
-        .tick(cnt_f), .avs_waitrequest, .now_bad, .now_lo, .now_hi);
+    logic [63:0] value;
+    logic [15:0] fraction;
+    ts_centers #(.NCH(NCH), .BINS(BINS), .FREQ_HZ(FREQ_HZ)) u_centers (
+        .clk_s, .rst_s_n, .ready, .command, .requested, .idle(|(selected & idle)),
+        .counting(cal_busy), .measured(cal_done), .counts(cal_count),
+        .select_ch(avs_write && reg_i == R_CHSEL && avs_byteenable[0]),
+        .wr_lo(avs_write && reg_i == R_CAL_LO && &avs_byteenable),
+        .wr_hi(avs_write && reg_i == R_CAL_HI && &avs_byteenable),
+        .data(avs_writedata), .chsel, .calbin,
+        .pop(reg_i == R_EVT), .event_ch(evt[20:16]), .event_bin(evt[BIN_W-1:0]),
+        .value, .fraction, .busy, .done, .accept, .channel);
 
-    ts_cal #(.NCH(NCH), .BINS(BINS)) u_cal (
-        .clk_s, .clk_f, .rst_s_n, .clk_busy, .locked(lock_m[1]),
-        .start(avs_write && reg_i == R_CAL && &avs_byteenable[1:0] && avs_writedata[8]),
-        .cal_wch(avs_writedata[4:0]), .idle, .hit, .falling, .bin,
-        .cal_mux_s, .cal_mask, .cal_run_s(cal_run), .cal_busy, .cal_done, .cal_ch, .cal_count);
-
-    ts_perout #(.HAS_PEROUT(HAS_PEROUT)) u_perout (
-        .clk_s, .clk_f, .rst_s_n, .pll_locked, .locked(lock_m[1]), .clk_busy,
-        .wr_ctrl(avs_write && reg_i == R_PEROUT && avs_byteenable[0]),
-        .wr_pt_lo(avs_write && reg_i == R_PT_LO), .wr_pt_hi(avs_write && reg_i == R_PT_HI),
-        .wr_pw_lo(avs_write && reg_i == R_PW_LO), .wr_pw_hi(avs_write && reg_i == R_PW_HI),
-        .avs_writedata, .en_mask, .pt_s, .pw_s, .status(pout_status), .pending, .pout);
-
+    // RAM reads and raw_data sample the same pre-edge state. The AXI
+    // adapter holds the complete response through any backpressure.
+    logic [5:0] reply;
+    logic [31:0] status;
+    logic described, histogram;
     always_ff @(posedge clk_s) begin
-        avs_readdatavalid <= avs_read && !avs_waitrequest;
-        avs_readdata      <= rdata;
-
-        // A counter clock switch: asked for by a write to CLKSEL. When it is over the fast
-        // side has been stopped and started again: take whatever it now holds as taken.
-        if (!rst_s_n) begin
-            restore <= NREF > 0 && (outstanding || clksel != 0 || fail_l || cur_l != 0);
-        end else if (restore && !outstanding) begin
-            restore <= 0;
-            clksel <= 0;
-            creq <= ~creq;
-        end else if (avs_write && reg_i == R_CLKSEL && avs_byteenable[0] && NREF > 0 && !clk_busy
-            && !cal_busy && !pout_status[1] && !(|en_s) && !(|fall_s)
-            && (!lock_m[1] || &idle) && avs_writedata[2:0] <= 3'(NREF)) begin
-            clksel <= avs_writedata[2:0];
-            creq   <= ~creq;
-        end
-        if (resync) begin
-            cur_l  <= cur_s;
-            fail_l <= fail_s;
-        end
-
-        was_locked <= lock_m[1];
-        was_lost <= cst_s[0];
-        if (clear) begin
-            reset_seen <= 0;
-            lost <= 0;
-        end
-        if (lost_now) lost <= 1;
-        if (!rst_s_n) begin
-            reset_seen <= 1;
-            lost <= 0;
-            chsel <= '0;
-            calbin <= '0;
-            en_s <= '0;
-            fall_s <= '0;
-            irq_en <= 1'b0;
-            irq <= 1'b0;
-            avs_readdatavalid <= 1'b0;
-            for (int i = 0; i < NCH; i++) div_s[i] <= '0;
-        end else begin
-            if (avs_write && reg_i == R_CHSEL && avs_byteenable[0])
-                chsel <= avs_writedata[4:0];
-            if (avs_write && reg_i == R_CALBIN)
-                calbin <= (calbin & ~en_mask[15:0]) | (avs_writedata[15:0] & en_mask[15:0]);
-            if (avs_write && reg_i == R_CTRL && avs_byteenable[0])
-                irq_en <= avs_writedata[0];
-            if (avs_write && reg_i == R_ENABLE)
-                en_s <= NCH'((32'(en_s) & ~en_mask) | (avs_writedata & en_mask)) & ~cal_mask;
-            if (avs_write && reg_i == R_FALLING)
-                fall_s <= NCH'((32'(fall_s) & ~en_mask) | (avs_writedata & en_mask)) & ~cal_mask;
-            for (int i = 0; i < NCH; i++)
-                if (PRE[i] && idle[i] && avs_write && reg_i == R_DIV && chsel == 5'(i))
-                    div_s[i] <= DIV_W'((32'(div_s[i]) & ~en_mask) | (avs_writedata & en_mask));
-            irq <= irq_en && (!empty || pending);
-        end
-    end
-
-    // Read data, registered with avs_readdatavalid one clock after the read is accepted.
-    logic [31:0] missed_w [MW];
-    always_comb begin
-        for (int k = 0; k < MW; k++) begin
-            missed_w[k] = '0;
-            for (int j = 0; j < 4; j++)
-                if (4 * k + j < NCH) missed_w[k][8*j +: 8] = missed[4 * k + j];
-        end
+        reply <= reg_i;
+        described <= 32'(chsel) < NCH;
+        status <= {21'd0, done, busy, 4'd0, channel};
+        if (accept) histogram <= command == 1;
+        if (!rst_s_n) histogram <= 0;
     end
     always_comb begin
-        rdata = 32'd0;
-        case (reg_i)
-            R_ID:       rdata = 32'h4D43_5431;
-            R_INFO:     rdata = {9'd0, 1'b1, HAS_PEROUT, 1'b1, 4'(NREF), 8'(FIFO_AW), 8'(NCH)};
-            R_FREQ:     rdata = 32'(FREQ_HZ);
-            R_STATUS:   rdata = {3'd0, 13'(level), 6'd0, reset_seen, NREF == 0 || cst_s[1],
-                                 now_bad, cur_l, lost || lost_now, fail_l, clk_busy, lock_m[1]};
-            R_CLKSEL:   rdata = {29'd0, clksel};
-            R_REFOK:    rdata = 32'(rok_s) & 32'((64'd1 << NREF) - 1);
-            R_REFINFO:  rdata = REF_INFO;
-            R_REFFREQ:  rdata = (NREF > 0) ? 32'(REF_HZ) : 32'd0;
-            R_DIVMASK:  rdata = 32'(PRE);
-            R_PEROUT:   rdata = pout_status;
-            R_PT_LO:    rdata = pt_s[31:0];
-            R_PT_HI:    rdata = pt_s[63:32];
-            R_PW_LO:    rdata = pw_s[31:0];
-            R_PW_HI:    rdata = pw_s[63:32];
-            R_VERSION:  rdata = 32'd1;
-            R_IDLE:     rdata = 32'(idle);
-            R_UNCERTAIN:rdata = '0;
-            R_CHSEL:    rdata = 32'(chsel);
-            R_CHINFO:   if (32'(chsel) < NCH) rdata = {15'd0, 1'b1, 16'(BINS)};
-            R_DIV:      for (int i = 0; i < NCH; i++)
-                            if (PRE[i] && chsel == 5'(i)) rdata = 32'(div_s[i]);
-            R_CALBIN:   rdata = 32'(calbin);
-            R_CAL_COUNT: for (int k = 0; k < BINS; k++)
-                            if (cal_done && calbin == 16'(k)) rdata = 32'(cal_count[k]);
-            R_CAL:      rdata = {21'd0, cal_done, cal_busy, 4'd0, cal_ch};
-            R_CTRL:     rdata = {31'd0, irq_en};
-            R_ENABLE:   rdata = 32'(en_s);
-            R_FALLING:  rdata = 32'(fall_s);
-            R_INTERNAL: rdata = INTERNAL & 32'((64'd1 << NCH) - 1);
-            R_NOW_LO:   rdata = now_lo;
-            R_NOW_HI:   rdata = now_hi;
-            R_EVT:      rdata = evt;
-            R_EVT_LO:   rdata = evt_ts[31:0];
-            R_EVT_HI:   rdata = evt_ts[63:32];
-            default: begin
-                for (int k = 0; k < MW; k++)
-                    if (reg_i == R_MISSED + 6'(k)) rdata = missed_w[k];
-            end
+        avs_readdata = raw_data;
+        case (reply)
+            R_EVT: if (raw_data[31]) avs_readdata[15:0] = fraction;
+            R_CAL: avs_readdata = status;
+            R_CAL_COUNT: if (!histogram || !status[10]) avs_readdata = 0;
+            R_CAL_LO: avs_readdata = value[31:0];
+            R_CAL_HI: avs_readdata = value[63:32];
+            R_CAL_NAME0: avs_readdata = described ? 32'h5f6e6962 : 0; // bin_
+            R_CAL_NAME1: avs_readdata = described ? 32'h746e6563 : 0; // cent
+            R_CAL_NAME2: avs_readdata = described ? 32'h00737265 : 0; // ers
+            R_CAL_NAME3: avs_readdata = 0;
+            default: ;
         endcase
     end
 endmodule

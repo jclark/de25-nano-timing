@@ -10,11 +10,12 @@ flowchart LR
   pll --> c["64-bit counter"]
   ring["Gated ring oscillator"] -->|During bin calibration| s
   s --> bins["Bin counts"]
-  bins --> r
+  bins --> lookup["Active calibration table<br/>100 MHz"]
   s --> t["Per-channel<br/>timestamp"]
   c --> t
   t --> f["64-entry<br/>FIFO"]
-  f --> r["Registers<br/>and IRQ"]
+  f --> lookup
+  lookup --> r["Registers<br/>and IRQ"]
   r --> d(["Linux driver<br/>ptp_jclark_mctc"])
   c --> h["SoC timestamp hub<br/>(SMTG)"]
   h --> d
@@ -34,7 +35,7 @@ The Linux driver turns this into a PTP hardware clock.
 The clock's time is kept in software as a counter value, the time at that counter value, and a rate.
 Setting or adjusting the clock changes only those three numbers and nothing in the FPGA, so timestamps from all channels always come from one undisturbed counter.
 
-The [0.1 register specification](interface.md) defines the hardware/software interface.
+The [0.2 register specification](interface.md) defines the hardware/software interface.
 [`ts.sv`](fpga/src/ts.sv) supplies the counter and switched inputs to
 [`ts_multiphase`](fpga/src/ts_multiphase.sv). The [sampler interface](sampler.md)
 returns a hit, direction, tick and bin per channel to capture and calibration.
@@ -44,7 +45,8 @@ returns a hit, direction, tick and bin per channel to capture and calibration.
 One tick is one cycle of the 400 MHz counter, or 2.5 ns.
 Six clocks spaced 30 degrees apart sample each input on both edges.
 This gives twelve samples per tick, nominally 208⅓ ps apart.
-An event contains a 64-bit tick and a bin numbered 0 to 11.
+Inside the FPGA, an event contains a 64-bit tick and a bin numbered 0 to 11.
+Reading the event replaces the bin with a calibrated fraction in units of 2⁻¹⁶ tick.
 `NOW`, the timestamp hub, output targets and widths all use whole ticks.
 
 The sampler [aligns the samples](NOTES.md#moving-the-samples-to-the-counter-clock)
@@ -96,14 +98,13 @@ A difference in that delay between two inputs contributes to **skew**.
 
 ### Bin calibration
 
-The driver uses one table per channel to correct for unequal bin widths.
-The table in `bin_centers/channelN` gives the centre of each bin in decimal nanoseconds from the start of the 2.5 ns period.
-Once the counter clock has locked, the driver measures each channel in turn before registering the PTP clock.
-If a burst fails, the driver warns and keeps the centres of equal bins (`2.5 × (k + ½) / B` ns for bin k of B) for that channel.
-Loss of the counter clock still prevents registration.
-After that first pass the driver measures a channel only on request.
-The driver discovers the bin count and calibration capability separately on each channel.
-It uses equal nominal bins on a channel without calibration. A user can supply a table while the channel is disabled.
+The FPGA uses one table per channel to correct for unequal bin widths.
+The table in `channelN/bin_centers` gives the centre of each bin in decimal nanoseconds from the start of the 2.5 ns period.
+The driver discovers each array's name, length and support for automatic calibration.
+Once the counter clock has locked, the driver requests defaults and then automatic calibration for each channel before registering the PTP clock.
+If a burst fails, the driver warns and the FPGA keeps equal bins (`2.5 × (k + ½) / B` ns for bin k of B).
+Loss of the counter clock prevents registration.
+After that first pass the driver requests calibration only on demand.
 
 [Requesting bin calibration](install.md#bin-calibration) switches a gated ring oscillator onto the selected channel just before its input branches to the samplers.
 Only a disabled channel can be selected.
@@ -115,17 +116,26 @@ The edges of the oscillator drift through the phases of the counter clock.
 Assuming that they sample all phases uniformly, the number of rising edges in each bin is proportional to its width (code density).
 The FPGA counts them for 65536 system clocks (655.36 µs), before the channel divider, without using the event FIFO.
 It allows time for the samplers to settle at each change of input and stops the oscillator even if the counter clock stops.
-The driver rejects a failed burst or fewer than 4096 edges in total.
+The FPGA rejects a failed burst or a total outside 4096–524287 edges.
 A failure leaves the old table in place.
 If calibration times out while the hardware is still busy, enabling that channel returns `-EBUSY` until the hardware releases it.
 For a bin containing `n` of `N` edges, with `s` edges in all preceding bins, its centre is `2.5 × (s + n/2) / N` ns.
 An empty bin has zero measured width, so its centre is the boundary after the preceding bins.
 Consecutive empty bins share that boundary. If a centre rounds to the end of the tick,
-the driver uses the last representable value inside it, 2.5 ns minus 2⁻³² ns.
-The driver stores the result as a signed 64-bit integer in units of 2⁻³² ns. Ten decimal places suffice to recover every stored value on writeback.
+the FPGA uses the last representable value inside it, 2.5 ns minus 2⁻³² ns.
+Readback preserves these Q32 positions. Ten decimal places suffice to recover every value on writeback.
 
-For both rising and falling events the driver replaces the nominal position within the period with this centre.
-It applies the clock's current rate to the whole interval, including the fraction, then rounds to the nearest nanosecond for Linux PTP.
+On the 100 MHz system clock, [the table unit](fpga/src/ts_centers.sv)
+calculates the positions and their unsigned Q16 fractions with a shared
+divider. It writes a private bank, then switches the channel to that bank
+in one cycle. Reset and DEFAULT select the equal positions in ROM.
+Reading EVT looks up the raw FIFO head in the bank active just before
+the read, even for an observation pending when capture stopped. A table
+switch on that edge affects the next read. The lookup rounds the
+fraction to nearest, ties up, saturating at 65535 to keep the original tick.
+
+The driver applies the clock's current rate to the tick and fraction, subtracts the scaled skew, then rounds to the nearest nanosecond for Linux PTP.
+
 A tie rounds to the later nanosecond. With the [fractional PTP patch](install.md#reading-timestamps),
 `PTP_TIMESTAMP_FRAC` gives a signed correction in units of 2⁻³² ns to add to that same rounded value.
 The driver preserves the fractional part of the anchor when changing the rate.
@@ -149,8 +159,10 @@ they give only a rough idea of the skew between two inputs. They also exclude ex
 circuitry, board traces and cables. An accurate correction has to be measured.
 
 The driver [accepts a skew per channel](install.md#input-skew), initially zero.
-It subtracts the skew from the bin centre for both edge directions before
-scaling by the PHC rate. The signed offset can extend beyond either end of
+For both edge directions it adds the fraction times the current tick period
+divided by 65536 and subtracts the skew scaled by the current period
+divided by the nominal period. It rounds each signed contribution down
+in units of 2⁻³² ns. The signed offset can extend beyond either end of
 the tick. Only the final timestamp is rounded to whole nanoseconds.
 To find it, [measure the relative delays](plan/skew-calibration.md#measuring-skew)
 using an edge common to the inputs.
@@ -227,7 +239,7 @@ Offsets below are hexadecimal bytes. The [interface specification](interface.md)
 | 1C | INTERNAL | R | Mask of channels internal to the device |
 | 20 | NOW_LO | R | Take snapshot, return low word |
 | 24 | NOW_HI | R | High word of that snapshot |
-| 28 | EVT | R | 31 valid, 30 falling, 23:16 channel, 15:0 bin |
+| 28 | EVT | R | 31 valid, 30 falling, 23:16 channel, 15:0 unsigned Q16 fraction of tick |
 | 2C | EVT_LO | R | Low word of popped tick |
 | 30 | EVT_HI | R | High word of popped tick |
 | 34 | CLKSEL | RW | 2:0 requested reference |
@@ -240,15 +252,17 @@ Offsets below are hexadecimal bytes. The [interface specification](interface.md)
 | 6C | PEROUT | RW | Output control and status |
 | 70, 74 | TARGET_LO, TARGET_HI | RW | Output target, low word first |
 | 78, 7C | WIDTH_LO, WIDTH_HI | RW | Pulse width, low word first |
-| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000001 |
+| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000002 |
 | 84 | IDLE | R | Mask of channels acknowledged disabled |
 | 88 | UNCERTAIN | R | Mask of channels whose missed counts may be incomplete |
-| 8C | CHSEL | RW | 4:0 channel for CHINFO and DIV |
-| 90 | CHINFO | R | 15:0 B, 16 calibration available for this channel |
+| 8C | CHSEL | RW | 4:0 channel for CHINFO, DIV and calibration array |
+| 90 | CHINFO | R | 15:0 array length, 16 automatic calibration |
 | 94 | DIV | RW | 23:0 divisor minus one for CHSEL |
-| 98 | CAL | RW | 4:0 channel, 8 START on write, 9 BUSY, 10 DONE |
-| 9C | CALBIN | RW | 15:0 bin for CAL_COUNT |
+| 98 | CAL | RW | 4:0 channel, 8 START, 9 BUSY, 10 DONE, 11 DEFAULT, 12 REPLACE |
+| 9C | CALBIN | RW | 15:0 array index for CAL_LO, CAL_HI and CAL_COUNT |
 | A0 | CAL_COUNT | R | Number of calibration edges in the selected bin |
+| A4, A8 | CAL_LO, CAL_HI | RW | Active value on read, staging on write, Q32 ns |
+| AC–B8 | CAL_NAME0..3 | R | Calibration name, NUL padded, low byte first |
 
 On this board `INFO` describes 21 channels, a 64-entry FIFO and four external references.
 All channels support falling edges and twelve-bin calibration. Channel 20 is internal.
@@ -362,8 +376,8 @@ The hub's own fixed delay between its two captures (at most a few counts) has no
 The driver has no programmable pins: the channel number in an `extts` request is the MCTC channel, and periodic output 0 is JP2 pin 6.
 
 It reads the channel count, internal channel mask and tick frequency from `INFO`, `INTERNAL` and `FREQ`.
-It requires a 256-byte mapping, ID `MCT1` and interface version exactly 0.1.
-The driver supports counter rates from 1 MHz through 1 GHz and 1 through 128 bins per channel.
+It requires a 256-byte mapping, ID `MCT1` and interface version exactly 0.2.
+The driver supports counter rates from 1 MHz through 1 GHz and up to 128 signed Q32 values per channel.
 These limits bound the Q32 arithmetic and keep each sysfs table within a page.
 
 Before registering the PTP clock, the driver waits for the initial 10 MHz presence measurement to finish and selects the counter reference according to the `clock` module parameter.

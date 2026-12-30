@@ -56,7 +56,7 @@ def expr(cell, wire):
     if op in cmp:
         n = max(size, len(ports['B']))
         return bit(f"decide ({arg('A', n)} {cmp[op]} {arg('B', n)})")
-    binary = {'or': '|||', 'and': '&&&', 'xor': '^^^', 'add': '+', 'sub': '-'}
+    binary = {'or': '|||', 'and': '&&&', 'xor': '^^^', 'add': '+', 'sub': '-', 'mul': '*'}
     if op in binary:
         return f"{arg('A', width)} {binary[op]} {arg('B', width)}"
     raise ValueError(f'unsupported cell {op}')
@@ -202,7 +202,7 @@ class Netlist:
         else:
             bits = self.module['netnames'][name]['bits']
             # Split the large read mux into four disjoint proof obligations.
-            if name == 'avs_readdata' and byte is None:
+            if name in ('avs_readdata', 'u_raw.avs_readdata') and byte is None:
                 if len(bits) != 32:
                     raise ValueError('expected a 32-bit bus')
                 return '\n'.join(self.proof(name, spec, unfold, byte=j) for j in range(4))
@@ -215,16 +215,19 @@ class Netlist:
             spec = bit(spec)
         title = ('out_' if output else 'next_') + name.replace('.', '_').replace('[', '_').replace(']', '')
         cut = ''
-        if 'avs_address' in self.module['ports'] and not output:
+        if ('avs_address' in self.module['ports'] or 'event_bin' in self.module['ports']) and not output:
             steps = 'step'
             if 'System.step' in unfold:
-                cut = '  cases active : i.active <;>\n'
-                steps += ', command, active, System.step, Fabric.step, Ring.step'
+                subject = '(rawIn s i).active' if 'Engine.step' in unfold else 'i.active'
+                cut = f'  cases active : {subject} <;>\n'
+                steps += ', active, System.step, Fabric.step, Ring.step'
+                steps += ', Integrated.step, Integrated.command' if 'Engine.step' in unfold else ', command'
             cut += ('  cases edge : e.sys <;> simp only [edge, Bool.false_eq_true, '
                    f'ite_false, ite_true, {steps}]\n')
+        target = ' at active ⊢' if cut and 'Engine.step' in unfold else ''
         return '\n'.join([f'theorem {title} (s : {self.state_type}) (e : {self.edge_type}) (i : Input) :',
                           *self.lines, f'  {actual} = {spec} := by',
                           f'{cut}  all_goals simp (config := {{{self.simp_config}, maxSteps := 2000000}}) '
-                          f'(disch := decide) only [{unfold}, apply_ite Sync.first, apply_ite Sync.last]',
+                          f'(disch := decide) only [{unfold}, apply_ite Sync.first, apply_ite Sync.last]{target}',
                           f'  all_goals simp (config := {{{self.simp_config}}}) only [← Bool.cond_eq_ite]',
                           '  all_goals bv_decide\n'])

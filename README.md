@@ -36,7 +36,8 @@ A jumper wire from the periodic output to an input is enough to see timestamps.
 ## Accuracy
 
 The nominal resolution of about 208 ps comes from sampling each input twelve times in every 2.5 ns counter period.
-The sampling intervals are not exactly equal, so the driver measures them on each channel when it loads and corrects for the differences.
+The intervals vary in width. When the driver loads, the FPGA measures them on each channel and uses the measured centres to timestamp edges.
+You can [save, restore and repeat the calibration](install.md#bin-calibration) for each channel.
 
 Signals also take different times to reach the counter from different pins.
 The difference between two inputs can be several nanoseconds, depending on the FPGA routing.

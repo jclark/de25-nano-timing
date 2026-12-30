@@ -133,7 +133,7 @@ def State.bank (s : State) (d : Device) (k : Nat) : Word :=
 def data (d : Device) (s : State) (o : Nat) (other : Word) : Word :=
   match o with
   | ID => 0x4d435431
-  | VERSION => 1
+  | VERSION => 2
   | INFO => d.info
   | FREQ => d.freq
   | STATUS => s.status
@@ -220,7 +220,7 @@ theorem read_frame (d : Device) (s : State) (o : Nat) (r : Response)
 theorem write_frame (d : Device) (s : State) (o : Nat) (w : Word)
     (h : o ∉ controls) : (write d s o w).2 = s := by simp [write, h]
 
-theorem writable : ((layout.filter fun r => decide (r.access ≠ .ro)).map Register.offset) =
+theorem writable : ((rawLayout.filter fun r => decide (r.access ≠ .ro)).map Register.offset) =
     controls := by decide
 
 /-- Unspecified read data may differ at each access. These offsets

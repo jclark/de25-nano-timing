@@ -1,7 +1,7 @@
 import TsSpec.Results
 
-/-! Events index a table published as one unit. A reader protected
-by the same lock never sees a partial update. -/
+/-! Events index a table published as one unit. A pop uses the
+active bank, even if the observation was queued before replacement. -/
 namespace TsSpec.Driver
 open Bus
 
@@ -18,7 +18,7 @@ theorem Tables.write (v : Tables d period m) (xs : List Nat) (ok : TableOK d k p
 theorem Tables.read (v : Tables d period m) (e : Event.Event) (valid : d.valid e)
     (fits : period ≤ 2^64) :
     ∃ ch : Fin 32, ∃ x : Nat, ch.val = e.header.channel ∧
-      Lock.Field.load m (.center ch e.header.bin) = some (BitVec.ofNat 64 x) ∧
+      (CalPort.event m.port period e).phase = BitVec.ofNat 16 (Timestamp.encode period x) ∧
       x < period ∧ centers m ch.val e.header.bin = x ∧
       (BitVec.ofNat 64 x).toNat = x := by
   obtain ⟨bound,bin⟩ := valid
@@ -28,7 +28,7 @@ theorem Tables.read (v : Tables d period m) (e : Event.Event) (valid : d.valid e
   let xs := m.tables e.header.channel
   have small := range xs[e.header.bin] (List.getElem_mem _)
   refine ⟨⟨_,Nat.lt_of_lt_of_le bound d.channelsOK.2⟩,xs[e.header.bin],rfl,?_,small,?_,?_⟩
-  · simp [Lock.Field.load,idx,xs]; rfl
+  · simp [CalPort.event, Shared.port, Timestamp.pop,idx,xs]
   · simp [centers,idx,xs]
   · exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le small fits)
 
@@ -51,7 +51,7 @@ theorem Call.tables {c} (x : Call d period b c a) (prev : History d period b.hw 
   | beginCal op | reject op _ =>
     intro j valid
     simp only [op.tables]; exact v j valid
-  | manual _ ok _ => exact v.write _ ok
+  | manual _ op _ => exact v.write _ op.publish.1
   | @finish k t n _ _ _ job op =>
     rw [job] at prev
     intro j valid
@@ -69,9 +69,6 @@ theorem Session.tables (h : Session d period p b) (pos : 0 < period) : Tables d 
   | callback prev _ op ih => exact op.tables prev.invariant.history pos ih
   | enableIRQ _ _ _ _ ih | linux _ _ _ _ ih | unregister _ _ _ _ _ ih | outside _ _ ih | halt _ _ _ _ ih => exact ih
 
-def equalBins (period bins : Nat) :=
-  (List.range bins).map fun k => ((2*k+1)*period + bins) / (2*bins)
-
 theorem equal_valid (bins : Nat) (wide : bins < period) :
     let xs := equalBins period bins
     xs.length = bins ∧ xs.Pairwise (· ≤ ·) ∧ ∀ x ∈ xs, x < period := by
@@ -87,9 +84,7 @@ theorem equal_valid (bins : Nat) (wide : bins < period) :
     rw [Nat.mul_comm period]
     omega
 
-def periodQ32 (freq : Word) := (1000000000 * 2^32 + freq.toNat / 2) / freq.toNat
-
-theorem initial_tables {x ch} (ok : Probe.describe x ch = some d) :
+theorem initial_tables {x ch} (ok : Probe.describeBins x ch = some d) :
     let period := periodQ32 x.freq
     128 < period ∧ period < 2^63 ∧
     Tables d period (Probe.initial fun i => equalBins period (d.bins i)) := by

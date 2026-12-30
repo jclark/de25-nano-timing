@@ -39,11 +39,11 @@ and FIFO space. Capture handles those decisions and accounts for misses.
 Calibration counts rising hits using exactly the same tick subdivision.
 
 The core takes one build-time `BINS` for all channels. It uses
-`max(1, ceil(log₂ BINS))` bits internally and zero-extends the bin in EVT.
-The [register interface](interface.md) allows 1 to 65,535 bins and
-different counts per channel. The current driver accepts up to 128.
-The core has one histogram counter per bin, so resource use and timing
-can limit a build well before the field width does.
+`max(1, ceil(log₂ BINS))` bits internally. The shared table unit supports
+1–128 bins and converts the FIFO head to a fraction on an EVT read.
+The [register interface](interface.md) describes the calibration array
+independently for each channel. A different sampler can supply its own
+array name, validation and lookup behind that port.
 
 The [board wiring](fpga/ext/logic.svh) sets `TS_BINS` to twelve.
 The sampler accepts multiples of four, using both edges of half as many clocks.
@@ -97,7 +97,7 @@ sampler leaves their logic and assumptions intact.
 | `arbiter.sby` | Round-robin order and bounded waiting for a continuously pending request on the 21-channel FIFO |
 | `ts10m.sby` | Event handshakes, accounting and divider with arbitrary hits, plus snapshot and switch checks |
 | `cal.sby`, `pout.sby` | Calibration control and periodic output with arbitrary sampler events |
-| `fpga/sim/run-bins.sh` | Register discovery, both edge directions, tick and bin readout, and distinct histogram counts for 1, 5, 8, 12 and 128 bins |
+| `fpga/sim/run-bins.sh` | Register discovery, both edge directions, tick and calibrated fraction readout, table replacement and distinct histogram counts for 1, 5, 8, 12 and 128 bins |
 | Lean `Path.one_round` | Capture to FIFO with arbitrary four-bin hits and enough successful grants |
 | Lean `captured_timestamp` | A selected event with a free slot through arbitration, queuing and a healthy read to a representable calibrated timestamp, given reliable transfer and continued service |
 

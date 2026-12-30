@@ -65,7 +65,7 @@ registers nor the driver: DPLL's label fields would come from the device tree.
 
 ## Open questions
 
-- **Switching while the clock is in use.** [Interface 0.1](../interface.md#initialisation-and-failure)
+- **Switching while the clock is in use.** [Interface 0.2](../interface.md#initialisation-and-failure)
   requires a new time mapping after a switch and forbids switching under
   a running clock user. Decide how to enforce that restriction, or whether
   to expose status alone initially.

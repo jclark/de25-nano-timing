@@ -52,7 +52,7 @@ theorem success : Enable dev cold 0 request initial (result initial) armed .inst
 /-- A genuine START, final busy poll, then reacquisition with a healthy
 status. A software timeout does not cancel the hardware burst. -/
 theorem timeout : Begin dev cold 0 false initial busy (cold.hold 0) .pending ∧
-    pollCal busy dev 0 true = .finish .timeout none ∧
+    pollCal busy dev 0 100 true = .finish .timeout none ∧
     EndCal dev (cold.hold 0) 0 false busy .timeout none busy cold .timeout := by
   have posted := Store.immediate dev initial CAL (startWord 0) (a := CAL) (by decide) (by decide)
   refine ⟨Begin.start (.stop _) rfl (.hit rfl) posted, rfl, ?_⟩
@@ -128,7 +128,7 @@ theorem interleaved (p : PHC) :
   have race : Enable dev (cold.hold 0) 0 request busy busy (cold.hold 0) .busy :=
     .noWrite (.stop _) rfl (by simp)
   have b := Session.callback a (c := .ptp) Nat.zero_lt_one (.extts (by decide) race)
-  have c : Session dev 100 p ⟨busy,cold.hold 0,some ⟨0,false,pollCal busy dev 0 true⟩,p,running⟩ :=
+  have c : Session dev 100 p ⟨busy,cold.hold 0,some ⟨0,false,pollCal busy dev 0 100 true⟩,p,running⟩ :=
     Session.outside b (.poll true)
   rw [timeout.2.1] at c
   have e := Session.callback c (c := .bins) Nat.zero_lt_one
@@ -139,25 +139,21 @@ theorem interleaved (p : PHC) :
 
 def calibrated := commit (cold.hold 0) 0 (some [50])
 
-/-- Completion can precede the poll. A request between CALBIN and
-CAL_COUNT is still refused even though hardware no longer masks ENABLE. -/
+/-- An enable after hardware publication still sees the reservation
+until software finishes its status check. -/
+
 theorem readout (p : PHC) :
     Session dev 100 p ⟨completed,calibrated,none,p,running⟩ ∧ calibrated.tables 0 = [50] := by
   have a := Session.callback (published p) (c := .bins) Nat.zero_lt_one (.beginCal timeout.1)
   have b := Session.outside a (.gap completion)
   have c := Session.outside b (.poll false)
-  change Session dev 100 p ⟨completed,cold.hold 0,some ⟨0,false,pollCal completed dev 0 false⟩,p,running⟩ at c
-  rw [show pollCal completed dev 0 false = .selectBin [] by rfl] at c
-  have post : Store dev completed CALBIN 0 STATUS completed :=
-    Store.immediate dev completed CALBIN 0 (by decide) (by decide)
-  have d := Session.outside c (.selectBin post)
+  change Session dev 100 p ⟨completed,cold.hold 0,some ⟨0,false,pollCal completed dev 0 100 false⟩,p,running⟩ at c
+  rw [show pollCal completed dev 0 100 false = .finish .success (some [50]) by rfl] at c
+
   have race : Enable dev (cold.hold 0) 0 request completed completed (cold.hold 0) .busy :=
     .noWrite (.stop _) rfl (by simp)
-  have e := Session.callback d (c := .ptp) Nat.zero_lt_one (.extts (by decide) race)
-  have f := Session.outside e .readBin
-  change Session dev 100 p
-    ⟨completed,cold.hold 0,some ⟨0,false,collect dev completed 0 100 []⟩,p,running⟩ at f
-  rw [show collect dev completed 0 100 [] = .finish .success (some [50]) by rfl] at f
+  have f := Session.callback c (c := .ptp) Nat.zero_lt_one (.extts (by decide) race)
+
   have op : EndCal dev (cold.hold 0) 0 false completed .success (some [50]) completed
       calibrated .success := .checked rfl rfl rfl
   exact ⟨Session.callback f (c := .bins) Nat.zero_lt_one

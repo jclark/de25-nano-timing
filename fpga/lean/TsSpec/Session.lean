@@ -37,9 +37,11 @@ inductive Call (d : Device) (period : Nat) (b : Boundary) : Client → Boundary 
   | finish {k t n r cs ret} (job : b.job = some ⟨k,false,.finish r cs⟩)
       (op : EndCal d b.ram k false b.hw r cs t n ret) :
       Call d period b .bins {b with hw := t, ram := n, job := none}
-  | manual {k xs} (bound : k < d.channels) (ok : TableOK d k period xs)
+  | skew {k} (allowed : b.ram.canSetSkew d b.hw k) (x : BitVec 64) :
+      Call d period b .bins {b with ram := b.ram.setSkew k x}
+  | manual {k} (bound : k < d.channels) (op : Manual d period b.hw b.ram k)
       (free : (b.ram.reserved ||| b.ram.enabled).getLsbD k = false) :
-      Call d period b .bins {b with ram := {b.ram with tables := fun i => if i = k then xs else b.ram.tables i}}
+      Call d period b .bins {b with ram := {b.ram with tables := fun i => if i = k then op.result.active k else b.ram.tables i}}
   | missed {t} (bank : Nat) (valid : 4*bank < d.channels)
       (active : b.ram.enabled &&& (15#32 <<< (4*bank)) ≠ 0) (g : During d b.hw t) :
       Call d period b .irq {b with hw := t,ram := account d b.hw t b.ram bank}
@@ -81,7 +83,8 @@ theorem Call.project (op : Call d period b c a) (h : History d period b.hw b.ram
     rw [job] at h
     refine ⟨.next h (.finish op),clock,rfl,?_⟩
     cases op <;> rfl
-  | manual b ok free => exact ⟨.next h (.manual b ok free),clock,rfl,rfl⟩
+  | skew a x => exact ⟨.next h (.skew a x),clock,rfl,rfl⟩
+  | manual b op free => exact ⟨.next h (.manual b op.publish.1 free),clock,rfl,rfl⟩
   | missed bank _ _ g => exact ⟨.next h (.missed bank g),clock,rfl,rfl⟩
   | drain x =>
     obtain ⟨_,g,drain⟩ := x

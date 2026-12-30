@@ -146,12 +146,12 @@ def prove(job):
 
 def mutate():
     # Deliberately weaken calibration exclusion on one channel outside replay's device.
-    guard = '(cal & MCTC_CAL_BUSY)'
+    guard = 'if ((mctc->calibrating & BIT(ch)) ||\n\t\t    ((cal & MCTC_CAL_BUSY)'
     code = Path('mctc_main.c').read_text()
     require(code.count(guard) == 1, 'Review BUSY mutation site')
     Path('mutant').mkdir(exist_ok=True)
-    replaced = '(ch != 31 && (cal & MCTC_CAL_BUSY))'
-    Path('mutant/mctc_main.c').write_text(code.replace(guard, replaced))
+    replaced = guard.replace('(cal & MCTC_CAL_BUSY)', '(ch != 31 && (cal & MCTC_CAL_BUSY))')
+    Path('mutant/mctc_main.c').write_text(code.replace(guard, replaced, 1))
 
     # Compare the same mutation with the existing trace checker. Keep its
     # input files and all its generated outputs separate from normal replay.
@@ -163,7 +163,7 @@ def mutate():
     for file in driver.glob('mctc*.[ch]'):
         shutil.copy(file, copy)
     main = copy / 'mctc_main.c'
-    main.write_text(main.read_text().replace(guard, replaced))
+    main.write_text(main.read_text().replace(guard, replaced, 1))
     for file in ('driver.c', 'driver.py'):
         shutil.copy(root / 'fpga/sim' / file, sim)
     for file in ('layout', 'driver.rows'):

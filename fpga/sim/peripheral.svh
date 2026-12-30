@@ -78,7 +78,7 @@ initial begin
     repeat (24) @(negedge clk);
     check(TS, 'h4d435431);
     $display("ID read %0d system clocks", elapsed);
-    check(TS+'h80, 1);
+    check(TS+'h80, 2);
     check(TS+'hfc, 0);
     check(TS+'h0c, 'h201, 'h201);
     put(TS+'h14, 1);
@@ -134,7 +134,7 @@ initial begin
 `endif
     request(TS+'h28, 8'hbe);
     repeat (24) @(negedge clk);
-    reply(8'hbe, 'h80000001, '1);
+    reply(8'hbe, 'h80006000, '1);
     if (irq || pops != 1) $fatal(1, "bad EVT side effect");
     check(TS+'h2c, stamp[31:0]); check(TS+'h30, stamp[63:32]);
     check(TS+'h0c, 1, 'h1fff0281);

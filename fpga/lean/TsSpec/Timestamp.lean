@@ -4,8 +4,9 @@ import TsSpec.Channels
 /-!
 # From a captured sampler event to a fractional PTP event
 
-Times are mathematical integers in units of 2⁻³² ns. The clock mapping
-and bin table are those held under the driver lock at delivery.
+Times are mathematical integers in units of 2⁻³² ns. The FPGA resolves the
+raw FIFO head on the accepted EVT read. The driver holds the clock and skew
+under its lock.
 Software uses one counter epoch.
 -/
 namespace TsSpec.Timestamp
@@ -31,12 +32,46 @@ theorem reanchor (c : Clock) (now tick : Int) :
   simp only [adjust, atTick, Int.sub_mul]
   omega
 
-/-- Effective offset of each bin, its centre minus the channel skew.
-It can be negative or exceed one period. -/
+/-- Round half up and saturate. Even the last empty bin belongs to this tick. -/
+def encode (period center : Nat) :=
+  min ((center * 65536 + period / 2) / period) 65535
+
+structure Edge where
+  channel : Nat
+  falling : Bool
+  tick : BitVec 64
+  phase : BitVec 16
+
 abbrev Table := Nat → Nat → Int
 
-def time (c : Clock) (center : Table) (e : Event) : Int :=
-  atTick c e.tick.toNat + center e.header.channel e.header.bin * c.rate / c.nominal
+def pop (period : Nat) (center : Table) (e : Event) : Edge :=
+  ⟨e.header.channel, e.header.falling, e.tick, BitVec.ofNat 16
+    (encode period (center e.header.channel e.header.bin).toNat)⟩
+
+def Edge.word (e : Edge) :=
+  Registers.pack (some ⟨e.channel,e.falling,e.phase.toNat⟩)
+
+theorem read_edge (e : Edge) (small : e.channel < 32) :
+    Registers.unpack e.word = some ⟨e.channel,e.falling,e.phase.toNat⟩ :=
+  Registers.header _ small e.phase.isLt
+
+theorem rounded (x : Nat) (inside : x < 10737418240) :
+    let q := encode 10737418240 x
+    q ≤ 65535 ∧ q * 163840 ≤ x + 81920 ∧
+    (x ≤ q * 163840 + 81920 ∨ (q = 65535 ∧ x < q * 163840 + 163840)) := by
+  simp only [encode]; omega
+
+theorem tick_boundary :
+    encode 10737418240 0 = 0 ∧ encode 10737418240 81920 = 1 ∧
+    encode 10737418240 10737418239 = 65535 ∧ (0xffffffffffffffff#64 + 1) = 0 := by decide
+
+/-- Keep the two products in Q32. Scale a positive delay upwards before
+subtracting, so the signed correction rounds towards minus infinity. -/
+def fromEdge (c : Clock) (skew : Int) (e : Edge) :=
+  atTick c e.tick.toNat + e.phase.toNat * c.rate / 65536 + (-skew * c.rate) / c.nominal
+
+def time (c : Clock) (center : Table) (e : Event) (skew : Int) : Int :=
+  fromEdge c skew (pop c.nominal.toNat center e)
 
 def whole (t : Int) : Int := (t + 2^31) / 2^32
 
@@ -50,9 +85,10 @@ theorem exact_time (t : Int) :
   simp only [whole, fraction]
   split <;> omega
 
-def timestamp (c : Clock) (center : Table) : Result → Option (Int × Int)
+def timestamp (c : Clock) (center : Table) (r : Result) (skew : Int) : Option (Int × Int) :=
+  match r with
   | .record e =>
-    let t := time c center e
+    let t := time c center e skew
     if t < 0 || whole t > 2^63 - 1 then none else some (whole t, fraction t)
   | _ => none
 
@@ -61,10 +97,10 @@ The mask and reset behaviour are derived from the bus state. -/
 theorem event_timestamp (d : Bus.Device) (s : Bus.State) (e : Event) (valid : d.valid e)
     (rest : List Event) (old : BitVec 64) (tr : Trace)
     (ok : healthy s.status) (stable : interrupted tr = false)
-    (c : Clock) (center : Table)
-    (inRange : 0 ≤ time c center e ∧ whole (time c center e) ≤ 2^63 - 1) :
-    ∃ ns frac, timestamp c center (read d {s with queue := ⟨e :: rest, old⟩} tr).1 =
-      some (ns, frac) ∧ ns * 2^32 + frac = time c center e ∧
+    (c : Clock) (center : Table) (skew : Int)
+    (inRange : 0 ≤ time c center e skew ∧ whole (time c center e skew) ≤ 2^63 - 1) :
+    ∃ ns frac, timestamp c center (read d {s with queue := ⟨e :: rest, old⟩} tr).1 skew =
+      some (ns, frac) ∧ ns * 2^32 + frac = time c center e skew ∧
       -(2^31) ≤ frac ∧ frac < 2^31 := by
   rw [transaction d s e rest old tr valid, stable, ok]
   refine ⟨_, _, ?_, exact_time _⟩
@@ -96,19 +132,19 @@ theorem captured_timestamp (d : Bus.Device) (s : Bus.State)
     (turns : List (Turn d.channels)) (space : d.channels ≤ capacity d.depth s.queue.fifo.length turns)
     (prior : List Arrivals) (reads : d.depth ≤ prior.length + 1)
     (tr : Trace) (ok : healthy s.status) (stable : interrupted tr = false)
-    (c : Clock) (center : Table)
-    (inRange : 0 ≤ time c center e ∧ whole (time c center e) ≤ 2^63 - 1) :
+    (c : Clock) (center : Table) (skew : Int)
+    (inRange : 0 ≤ time c center e skew ∧ whole (time c center e skew) ≤ 2^63 - 1) :
     ∃ k queued ns frac, offer d s cursor pending e turns = some (k, queued) ∧
       1 ≤ k ∧ k ≤ d.channels ∧ 1 ≤ queued.fifo.length ∧ queued.fifo.length ≤ d.depth ∧
-      timestamp c center (readInserted d s queued prior tr).1 = some (ns, frac) ∧
-      ns * 2^32 + frac = time c center e ∧ -(2^31) ≤ frac ∧ frac < 2^31 := by
+      timestamp c center (readInserted d s queued prior tr).1 skew = some (ns, frac) ∧
+      ns * 2^32 + frac = time c center e skew ∧ -(2^31) ≤ frac ∧ frac < 2^31 := by
   simp only [offer, on, ite_true]
   obtain ⟨k, q, accepted, pos, bound, room⟩ := bounded_wait d.depth cursor
     (Bus.machine d s pending) e valid.1 (Bus.sample_enabled _ _ _ on) free turns space
   obtain ⟨tail, latch, head⟩ := at_head q.fifo e [] q.latch prior (by omega)
   refine ⟨k, Event.insert q [e], ?_⟩
   obtain ⟨ns, frac, answer, exactTime⟩ :=
-    event_timestamp d s e valid tail latch tr ok stable c center inRange
+    event_timestamp d s e valid tail latch tr ok stable c center skew inRange
   refine ⟨ns, frac, accepted, pos, bound, by simp [Event.insert],
     by simp [Event.insert]; omega, ?_, exactTime⟩
   simpa only [readInserted, drain_state, Event.insert, List.length_append, List.length_singleton,

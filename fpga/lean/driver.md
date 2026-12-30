@@ -64,16 +64,15 @@ and the architectural timer.
 the CLEAR transaction at probe. A prefix may end with a calibration in
 flight. Linux can publish a clock before the IRQ is ready, admit and
 drain callbacks and unwind resources after a partial probe. A step can
-also be a device transition or part of an unlocked histogram readout.
+also be a device transition or an unlocked CAL poll.
 The two most useful entry points are `Session.safe` and `Session.removed`.
 
 * At reset-free boundaries the cached edge masks agree with the
   implemented bits. Every active channel is free of both software and
   hardware reservations. The cached enabled mask equals the union of
   the two edge masks.
-* A sleeping calibration needs a live mapping and a sysfs user. Its
-  partial histogram agrees with the completed hardware burst while
-  reset remains clear. Shutdown closes the readiness gate and leaves
+* A sleeping calibration needs a live mapping and a sysfs user. A
+  successful automatic result uses the completed hardware histogram. Shutdown closes the readiness gate and leaves
   no running worker.
 * Below the clock registration stage all callback counts are zero,
   there is no sleeping calibration and the enabled mask is zero.
@@ -101,8 +100,8 @@ driver's IRQ service in a session that began at probe.
    released, given the array's empty signal.
 2. The session invariant connects the settled hardware enables to the
    protected software masks. A sample at or after the channel cutoff
-   passes the driver's selection test. The bin indexes a published
-   table and the 64-bit load preserves its value.
+   passes the driver's selection test. The FPGA resolves the bin against the active
+   table and returns a Q16 fraction at the accepted pop.
 3. A healthy `Pass` reads EVT, LO, HI and STATUS for each pop. More
    records may arrive between any two reads. The result locates the
    notification after exactly the older FIFO entries that survive
@@ -118,9 +117,11 @@ service. Other edges can still make progress. `board_delivery` uses
 23 such edges for 21 channels and constructs a service pass for the
 64-entry FIFO when arrivals cease during the drain.
 
-The session uses the published bin centre directly, so this delivery
-theorem assumes zero channel skew. The [C checks](../../kernel/verify/README.md)
-exercise signed corrections before rounding.
+`Shared.tables` represents the active FPGA banks at service boundaries.
+`CalPort.event` produces the resolved edge. Only that edge and the
+signed skew reach `notify` under the current clock mapping.
+`convert.exact` gives the rounded timestamp and signed residual.
+The [C checks](../../kernel/verify/README.md) exercise both kernel layouts.
 
 The guarantee starts at a selected hit with a free slot and ordered
 toggles. Until service the bus is idle or reads STATUS, the background
@@ -142,9 +143,9 @@ The fractional layout also reports 25 units of 2⁻³² ns.
 
 | Operation | Lean result | Boundary |
 |---|---|---|
-| Discovery, reference and initialization | [Discovery](TsSpec/Discovery.lean) checks header, dimensions and calibration flags. [Tables](TsSpec/Tables.lean) derives initial centres from frequency and bin counts. [Setup](TsSpec/Setup.lean) proves switch outcomes and divider readback. | Discovery and clock setup precede the session. At CLEAR acceptance both masks must be off and the CAL channel must fit five bits. A healthy readback starts the session. |
+| Discovery, reference and initialization | [Discovery](TsSpec/Discovery.lean) checks header, dimensions, names and automatic calibration flags. [Tables](TsSpec/Tables.lean) derives initial centres from frequency and bin counts. [Setup](TsSpec/Setup.lean) proves switch outcomes and divider readback. | Discovery and clock setup precede the session. At CLEAR acceptance both masks must be off and the CAL channel must fit five bits. A healthy readback starts the session. |
 | Enable and disable | [Selection](TsSpec/Selection.lean) derives permission from the observed CAL through background steps, the idle poll and NOW. [Results](TsSpec/Results.lean) proves authorization even on a cache hit, the requested hardware bits on success, preservation of other channels and error effects. | Linux supplies a valid channel. The legacy default is rising. STATUS and CAL can observe different states. IDLE timeout leaves the channel off. |
-| Calibration and manual tables | [Reservation](TsSpec/Reservation.lean), [Interleave](TsSpec/Interleave.lean) and [Histogram](TsSpec/Histogram.lean) prove exclusion and preservation across sleeping operations. `History.publish` connects a changed table to that channel's complete histogram and final health check. `Session.tables` and `Tables.read` bound every lookup. | One histogram owner. Arbitrary other requests can intervene between observations. The selector store and readback are grouped. Manual input enters as a validated table. Decimal parsing is separate. |
+| Calibration and manual tables | [Reservation](TsSpec/Reservation.lean), [Interleave](TsSpec/Interleave.lean) and [Histogram](TsSpec/Histogram.lean) prove exclusion and preservation across sleeping operations. `History.publish` connects a changed table to that channel's complete histogram and final health check. `Session.tables` and `Tables.read` bound every lookup. | One command owner. `Manual.publish` projects a successful DEFAULT or REPLACE to its bank change. The logical view models successful service boundaries. A timeout or loss of device access can leave the hardware outcome unknown. `CalPort.decimal_exact` proves the decimal round trip. Host tests check the parser. |
 | IRQ and missed counts | [Service](TsSpec/Service.lean) proves the drain bound, origin of delivered records and timestamp representation. [Interleave](TsSpec/Interleave.lean) updates selected baseline bytes. [Missed](TsSpec/Missed.lean) relates modulo counts to actual losses. | FIFO contents must satisfy the advertised dimensions. Drain models suppression after faults and permits discarded conversions. Exact missed counts need reliable transfer and fewer than 256 increments. Linux event queue delivery is external. |
 | PHC reads and changes | `gettime_ok` checks the tag, delay and time of a successful snapshot. [Adjust](TsSpec/Adjust.lean) proves shifts, rate continuity, settime and mapping stability across service. | Arithmetic uses mathematical Q32 values. Supply valid adjustment inputs, representable times, a positive nominal period and an epoch without tick wrap. |
 | Periodic output, IRQ and worker | [Programming](TsSpec/Programming.lean) derives the target and width at ARM from four posted writes and readbacks. [OutputDriver](TsSpec/OutputDriver.lean) proves disarm, target spacing, late retry and acknowledgement properties. | The session retains the effect on shared state. Scheduling takes the locked conversions as inputs. Physical edges and deadlines depend on the clocked proofs and service latency. |
@@ -168,6 +169,5 @@ enable. `lost_enable` omits the
 hardware BUSY test. The write is flushed and still has no effect. The
 cache then prevents the retry from repairing the hardware state.
 `interleaved` follows the guarded operation through timeout and retry.
-`readout` exercises the opposite order, with an enable between CALBIN
-and CAL_COUNT after BUSY has cleared and before the software releases
-the channel.
+`readout` exercises the opposite order, with an enable after BUSY has
+cleared and before software releases the channel.

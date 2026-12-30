@@ -143,21 +143,21 @@ def synchronizers():
     """First stages in the board configuration, including every bit of each bus."""
     names = set()
     for prefix, nodes in [
-        ('u_ts|', 'cd_m1 fail_m1 lock_m[0]'),
-        ('u_ts|u_capture|', 'ping_m1 pong_m1'),
-        ('u_ts|u_snapshot|', 'snap_m1 snap_ack_m1'),
-        ('u_ts|u_perout|', 'pack_m1 pfr_m1 plv_m1 parm_m1 pen_m1'),
-        ('u_ts|u_cal|', 'cal_ack_m1 cal_gate_m1'),
+        ('u_ts|u_raw|', 'cd_m1 fail_m1 lock_m[0]'),
+        ('u_ts|u_raw|u_capture|', 'ping_m1 pong_m1'),
+        ('u_ts|u_raw|u_snapshot|', 'snap_m1 snap_ack_m1'),
+        ('u_ts|u_raw|u_perout|', 'pack_m1 pfr_m1 plv_m1 parm_m1 pen_m1'),
+        ('u_ts|u_raw|u_cal|', 'cal_ack_m1 cal_gate_m1'),
         ('u_tsclk|', 'rs[0] rq[0] tl[0]'),
     ]:
         names.update(prefix + node for node in nodes.split())
-    for bus, width in [('u_ts|cst_m1', 2), ('u_ts|rok_m1', 4), ('u_ts|cur_m1', 3),
-                       ('u_tsclk|m1', 4), ('u_ts|u_cal|cal_sel_m1', 21)]:
+    for bus, width in [('u_ts|u_raw|cst_m1', 2), ('u_ts|u_raw|rok_m1', 4), ('u_ts|u_raw|cur_m1', 3),
+                       ('u_tsclk|m1', 4), ('u_ts|u_raw|u_cal|cal_sel_m1', 21)]:
         names.update(f'{bus}[{bit}]' for bit in range(width))
     for ch in range(21):
         for signal in ('en', 'fall', 'ack', 'req'):
-            names.add(f'u_ts|u_capture|{signal}_m1[{ch}]')
-        names.update(f'u_ts|u_capture|miss_m1[{ch}][{bit}]' for bit in range(4))
+            names.add(f'u_ts|u_raw|u_capture|{signal}_m1[{ch}]')
+        names.update(f'u_ts|u_raw|u_capture|miss_m1[{ch}][{bit}]' for bit in range(4))
     return names
 
 def settling(report):

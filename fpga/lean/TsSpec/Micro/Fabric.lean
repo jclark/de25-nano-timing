@@ -153,7 +153,7 @@ def data (s : State) (i : Input) : BitVec 32 :=
   bif addr i TARGET_HI then i.target.extractLsb' 32 32 else
   bif addr i WIDTH_LO then i.width.extractLsb' 0 32 else
   bif addr i WIDTH_HI then i.width.extractLsb' 32 32 else
-  bif addr i VERSION then 1 else bif addr i IDLE then i.idle.zeroExtend 32 else
+  bif addr i VERSION then 2 else bif addr i IDLE then i.idle.zeroExtend 32 else
   bif addr i CHSEL then s.ch.zeroExtend 32 else
   bif addr i CHINFO && s.ch.ult 2 then 0x10004 else
   bif addr i DIV then (divisor s).zeroExtend 32 else

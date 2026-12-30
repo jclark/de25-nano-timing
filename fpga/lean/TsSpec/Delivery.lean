@@ -76,7 +76,7 @@ theorem Pass.prefix (pass : Pass d m fuel s t count out) (clean : t.resetSeen = 
     have v := valid first (by simp [head])
     simp only [Event.evt,head] at none
     rw [Registers.header _ (Nat.lt_of_lt_of_le v.1 d.channelsOK.2)
-      (Nat.lt_of_lt_of_le v.2 (d.binsOK _ v.1).2)] at none
+      (Nat.lt_trans v.2 (Nat.lt_succ_of_le (d.binsOK _ v.1).2))] at none
     contradiction
   | @pop n r l h u v a b c out rec good gap rest ih =>
     obtain ⟨xs,head,_⟩ := rec.head good
@@ -151,22 +151,22 @@ theorem selected (agree : Agree d (view a.dev) m.cfg) (good : m.bad = false)
     simpa [Bool.eq_false_iff.mpr pol] using dir
 
 def notice (b : Boundary) (frac : Bool) (e : Event.Event) : Notification :=
-  let q := Timestamp.time b.phc.clock (centers b.ram) e
+  let q := Timestamp.time b.phc.clock (centers b.ram) e (b.ram.skew e.header.channel)
   ⟨e.header.channel,Timestamp.whole q,if frac then Timestamp.fraction q else 0⟩
 
 def InRange (b : Boundary) (e : Event.Event) :=
-  let q := Timestamp.time b.phc.clock (centers b.ram) e
+  let q := Timestamp.time b.phc.clock (centers b.ram) e (b.ram.skew e.header.channel)
   0 ≤ q ∧ Timestamp.whole q ≤ 2^63 - 1
 
 theorem converted {b : Boundary} {e : Event.Event} (frac : Bool) (ok : InRange b e) :
     convert b.ram b.phc.clock frac e = some (notice b frac e) := by
-  unfold convert Timestamp.timestamp
+  unfold convert notify
   dsimp only
   split
   · rename_i reject
     simp at reject
     obtain ⟨lo,hi⟩ := ok
-    omega
+    exact (reject.elim (Int.not_lt.mpr lo) (Int.not_lt.mpr hi)).elim
   · rfl
 
 /-- Drive the register block's IRQ inputs from the array. Pending
@@ -214,7 +214,8 @@ theorem capture_to_notification {period n : Nat} {phc : PHC} {b : Boundary}
     InterruptHigh (view z.dev) ∧ Session d period phc {b with hw := t} ∧
     count ≤ 128 ∧ Reported d b frac (view z.dev) count out (x.sample.value k).record ∧
     ∃ ch : Fin 32, ∃ center : Nat, ch.val = k.val ∧
-      Lock.Field.load b.ram (.center ch (x.sample.value k).bin) = some (BitVec.ofNat 64 center) ∧
+      (CalPort.event b.ram.port period (x.sample.value k).record).phase =
+        BitVec.ofNat 16 (Timestamp.encode period center) ∧
       center < period ∧ centers b.ram ch.val (x.sample.value k).bin = center ∧
       (BitVec.ofNat 64 center).toNat = center := by
   obtain ⟨path,queued⟩ := deliver legal ord hit window enough
@@ -268,7 +269,7 @@ theorem Pass.quiet (d : Device) (m : Shared) (fuel : Nat) (s : Bus.State)
         · change unpack (pack (Event.evt s.queue).1) = _
           simp only [Event.evt,queue]
           exact Registers.header _ (Nat.lt_of_lt_of_le v.1 d.channelsOK.2)
-            (Nat.lt_of_lt_of_le v.2 (d.binsOK _ v.1).2)
+            (Nat.lt_trans v.2 (Nat.lt_succ_of_le (d.binsOK _ v.1).2))
         · have latch : u.queue.latch = e.tick := by
             change (Event.evt s.queue).2.latch = _
             simp [Event.evt,queue]

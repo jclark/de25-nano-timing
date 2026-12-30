@@ -85,12 +85,10 @@ theorem Begin.owner (h : Begin d m k p s t n r) :
     obtain ⟨e,_,b,_⟩ := eligible.free test
     split <;> simp_all [Shared.hold]
 
-/-- Private state retained across sleeps. A pending readout owns the
-histogram selector until it has sampled every bin or abandoned the job. -/
+/-- Only BUSY and DONE are polled by software. The optional array is
+the FPGA result in the logical model, never a sequence of MMIO reads. -/
 inductive Phase where
   | polling
-  | selectBin (rev : List Nat)
-  | readBin (rev : List Nat)
   | finish (result : CalResult) (centers : Option (List Nat))
 
 structure JobState where
@@ -98,18 +96,20 @@ structure JobState where
   probing : Bool
   phase : Phase
 
-def pollCal (s : State) (d : Device) (k : Nat) (expired : Bool) : Phase :=
+def histogram (c : Bus.Calibration) (len : Nat) :=
+  (List.range len).map fun i => (c.counts i).toNat
+
+def pollCal (s : State) (d : Device) (k period : Nat) (expired : Bool) : Phase :=
   let w := (read d s CAL).1
   if w.getLsbD 9 then if expired then .finish .timeout none else .polling
-  else if Setup.finished w k then .selectBin [] else .finish .io none
-
-def collect (d : Device) (s : State) (k period : Nat) (rev : List Nat) : Phase :=
-  let hist := (read d s CAL_COUNT).1.toNat :: rev
-  if hist.length < d.bins k then .selectBin hist
-  else
-    match Setup.binCenters period hist.reverse with
-    | none => .finish .invalid none
-    | some xs => .finish .success (some xs)
+  else if Setup.finished w k then
+    let hist := histogram s.cal (d.bins k)
+    if hist.sum < 524288 then
+      match Setup.binCenters period hist with
+      | some xs => .finish .success (some xs)
+      | none => .finish .invalid none
+    else .finish .invalid none
+  else .finish .io none
 
 def commit (m : Shared) (k : Nat) (centers : Option (List Nat)) :=
   {m.release with tables := fun j => if j = k then centers.getD (m.tables j) else m.tables j}

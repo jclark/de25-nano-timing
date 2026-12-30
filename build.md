@@ -134,7 +134,9 @@ Bump it whenever a changed core image leaves the build machine.
 |---|---|
 | `fpga/core.conf` | Core name (`timing`) |
 | `fpga/src/ts_axi_lite_regs.sv` | AXI4-Lite to the internal register port |
-| `fpga/src/ts.sv` | Register decode, counter and calibration input switch |
+| `fpga/src/ts.sv` | Public registers, calibration commands and event fraction |
+| `fpga/src/ts_raw.sv` | Raw FIFO and register engine, counter and calibration input switch |
+| `fpga/src/ts_centers.sv`, `ts_cal_control.sv`, `ts_divide.sv`, `ts_banks.sv` | Shared calculation, validation, lookup and atomic publication |
 | `fpga/src/agilex5/ts_ring_agilex5.sv` | Agilex 5 ring oscillator for bin calibration |
 | `fpga/src/ts_multiphase.sv` | Multiphase sampling, channel grouping, sample alignment and latency-corrected tick and bin |
 | `fpga/src/ts_capture.sv`, `ts_fifo.sv` | Held transfers, missed counts and queue |
@@ -187,8 +189,11 @@ To test the core with synthetic [sampler events](sampler.md), run
 fpga/sim/run-bins.sh
 ```
 
-This checks CHINFO, both edge directions, all bins and the histogram
-through the register bus with 1, 5, 8, 12 and 128 bins. It compiles no sampler RTL.
+A synthetic sampler drives 1, 5, 8, 12 and 128 bins. The bench checks discovery,
+both directions, every histogram count and each calibrated fraction.
+It compares Q32 readback with the previous driver's C calculation, including
+empty bins. It also checks failed commands, reset and queued ticks across
+wrap, with the first pop on the same cycle as publication.
 
 To check the sampler alone at four, eight and twelve phases, run
 
@@ -279,9 +284,9 @@ This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain
 It fails on any error, warning or unfinished proof.
 
 - `TsSpec/Edge.lean` proves detection for rising transitions at least one tick apart, and the one-period falling case. Its one-sample error bound needs one tick plus two sample intervals between transitions.
-- `TsSpec/Registers.lean` defines the [0.1 byte offsets](interface.md#access-and-discovery), checks the layout and proves the packed header round trip.
+- `TsSpec/Registers.lean` defines the [0.2 byte offsets](interface.md#access-and-discovery), checks the layout and proves the packed header round trip.
 - `TsSpec/Device.lean` and `TsSpec/Bus.lean` define the device description and the state seen by the driver. `Bus.read` and `Bus.write` take an offset and return a 32-bit word and the next state. Only EVT and NOW_LO reads and writes to the listed controls, including CLEAR, can change state. Each read of REFOK, REFINFO or REFFREQ can return an arbitrary word in this model.
-- `TsSpec/Channels.lean` relates ID, VERSION, FREQ, INFO and indexed CHINFO reads to the device constants. Event validity uses the advertised channel and bin counts. It proves IDLE behaviour, the disable acknowledgement, idle-only divider programming and the spacing of selected edges.
+- `TsSpec/Channels.lean` relates ID, VERSION, FREQ, INFO and indexed CHINFO reads to the device constants. Raw events carry a bin within the sampler range. It proves IDLE behaviour, the disable acknowledgement, idle-only divider programming and the spacing of selected edges.
 - `TsSpec/ClockBus.lean` proves snapshot word pairing, timeout, rejection of late replies, sticky NOW_FAILED and recovery. It also proves switch guards, SWITCHING and the publication of the active reference, lock and failure on completion.
 - `TsSpec/Periodic.lean` proves ARM, BUSY, PEND and count behaviour. A cancellation can race with a rise. Once ARM and BUSY both read clear, the old request can no longer fire.
 - `TsSpec/Calibration.lean` proves START acceptance, protection of both edge masks while BUSY, failed completion and indexed readout of the frozen histogram only after DONE.
@@ -296,6 +301,9 @@ It fails on any error, warning or unfinished proof.
 - `TsSpec/Driver.lean` models capture mask writes, IDLE polling, snapshot reads and the bounded interrupt drain under the driver lock. `TsSpec/Epoch.lean` proves that the tick cutoff excludes records held or queued at the IDLE boundary.
 - `TsSpec/Missed.lean` specifies packed counters and sticky uncertainty and proves the driver's modulo-256 difference across an interval of transfers.
 - `TsSpec/OutputDriver.lean` covers cancellation, scheduling, programming, retry and interrupt acknowledgement. `TsSpec/Adjust.lean` covers changes to the clock mapping and the effect of rearming failure.
+- `TsSpec/CalPort.lean` models discovery, staging, readback, commands and lookup.
+  It proves that a failed hardware operation keeps the whole active array,
+  and that a successful replacement preserves skew and the other channels.
 - `TsSpec/Setup.lean` covers reference selection, switch outcomes, divider programming and calibration.
   It proves that a histogram with at least 4096 edges gives one centre per bin in nondecreasing order within the tick, including empty bins.
 
@@ -314,6 +322,10 @@ relate the clocked bounds to the interface deadlines. The
 allow late observations and skew between bits under explicit timing assumptions.
 The [composed bus theorem](fpga/lean/microarchitecture.md#the-composed-bus-theorem)
 covers aligned full-word accesses at every offset, stalled reads and idle cycles.
+The [calibration proof](fpga/lean/TsSpec/Micro/Transaction.lean) follows
+each accepted command through completion. The `Public` comparison
+checks the flattened two-channel, four-bin `ts` against the composed
+clocked model at 400 MHz.
 [Background.lean](fpga/lean/TsSpec/Background.lean) constrains concurrent
 hardware activity. The combined invariant starts at the first system reset edge.
 To check the handwritten proofs and compare initial states, transitions
@@ -338,7 +350,7 @@ kernel/test/time.py
 
 The first test exports the Lean register layout with `Layout.lean`.
 `check-offsets.py` compiles assertions against the driver macros, checks
-the word indices, read cases and write selects in `ts.sv` and emits the
+the word indices, read cases and write selects in `ts.sv` and `ts_raw.sv` and emits the
 adapter's byte offsets. It expects the existing decoder syntax.
 `DriverReplay.lean` scripts driver transactions by offset.
 `driver.py` checks the register and timeout of every poll site, then compiles
@@ -346,9 +358,7 @@ functions extracted from the production driver with a host shim and Linux
 PTP headers. Replay checks lock coverage, MMIO order, selection and cutoff
 changes, the drain limit at depths 4 and 4096, reported ticks, missed counts and warnings.
 It also exercises periodic output cancellation, interrupts and late retries,
-clock adjustments, calibration and reference switching. Replay compares
-the installed centres with Lean for empty bins and checks that failed
-calibration preserves the old table. It retries an enable after a calibration
+clock adjustments, calibration and reference switching. Replay checks completion status for successful and failed commands, including histograms with empty bins. It retries an enable after a calibration
 timeout, first while the hardware is busy and again when it finishes. Capture uses
 identity timestamp conversion. The clock adjustment cases check the Q32
 mapping separately.
@@ -360,7 +370,7 @@ fault bits and drives arrivals, resets and lock loss. Replay compares each
 accepted address and returned word with Lean, then the driver result, event
 latch and FIFO level. It must detect both a substitution of the next head's
 high word and a second pop during a stalled EVT response.
-`kernel/test/time.py` compares the production calibration, signed skew, conversion and output-target helpers
+`kernel/test/time.py` compares the reference centre calculation and the production skew, event conversion and output-target helpers
 with Python integer arithmetic using both PTP event layouts. Kernel division helpers have host equivalents.
 These comparisons exercise specific cases. The Lean theorems quantify over the model,
 and the SymbiYosys properties apply directly to RTL under their harness assumptions.

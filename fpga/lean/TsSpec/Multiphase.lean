@@ -80,14 +80,14 @@ theorem edge_timestamp (hn : 0 < n) (d : Bus.Device) (bus : Bus.State)
     (turns : List (Turn d.channels)) (space : d.channels ≤ capacity d.depth bus.queue.fifo.length turns)
     (prior : List Arrivals) (reads : d.depth ≤ prior.length + 1)
     (tr : Trace) (ok : healthy bus.status) (stable : interrupted tr = false)
-    (c : Clock) (center : Table)
-    (inRange : 0 ≤ time c center (interval n fall ch i) ∧
-               whole (time c center (interval n fall ch i)) ≤ 2^63 - 1) :
+    (c : Clock) (center : Table) (skew : Int)
+    (inRange : 0 ≤ time c center (interval n fall ch i) skew ∧
+               whole (time c center (interval n fall ch i) skew) ≤ 2^63 - 1) :
     edge n s (i / n) ∧
     ∃ k queued ns frac, offer d bus cursor pending (sampler n s fall ch (i/n)) turns = some (k, queued) ∧
       1 ≤ k ∧ k ≤ d.channels ∧ 1 ≤ queued.fifo.length ∧ queued.fifo.length ≤ d.depth ∧
-      timestamp c center (readInserted d bus queued prior tr).1 = some (ns, frac) ∧
-      ns * 2^32 + frac = time c center (interval n fall ch i) ∧
+      timestamp c center (readInserted d bus queued prior tr).1 skew = some (ns, frac) ∧
+      ns * 2^32 + frac = time c center (interval n fall ch i) skew ∧
       -(2^31) ≤ frac ∧ frac < 2^31 := by
   obtain ⟨detected, decoded⟩ := resolve hn s fall ch i spaced rise pos
   refine ⟨detected, ?_⟩
@@ -99,6 +99,6 @@ theorem edge_timestamp (hn : 0 < n) (d : Bus.Device) (bus : Bus.State)
     rw [bins]
     exact bin
   exact captured_timestamp d bus cursor pending (interval n fall ch i) valid on free turns space
-    prior reads tr ok stable c center inRange
+    prior reads tr ok stable c center skew inRange
 
 end TsSpec.Timestamp

@@ -10,11 +10,11 @@ inductive Field where
   | ready | bad | enabled | rising | falling | reserved
   | missed (ch : Fin 32)
   | since (ch : Fin 32)
-  | center (ch : Fin 32) (bin : Nat)
+  | skew (ch : Fin 32)
 
 def Field.width : Field → Nat
   | .ready | .bad | .missed _ => 8
-  | .since _ | .center .. => 64
+  | .since _ | .skew _ => 64
   | _ => 32
 
 def Field.load (m : Shared) : (f : Field) → Option (BitVec f.width)
@@ -26,7 +26,7 @@ def Field.load (m : Shared) : (f : Field) → Option (BitVec f.width)
   | .reserved => some m.reserved
   | .missed k => some (m.cfg.missed k)
   | .since k => some (m.cfg.since k)
-  | .center k b => (m.tables k)[b]?.map (BitVec.ofNat 64)
+  | .skew k => some (BitVec.ofInt 64 (m.skew k))
 
 structure Holder where
   cpu : Nat
@@ -54,8 +54,7 @@ def current (r : RAM) : Shared :=
   | none => r.published
   | some h => r.view h.cpu
 
-/-- Acquire on any CPU after a release publishes even a multiword
-table. Nothing here requires simultaneous visibility to a third CPU. -/
+/-- Acquire on any CPU after release publishes all protected fields. Nothing here requires simultaneous visibility to a third CPU. -/
 theorem handoff (r : RAM) (h : Holder) (cpu : Nat) (f : Field) :
     f.load ((acquire (release r h) cpu).view cpu) = f.load (r.view h.cpu) := by
   simp [acquire, release, replace]
@@ -77,11 +76,7 @@ inductive Outside (d : Device) (period : Nat) :
     State → Option JobState → State → Option JobState → Prop where
   | gap {s t j} (g : During d s t) : Outside d period s j t j
   | poll {s k p} (expired : Bool) :
-      Outside d period s (some ⟨k,p,.polling⟩) s (some ⟨k,p,pollCal s d k expired⟩)
-  | selectBin {s t k p xs} (post : Memory.Store d s CALBIN (BitVec.ofNat 32 xs.length) STATUS t) :
-      Outside d period s (some ⟨k,p,.selectBin xs⟩) t (some ⟨k,p,.readBin xs⟩)
-  | readBin {s k p xs} :
-      Outside d period s (some ⟨k,p,.readBin xs⟩) s (some ⟨k,p,collect d s k period xs⟩)
+      Outside d period s (some ⟨k,p,.polling⟩) s (some ⟨k,p,pollCal s d k period expired⟩)
 
 variable {d : Device} {period : Nat} {s t : State} {j l : Option JobState} {r z : RAM}
 
@@ -90,8 +85,6 @@ theorem Outside.step (o : Outside d period s j t l) (m : Shared) :
   cases o with
   | gap g => exact .hardware g
   | poll exp => exact .poll exp
-  | selectBin w => exact .selectBin w
-  | readBin => exact .readBin
 
 /-- A call under the spinlock cannot enter the sleeping poll. -/
 inductive Locked (d : Device) (period : Nat) :
@@ -106,6 +99,8 @@ inductive Locked (d : Device) (period : Nat) :
       Locked d period s m (some ⟨k,p,.finish result cs⟩) t n none
   | missed {s t m j} (bank : Nat) (g : During d s t) :
       Locked d period s m j t (account d s t m bank) j
+  | skew {s j k} {m : Shared} (allowed : m.canSetSkew d s k) (x : BitVec 64) :
+      Locked d period s m j s (m.setSkew k x) j
   | manual {s j k xs} {m : Shared} (valid : k < d.channels) (table : TableOK d k period xs)
       (free : (m.reserved ||| m.enabled).getLsbD k = false) :
       Locked d period s m j s {m with tables := fun i => if i = k then xs else m.tables i} j
@@ -124,6 +119,7 @@ theorem Locked.step {m n} (o : Locked d period s m j t n l) :
   | start op => exact .beginCal op
   | finish op => exact .finish op
   | missed bank g => exact .missed bank g
+  | skew a x => exact .skew a x
   | manual b table free => exact .manual b table free
   | ready live => exact .ready _ live
   | unregister op => exact .unregister op

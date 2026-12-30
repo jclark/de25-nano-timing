@@ -123,8 +123,8 @@ module tb_axi;
         bit [3:0] mask;
         reset();
         check(0, 'h4d435431);
-        send_aw('h14); check('h80, 1); reset();
-        send_w(1, 15); check('h80, 1); reset();
+        send_aw('h14); check('h80, 2); reset();
+        send_w(1, 15); check('h80, 2); reset();
         // Write while R is stalled, then discard both replies on reset.
         send_ar(0); send_aw('h10); send_w(1,15);
         repeat (5) @(negedge clk);
@@ -156,7 +156,7 @@ module tb_axi;
             mask = 4'($urandom); value = $urandom;
             fork
                 begin put('h70, value, mask); end
-                begin repeat ($urandom_range(6)) @(negedge clk); check('h80, 1); end
+                begin repeat ($urandom_range(6)) @(negedge clk); check('h80, 2); end
             join
             for (int j = 0; j < 4; j++)
                 if (mask[j]) expected[j*8+:8] = value[j*8+:8];
@@ -169,16 +169,16 @@ module tb_axi;
         send_ar('h28); repeat (25) @(negedge clk);
         if (!irq || pops != 1) $fatal(1, "EVT did not hold second record");
         response(value);
-        if (value != 'h80000001) $fatal(1, "wrong first header");
+        if (value != 'h80006000) $fatal(1, "wrong first header");
         check('h2c, 'h31); check('h30, 'h12345678);
-        check('h28, 'h80000002); check('h2c, 'h32); check('h30, 'h3456789a);
+        check('h28, 'h8000a000); check('h2c, 'h32); check('h30, 'h3456789a);
         check('h0c, 1, 'h1fff0281);
         if (irq || pops != 2) $fatal(1, "wrong pop count");
         put('h18, 0); repeat (16) @(negedge clk);
         put('h98, 'h100); check('h98, 'h200);
         repeat (40) @(negedge clk); emit_hit(2);
         repeat (65536) @(negedge clk);
-        check('h98, 'h400); put('h9c, 2); check('ha0, 1);
+        check('h98, 0); put('h9c, 2); check('ha0, 0); // one edge is too few
         target = dut.core.cnt_f[31:0] + 800;
         put('h70, target); put('h74, 0); put('h78, 32); put('h7c, 0); put('h6c, 'h23);
         @(posedge pout);

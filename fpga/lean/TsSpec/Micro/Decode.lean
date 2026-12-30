@@ -25,7 +25,7 @@ def readWord (s : State) (b : Bus.State) (r : Bus.Response) (a : Access) :=
   bif a.sel TARGET_HI then b.pulse.target.extractLsb' 32 32 else
   bif a.sel WIDTH_LO then b.pulse.width.extractLsb' 0 32 else
   bif a.sel WIDTH_HI then b.pulse.width.extractLsb' 32 32 else
-  bif a.sel VERSION then 1 else bif a.sel IDLE then b.idle device else
+  bif a.sel VERSION then 2 else bif a.sel IDLE then b.idle device else
   bif a.sel CHSEL then BitVec.ofNat 32 b.ch else
   bif a.sel CHINFO then device.chinfo b.ch else
   bif a.sel DIV then

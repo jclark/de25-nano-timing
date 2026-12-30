@@ -101,8 +101,8 @@ reset and clock loss mid-burst. No partial burst should become an event.
 
 Compare averaging with measured bin centres and with nominal centres.
 If the measured centres help, apply them to each observation in the FPGA
-before averaging. In either case, use the proposed
-[calibration interface](calibration-interface.md) to report one tick
+before averaging. In either case, use the
+[calibration interface](../interface.md#calibration) to report one tick
 and fraction per resolved input edge. Check the estimate across tick
 boundaries and counter wrap.
 

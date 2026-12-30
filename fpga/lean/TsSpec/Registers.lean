@@ -1,10 +1,10 @@
 import TsSpec.Event
 
 /-!
-# MCTC 0.1 layout (interface.md)
+# MCTC 0.2 layout (interface.md)
 
-Byte offsets and access modes. The driver must still check the channel
-and bin against the device description before using an event.
+Byte offsets and access modes. The raw FIFO uses a bin. The public
+EVT port substitutes its calibrated fraction at pop.
 -/
 
 namespace TsSpec.Registers
@@ -53,7 +53,14 @@ structure Register where
 @[match_pattern] def CALBIN : Nat := 0x9c
 @[match_pattern] def CAL_COUNT : Nat := 0xa0
 
-def layout : List Register :=
+@[match_pattern] def CAL_LO : Nat := 0xa4
+@[match_pattern] def CAL_HI : Nat := 0xa8
+@[match_pattern] def CAL_NAME0 : Nat := 0xac
+@[match_pattern] def CAL_NAME1 : Nat := 0xb0
+@[match_pattern] def CAL_NAME2 : Nat := 0xb4
+@[match_pattern] def CAL_NAME3 : Nat := 0xb8
+
+def rawLayout : List Register :=
   [⟨"ID", ID, .ro⟩,
    ⟨"INFO", INFO, .ro⟩,
    ⟨"FREQ", FREQ, .ro⟩,
@@ -89,8 +96,17 @@ def layout : List Register :=
    ⟨"CALBIN", CALBIN, .rw⟩,
    ⟨"CAL_COUNT", CAL_COUNT, .ro⟩]
 
+def layout := rawLayout ++
+  [
+   ⟨"CAL_LO", CAL_LO, .rw⟩,
+   ⟨"CAL_HI", CAL_HI, .rw⟩,
+   ⟨"CAL_NAME0", CAL_NAME0, .ro⟩,
+   ⟨"CAL_NAME1", CAL_NAME1, .ro⟩,
+   ⟨"CAL_NAME2", CAL_NAME2, .ro⟩,
+   ⟨"CAL_NAME3", CAL_NAME3, .ro⟩]
+
 /-- Every register occupies one distinct aligned word in the 256-byte block. -/
-theorem offsets : layout.map Register.offset = (List.range 41).map (4 * ·) := by
+theorem offsets : layout.map Register.offset = (List.range 47).map (4 * ·) := by
   decide
 
 theorem fits : ∀ r ∈ layout, r.offset % 4 = 0 ∧ r.offset + 4 ≤ 256 := by
@@ -123,7 +139,7 @@ private theorem fields (c : BitVec 8) (f : Bool) (b : BitVec 16) :
       w.getLsbD 30 = f ∧ w.extractLsb' 0 16 = b := by
   bv_decide
 
-theorem header (h : Header) (ch : h.channel < 32) (bin : h.bin < 65535) :
+theorem header (h : Header) (ch : h.channel < 32) (bin : h.bin < 65536) :
     unpack (pack (some h)) = some h := by
   cases h with
   | mk c f b =>

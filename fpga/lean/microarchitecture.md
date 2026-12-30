@@ -49,8 +49,13 @@ names are also the command-line arguments.
 | [Calibration](TsSpec/Micro/Calibration.lean) | `ts_cal`, two channels, four 19-bit counters | START sets the mask. BUSY drops within 65,577 system edges after acceptance. A successful finish publishes the frozen counts through `Bus.finishCal`. |
 | [Periodic](TsSpec/Micro/Periodic.lean) | `ts_perout`, output enabled | Pipelined 64-bit comparison, status word, a reported start racing with clearing PEND, and cancellation. |
 | [Reference](TsSpec/Micro/Reference.lean) | `tsclk`, four references, production counters | A missing reference is rejected. An active switch completes within 1,048,644 rising 50 MHz edges without reset, including at most one fallback. This excludes startup, request transfer and return to the bus. Lock may change arbitrarily. |
-| [Fabric](TsSpec/Micro/Fabric.lean) | `ts`, two channels with dividers, two FIFO slots, four bins, four references, periodic output enabled | Register decoding, byte writes, registered response, clock result publication, IRQ and child wiring. Each child output is an arbitrary input. |
-| [Integrated](TsSpec/Micro/Integrated.lean) | The same `ts` flattened with all five children, full-word transfers, idle cycles and reset | [`cycle`](TsSpec/Micro/Contract.lean) compares every aligned offset, stalls and idle cycles with the bus specification, including concurrent activity. |
+| [Port](TsSpec/Micro/Port.lean) | `ts`, two channels and four bins | Raw event to fraction, command decode, status and channel reservation. |
+| [Centers](TsSpec/Micro/Centers.lean) | `ts_centers`, two channels and four bins at 400 MHz | Equal centres and Q16 fractions, writes to the inactive bank. |
+| [CalControl](TsSpec/Micro/CalControl.lean), [Banks](TsSpec/Micro/Banks.lean) | `ts_cal_control`, `ts_banks` | Loss of readiness aborts a command. The other channel keeps its bank. |
+| [Divide](TsSpec/Micro/Divide.lean) | `ts_divide` | After 64 steps the quotient equals unsigned division for every nonzero 42-bit divisor. |
+| [Fabric](TsSpec/Micro/Fabric.lean) | `ts_raw`, two channels with dividers, two FIFO slots, four bins, four references, periodic output enabled | Register decoding, byte writes, registered response, clock result publication, IRQ and child wiring. Each child output is an arbitrary input. |
+| [Integrated](TsSpec/Micro/Integrated.lean) | The same `ts_raw` flattened with all five children, full-word transfers, idle cycles and reset | [`cycle`](TsSpec/Micro/Contract.lean) compares every aligned offset, stalls and idle cycles with the bus specification, including concurrent activity. |
+| [Public](TsSpec/Micro/Public.lean) | Flattened `ts` including that raw engine, calibration port, controller, divider and both banks at 400 MHz | [`cycle`](TsSpec/Micro/Interface.lean) covers the public bus. [`transaction`](TsSpec/Micro/Transaction.lean) relates START, DEFAULT and REPLACE to `CalPort.execute` through completion. |
 
 The disable and cancellation bounds use four fast edges per system
 period and fixed inputs. The last fast edge coincides with or follows
@@ -107,7 +112,10 @@ or interconnect ordering for all traffic.
 
 ### The composed bus theorem
 
-[Integrated.cycle](TsSpec/Micro/Contract.lean) covers every system edge
+[Public.cycle](TsSpec/Micro/Interface.lean) covers the public registers.
+It applies [Integrated.cycle](TsSpec/Micro/Contract.lean) to the access
+that reaches the raw engine after command gating and channel reservation.
+The raw theorem covers every system edge
 with reset released, including a coincident fast edge. It compares
 read-valid, the returned word, IRQ and the entire projected bus state.
 The [decoder](TsSpec/Micro/Decode.lean) derives the effects of an accepted
@@ -116,6 +124,16 @@ transfer from `Bus.read` and `Bus.write` at every aligned word in the
 [System.response](TsSpec/Micro/System.lean) supplies unspecified read
 values. History variables retain the last NOW low word and a logical
 request number. They never drive the hardware.
+
+[Public.start and Public.preserves](TsSpec/Micro/Composition.lean)
+extend the raw invariant with the measurement handshake, staging masks,
+active banks and work in progress. Reset selects the equal-bin ROM
+regardless of the power-up contents of either RAM bank. Fast-only edges
+can change the live histogram while leaving the table engine unchanged.
+[Public.read](TsSpec/Micro/Readback.lean) relates the registered word to
+the pre-edge state for every accepted read. An EVT pop concurrent with
+publication uses the old row, including when the final write and the
+lookup address the same bin.
 
 Reads and IRQ use the old state. [Background.advance](TsSpec/Background.lean)
 then applies the concurrent hardware actions. An idle cycle or stalled
@@ -290,9 +308,23 @@ three-attempt retry decision. Scheduling takes the locked time conversions
 as functions. [Adjust](TsSpec/Adjust.lean) proves the Q32 mapping for a
 step, offset or rate change and describes a failed rearm.
 [Setup](TsSpec/Setup.lean) relates a switch result to the driver's choice,
-checks divider readback and models calibration reservation, DONE and
-channel checks, bin reads and installation. It proves that the calculated
+checks divider readback and models the raw histogram. It proves that the calculated
 centres stay in order and within the tick even when bins are empty.
+[CalPort](TsSpec/CalPort.lean) defines the public registers and commands.
+[Public.transaction](TsSpec/Micro/Transaction.lean) compares the first
+return to idle with `CalPort.execute` using the staged words at acceptance
+and the histogram frozen by the raw engine. The result covers DONE,
+channel, cleared staging masks and both active rows. [Public.counts](TsSpec/Micro/Interface.lean)
+checks the visible counts. A failed command leaves both rows intact.
+
+[Engine.Work](TsSpec/Micro/Sequence.lean) tracks the prefix sum, both
+uses of the divider and the validated entries in the private bank.
+It allows arbitrary intervening accesses. Each busy system edge either
+completes the command or decreases a bound that includes the measurement
+timer and the remaining divider steps. `Public.terminates` proves
+completion for any stream of system edges with reset released, including
+loss of lock. A synchronous reset starts a new history.
+
 The [Linux driver model](driver.md) connects these transactions to RAM
 visibility, posted writes, concurrent calibration and service histories
 from probe through unregistration. The [host replay](../../build.md)

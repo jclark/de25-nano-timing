@@ -69,18 +69,24 @@ structure Notification where
 
 def centers (m : Shared) : Timestamp.Table := fun k b => ((m.tables k)[b]?.getD 0 : Nat)
 
+/-- The IRQ receives only a resolved edge and uses its signed skew. -/
+def notify (skew : Int) (clock : Timestamp.Clock) (fractional : Bool) (edge : Timestamp.Edge) :
+    Option Notification :=
+  let t := Timestamp.fromEdge clock skew edge
+  if t < 0 || Timestamp.whole t > 2^63 - 1 then none
+  else some ⟨edge.channel, Timestamp.whole t, if fractional then Timestamp.fraction t else 0⟩
+
 def convert (m : Shared) (clock : Timestamp.Clock) (fractional : Bool) (e : Event.Event) :
-    Option Notification := do
-  let (ns,frac) ← Timestamp.timestamp clock (centers m) (.record e)
-  return ⟨e.header.channel,ns,if fractional then frac else 0⟩
+    Option Notification :=
+  notify (m.skew e.header.channel) clock fractional (CalPort.event m.port clock.nominal.toNat e)
 
 theorem convert.exact {clock frac e notice} (ok : convert m clock frac e = some notice) :
-    let q := Timestamp.time clock (centers m) e
+    let q := Timestamp.time clock (centers m) e (m.skew e.header.channel)
     notice.channel = e.header.channel ∧ 0 ≤ q ∧ notice.ns ≤ 2^63 - 1 ∧
     notice.ns = Timestamp.whole q ∧
     (if frac then notice.ns * 2^32 + notice.fraction = q ∧
       -(2^31) ≤ notice.fraction ∧ notice.fraction < 2^31 else notice.fraction = 0) := by
-  unfold convert Timestamp.timestamp at ok
+  unfold convert notify at ok
   dsimp only at ok
   split at ok
   · contradiction
@@ -88,8 +94,10 @@ theorem convert.exact {clock frac e notice} (ok : convert m clock frac e = some 
     simp at good
     simp at ok
     subst notice
-    cases frac <;> simp [good]
-    exact Timestamp.exact_time _
+    refine ⟨rfl,good.1,good.2,rfl,?_⟩
+    cases frac
+    · rfl
+    · exact Timestamp.exact_time _
 
 theorem interrupt {count out} (x : irq d m.cfg m.bad s t count out) (clock : Timestamp.Clock)
     (frac : Bool) (prev : History d period s m j) :

@@ -247,6 +247,7 @@ module tb_clk #(parameter int PHASES = 12);
             cal_in = 1'b0;
             #12525;
         end
+        repeat (2000) @(posedge clk_s);
         rd(8'h98, d); check(d == 32'h401, "reference calibration completed");
         rd(8'h0c, st); check(st[0] && !st[3] && st[6:4] == 1, "reference still locked");
         n = 0;

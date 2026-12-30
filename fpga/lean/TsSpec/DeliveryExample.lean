@@ -120,13 +120,13 @@ theorem service :
   exact .pop record valid (.stop _) (.empty empty rfl)
 
 /-- The enable transaction observed tick 12. Tick 13 at 100 MHz is
-130 ns plus the table entry of 25 units of 2⁻³² ns. -/
+130 ns. The table entry of 25 Q32 units rounds to phase zero. -/
 theorem edge (frac : Bool) :
     Driver.Delivery.InterruptHigh (view queued.dev) ∧
     Session dev period phc {boundary with hw := popped} ∧
     Driver.Delivery.Reported dev boundary frac (view queued.dev) 1 [event] event ∧
     [event].filterMap (convert armed phc.clock frac) =
-      [⟨0,130,if frac then 25 else 0⟩] := by
+      [⟨0,130,0⟩] := by
   have live : admitted boundary.life .irq :=
     ⟨.inl (by decide),by intro eq; contradiction⟩
   have legal : capture.Legal settled := ⟨rfl,rfl,rfl,by intro edge; contradiction⟩

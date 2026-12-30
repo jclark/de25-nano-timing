@@ -1,17 +1,14 @@
 # Plan
 
-The FPGA and Linux driver implement [MCTC interface 0.1](interface.md).
+The FPGA and Linux driver implement [MCTC interface 0.2](interface.md).
 The remaining checks on the board are in [TODO.md](TODO.md).
 
 ## Open work
 
 - [Driver verification](plan/driver-verification.md). Extend the Lean proofs
-  from sampled edges through driver callbacks, including input skew.
+  from sampled edges through driver callbacks, including table updates.
   Check the C implementation against the model under Linux memory and
   device ordering rules.
-- [Calibration interface](plan/calibration-interface.md). Let the FPGA
-  calculate and apply sampler calibration while userspace can inspect,
-  save and restore the values. Keep the driver independent of the sampler.
 - [Skew calibration](plan/skew-calibration.md).
   Measure the relative delay of each input and check the build's estimates.
   Verify the corrections with a common edge.
@@ -50,4 +47,5 @@ an active plan. Use the [interface specification](interface.md) and
 - [10 MHz inputs](plan/archive/10mhz.md),
   [PPS outputs](plan/archive/pps-outputs.md) and
   [periodic output interrupt](plan/archive/perout-irq.md)
+- [Calibration interface](plan/archive/calibration-interface.md)
 - [Verifying SystemVerilog](plan/archive/correct-verilog.md)

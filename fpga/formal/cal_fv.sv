@@ -27,50 +27,55 @@ module cal_fv (
         .clk_done(clk_done), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 
-    wire [1:0] enabled = dut.en_s | dut.fall_s;
-    wire [1:0] mask = dut.cal_mask;
-    wire busy = dut.cal_busy;
-    wire [16:0] age = dut.u_cal.cal_time;
-    wire start = wr && addr[7:2] == 6'h26 && &be[1:0] && data[8];
-    wire eligible = rst_n && !busy && start && dut.lock_m[1] && !dut.clk_busy &&
-                    |(dut.idle & (2'b01 << data[4:0]));
-    logic past = 1'b0;
+    wire [1:0] enabled = dut.u_raw.en_s | dut.u_raw.fall_s;
+    wire [1:0] mask = dut.u_raw.cal_mask;
+    wire busy = dut.u_raw.cal_busy;
+    wire [16:0] age = dut.u_raw.u_cal.cal_time;
+    wire start = wr && data[12:11] == 0 && addr[7:2] == 6'h26 && &be[1:0] && data[8];
+    wire eligible = rst_n && !dut.busy && !busy && start && dut.u_raw.lock_m[1] && !dut.u_raw.clk_busy &&
+                    |(dut.u_raw.idle & (2'b01 << data[4:0]));
+    logic past = 1'b0, initialized = 1'b0;
     always_ff @(posedge clk) begin
         past <= 1'b1;
+        if (!rst_n) initialized <= 1;
+        if (initialized && dut.busy) begin
+            Reserved: assert (!(|(enabled & (2'b01 << dut.channel))));
+            Exclusive: assert (!dut.done && dut.channel < 2);
+        end
         No_conflict: assert (!(|(enabled & mask)));
-        No_stale_done: assert (!(busy && dut.cal_done));
-        Selection: assert (mask == (busy ? (2'b01 << dut.cal_ch) : 2'b00));
-        One_channel: assert (!busy || dut.cal_ch < 2);
-        Run: assert (cal_run == (busy && age <= dut.u_cal.CAL_RESTORE));
-        Switch: assert (dut.cal_mux_s == (cal_run ? mask : 2'b00));
-        Inputs: assert (sample_data == ((tin & ~dut.cal_mux_s) | ({2{cal_in}} & dut.cal_mux_s)));
-        Gate: assert (dut.u_cal.cal_gate_s == (busy && age > dut.u_cal.CAL_OPEN && age <= dut.u_cal.CAL_CLOSE));
+        No_stale_done: assert (!(busy && dut.u_raw.cal_done));
+        Selection: assert (mask == (busy ? (2'b01 << dut.u_raw.cal_ch) : 2'b00));
+        One_channel: assert (!busy || dut.u_raw.cal_ch < 2);
+        Run: assert (cal_run == (busy && age <= dut.u_raw.u_cal.CAL_RESTORE));
+        Switch: assert (dut.u_raw.cal_mux_s == (cal_run ? mask : 2'b00));
+        Inputs: assert (sample_data == ((tin & ~dut.u_raw.cal_mux_s) | ({2{cal_in}} & dut.u_raw.cal_mux_s)));
+        Gate: assert (dut.u_raw.u_cal.cal_gate_s == (busy && age > dut.u_raw.u_cal.CAL_OPEN && age <= dut.u_raw.u_cal.CAL_CLOSE));
         // With or without acknowledgement, the age cannot wrap or stall.
-        Bounded: assert (!busy || age <= dut.u_cal.CAL_FINISH);
+        Bounded: assert (!busy || age <= dut.u_raw.u_cal.CAL_FINISH);
         if (past) begin
             if ($past(eligible)) Accept: assert (busy);
-            if ($past(busy && age == dut.u_cal.CAL_OPEN && dut.u_cal.cal_ack_s))
-                Stale_gate: assert (!busy && !dut.cal_done && !dut.u_cal.cal_gate_s);
-            C_retry: cover (busy && $past(eligible && dut.u_cal.cal_ack_s));
+            if ($past(busy && age == dut.u_raw.u_cal.CAL_OPEN && dut.u_raw.u_cal.cal_ack_s))
+                Stale_gate: assert (!busy && !dut.u_raw.cal_done && !dut.u_raw.u_cal.cal_gate_s);
+            C_retry: cover (busy && $past(eligible && dut.u_raw.u_cal.cal_ack_s));
             if (busy && !$past(busy)) begin
-                Accepted: assert ($past(start && rst_n && dut.lock_m[1] && !dut.clk_busy));
-                Idle_input: assert (|($past(dut.idle) & mask));
-                Requested: assert (dut.cal_ch == $past(data[4:0]) && age == 0);
+                Accepted: assert ($past(start && rst_n && dut.u_raw.lock_m[1] && !dut.u_raw.clk_busy));
+                Idle_input: assert (|($past(dut.u_raw.idle) & mask));
+                Requested: assert (dut.u_raw.cal_ch == $past(data[4:0]) && age == 0);
             end
             if (busy && $past(busy)) begin
                 Same_input: assert (mask == $past(mask));
                 Progress: assert (age == $past(age) + 1'b1);
             end
-            if (!$past(rst_n)) Reset: assert (!busy && !dut.cal_done);
-            if ($past(busy && (!dut.lock_m[1] || dut.clk_busy)))
-                Abort: assert (!busy && !dut.cal_done);
-            if (dut.cal_done && !$past(dut.cal_done))
-                Complete: assert ($past(busy && age == dut.u_cal.CAL_FINISH && !dut.u_cal.cal_ack_s));
-            C_counting: cover (dut.u_cal.cal_gate_s && mask == 2 && enabled == 1);
+            if (!$past(rst_n)) Reset: assert (!busy && !dut.u_raw.cal_done);
+            if ($past(busy && (!dut.u_raw.lock_m[1] || dut.u_raw.clk_busy)))
+                Abort: assert (!busy && !dut.u_raw.cal_done);
+            if (dut.u_raw.cal_done && !$past(dut.u_raw.cal_done))
+                Complete: assert ($past(busy && age == dut.u_raw.u_cal.CAL_FINISH && !dut.u_raw.u_cal.cal_ack_s));
+            C_counting: cover (dut.u_raw.u_cal.cal_gate_s && mask == 2 && enabled == 1);
             C_compete: cover (busy && mask == 1 && $past(busy && wr && addr == 8'h3c && be[0] && data[0]));
             C_refuse: cover (!busy && $past(!busy && rst_n && start && data[4:0] == 0 && enabled[0]));
-            C_reset: cover (!busy && $past(dut.u_cal.cal_gate_s && !rst_n));
-            C_lost: cover (!busy && $past(dut.u_cal.cal_gate_s && rst_n && !dut.lock_m[1]));
+            C_reset: cover (!busy && $past(dut.u_raw.u_cal.cal_gate_s && !rst_n));
+            C_lost: cover (!busy && $past(dut.u_raw.u_cal.cal_gate_s && rst_n && !dut.u_raw.lock_m[1]));
         end
     end
 endmodule

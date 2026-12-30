@@ -20,16 +20,18 @@ static inline mctc_q32 mctc_time_at(u64 anchor_cyc, u64 anchor_ns, u32 frac,
 /* Keep the signed residual relative to the nearest ns. The low word
  * interpreted as s32 is exactly this residual, including a tie at -0.5.
  */
-static inline bool mctc_timestamp(mctc_q32 time, s64 center, s64 skew, u64 mult,
+static inline bool mctc_timestamp(mctc_q32 time, unsigned int phase, s64 skew, u64 mult,
 				  u64 base_mult, struct ptp_clock_event *event)
 {
-	s64 offset = center - skew;
-
-	/* Scale the whole signed offset, rounding down even before the tick. */
-	if (offset < 0)
-		time -= mul_u64_u64_div_u64_roundup(-offset, mult, base_mult);
-	else
-		time += mul_u64_u64_div_u64(offset, mult, base_mult);
+	/* Q16 ticks at the current rate. The product fits in 58 bits.
+	 * Scale skew independently in nominal ns. Form the magnitude in
+	 * unsigned arithmetic so the most negative s64 is representable.
+	 */
+	time += (phase * mult) >> 16;
+	if (skew > 0)
+		time -= mul_u64_u64_div_u64_roundup(skew, mult, base_mult);
+	else if (skew < 0)
+		time += mul_u64_u64_div_u64(-(u64)skew, mult, base_mult);
 	if (time < 0 || time >= ((mctc_q32)KTIME_MAX << MCTC_SHIFT) + MCTC_NS_Q32 / 2)
 		return false;
 	event->timestamp = (time + MCTC_NS_Q32 / 2) >> MCTC_SHIFT;
@@ -66,35 +68,6 @@ static inline bool mctc_target(u64 anchor_cyc, u64 anchor_ns, u32 frac,
 		return false;
 	*cyc = anchor_cyc + ticks;
 	return true;
-}
-
-#define MCTC_MIN_EDGES		4096
-
-/*
- * Each count measures a bin width. Calculate the centers from the cumulative
- * counts, rounding to the nearest unit of 2^-32 ns. An empty bin
- * lies on the boundary, so consecutive empty bins share a center.
- */
-static inline int mctc_bin_centers(s64 *centers, const u32 *counts, unsigned int bins,
-				   u64 period)
-{
-	unsigned int k;
-	u64 total = 0, sum = 0;
-
-	for (k = 0; k < bins; k++)
-		total += counts[k];
-	if (total < MCTC_MIN_EDGES)
-		return -EIO;
-
-	for (k = 0; k < bins; k++) {
-		u64 center = mul_u64_add_u64_div_u64(2 * sum + counts[k], period,
-						     total, 2 * total);
-
-		/* The end boundary belongs to the next tick. */
-		centers[k] = center < period ? center : period - 1;
-		sum += counts[k];
-	}
-	return 0;
 }
 
 #endif

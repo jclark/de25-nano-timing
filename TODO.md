@@ -35,6 +35,10 @@ Besides those below, test transmit and receive on each
 
 ## Timestamp inputs and delays
 
+- Check [channel calibration](install.md#bin-calibration) with core 0.17
+  and module 0.15. Save a table, restore defaults, reload the saved line
+  and compare readback. Check that skew survives a burst and that a
+  second channel continues reporting events.
 - [Measure relative skew](plan/skew-calibration.md#measuring-skew) with a common edge.
 - Test both edge directions on channels 1–7 and 9–15.
 - Check the [bin widths](how-it-works.md#bin-calibration) independently

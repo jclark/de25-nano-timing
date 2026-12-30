@@ -21,7 +21,7 @@ static void check_context(void)
 	if (pos >= sleep_begin && pos < sleep_end) {
 		assert(!locked);
 		if (sleeping) {
-			assert(sleeping->calibrating_bins == owner);
+			assert(sleeping->calibrating == owner);
 			if (shutting_down) sleeping->ready = false;
 		}
 	} else {
@@ -96,7 +96,7 @@ void enable(void)
 	m.rising = rising;
 	m.falling = falling;
 	m.enabled = rising | falling;
-	m.calibrating_bins = reservation;
+	m.calibrating = reservation;
 	m.since[j] = old_since;
 	m.missed[j] = old_miss;
 	struct ptp_clock_request rq = { .type = PTP_CLK_REQ_EXTTS,
@@ -160,7 +160,7 @@ void enable(void)
 	assert(result == rc);
 	assert(pos == length && !locked && !m.lock);
 	assert(m.rising == rising && m.falling == falling && m.enabled == (rising | falling));
-	assert(m.bad == (bad || fault) && m.calibrating_bins == reservation);
+	assert(m.bad == (bad || fault) && m.calibrating == reservation);
 	assert(errors == (fault && !bad));
 	assert(m.pout_on == (has_pout && !bad && !fault) && m.ready == ready);
 	assert(m.nch == nch && m.has_falling == has_fall && m.has_pout == has_pout);
@@ -184,7 +184,7 @@ void pop(void)
 	assert(result == (!(header >> 31) ? 0 : good(status) ? 1 : -EIO));
 	if (result > 0) {
 		assert(event.channel == (u8)(header >> 16));
-		assert(event.bin == (header & 65535));
+		assert(event.phase == (header & 65535));
 		assert(event.falling == !!(header & (1U << 30)));
 		assert(event.tick == ((u64)hi << 32 | lo));
 	}
@@ -238,13 +238,12 @@ void timestamp(void)
 	struct ptp_clock_event e;
 	/* All values in the reachable signed range, including negative time. */
 	mctc_q32 time;
-	s64 center, skew;
+	unsigned phase;
+	s64 skew;
 	__CPROVER_assume(time >= -((mctc_q32)1 << 108) && time < ((mctc_q32)1 << 108));
-	__CPROVER_assume(center >= 0 && center < (1000LL << 32));
-	/* Every skew parsed from signed nanoseconds with ten decimal places. */
-	__CPROVER_assume(skew > -(1LL << 62) && skew < (1LL << 62));
-	bool ok = mctc_timestamp(time, center, skew, 1ULL << 32, 1ULL << 32, &e);
-	mctc_q32 q = time + center - skew;
+	__CPROVER_assume(phase < 65536);
+	bool ok = mctc_timestamp(time, phase, skew, 1ULL << 32, 1ULL << 32, &e);
+	mctc_q32 q = time + ((u64)phase << 16) - skew;
 	assert(ok == (q >= 0 && (q + (1LL << 31)) >> 32 <= KTIME_MAX));
 	if (ok) {
 		mctc_q32 residual = q - ((mctc_q32)e.timestamp << 32);
@@ -319,13 +318,11 @@ void calibration(void)
 			  .ready = true, .nch = 32 };
 	unsigned ch, opts;
 	u32 enabled, reserved, cal, idle, start, finish, status;
-	s64 center = 42;
 	__CPROVER_assume(ch < 32);
 	owner = 1U << ch;
-	channels[ch] = (struct mctc_channel){ .bins = 1, .can_calibrate = true,
-					     .bin_center_q32 = &center };
+	channels[ch].can_calibrate = true;
 	m.enabled = m.rising = enabled;
-	m.calibrating_bins = reserved;
+	m.calibrating = reserved;
 	shutting_down = opts & 1;
 	sleeping = &m;
 	rd(12, 1);
@@ -345,8 +342,6 @@ void calibration(void)
 					if (finish & 512)
 						rc = -ETIMEDOUT;
 					else if ((finish & 1024) && (finish & 31) == ch) {
-						wr(0x9c, 0);
-						rd(0xa0, 4096);
 						rc = 0;
 					}
 					sleep_end = length;
@@ -362,12 +357,12 @@ void calibration(void)
 			}
 		}
 	}
-	int result = mctc_calibrate_bins(&m, ch, false);
+	int result = mctc_apply(&m, ch, false, MCTC_CAL_START);
 	assert(locked && m.lock);
 	release(&m.lock); /* cleanup of the returning scope */
 	assert(pos == length && result == rc);
-	assert(m.calibrating_bins == reserved);
-	assert(center == (rc ? 42 : 2147483648LL));
+	assert(m.calibrating == reserved);
+	assert(!channels[ch].skew_q32);
 }
 
 #ifdef CONFIG_ARM_ARCH_TIMER
@@ -406,20 +401,16 @@ void interrupt(void)
 	struct ptp_clock ptp = { 1 };
 	struct mctc m = { .base = base, .channels = channels, .ptp = &ptp,
 		.fifo_depth = 2, .has_falling = true, .mult = 1ULL << 32, .base_mult = 1ULL << 32 };
-	unsigned nch, ch, bins, opts;
+	unsigned nch, ch, opts;
 	u32 header, status, fraction;
 	u64 tick, since;
-	s64 table[128] = {};
-	__CPROVER_assume(ch < nch && nch <= 32 && bins > 0 && bins <= 128);
+	__CPROVER_assume(ch < nch && nch <= 32);
 	m.nch = nch;
 	m.since[ch] = since;
 	m.enabled = 1U << ch;
 	m.rising = opts & 1 ? m.enabled : 0;
 	m.falling = opts & 1 ? 0 : m.enabled;
-	channels[ch].bins = bins;
-	channels[ch].bin_center_q32 = table;
-	unsigned bin = header & 65535;
-	if (bin < bins) table[bin] = fraction;
+	fraction = header << 16;
 	rd(12, 1);
 	rd(0x28, header);
 	bool valid = header >> 31;
@@ -437,7 +428,7 @@ void interrupt(void)
 	int ret = mctc_irq(0, &m);
 	assert(pos == length && !locked && ret == (valid ? IRQ_HANDLED : IRQ_NONE));
 	assert(m.bad == (valid && !good(status)));
-	bool send = valid && good(status) && (u8)(header >> 16) == ch && bin < bins &&
+	bool send = valid && good(status) && (u8)(header >> 16) == ch &&
 		!!(header & (1U << 30)) != !!(opts & 1) && tick >= since &&
 		tick <= KTIME_MAX - (fraction >> 31);
 	assert(reports == send);
@@ -450,7 +441,7 @@ void interrupt(void)
 	}
 }
 
-/* Stop exactly at entry to bin discovery by failing the next allocation.
+/* Stop exactly at entry to channel discovery by failing the next allocation.
  * This leaves INFO and FREQ entirely symbolic, including malformed devices. */
 static struct mctc probed;
 static struct resource resource;
@@ -480,7 +471,7 @@ void discovery(void)
 		rc = -ENODEV;
 		if (id == 0x4d435431) {
 			rd(128, version);
-			if (version == 1) {
+			if (version == 2) {
 				rd(4, info);
 				if (nch && nch <= 32 && log && log <= 12 && refs <= 4) {
 					rd(0x1c, internal);

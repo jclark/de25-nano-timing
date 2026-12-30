@@ -112,7 +112,7 @@ module axi_fv #(parameter int WIDTH = 8) (
             C_now: cover (locked && address == 'h20 && waitrequest &&
                           aw && w && s_axi_awaddr == 'h14 && s_axi_wdata[0] && s_axi_wstrb[0]);
             C_evt: cover (reset_n && s_axi_rvalid && !s_axi_rready && ra == 'h28 &&
-                          s_axi_rdata[31] && !core.u_fifo.empty);
+                          s_axi_rdata[31] && !core.u_raw.u_fifo.empty);
             C_reset: cover ($past(past && !reset_n && locked) && ar && s_axi_araddr == 'h20);
 `endif
         end

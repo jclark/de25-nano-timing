@@ -86,7 +86,7 @@ theorem Record.head {l h : State} {r : Event.Event} (got : Record d s l h t r)
       have v := valid e (by simp)
       change unpack (pack (some e.header)) = _ at hdr
       rw [Registers.header _ (Nat.lt_of_lt_of_le v.1 d.channelsOK.2)
-        (Nat.lt_of_lt_of_le v.2 (d.binsOK _ v.1).2)] at hdr
+        (Nat.lt_trans v.2 (Nat.lt_succ_of_le (d.binsOK _ v.1).2))] at hdr
       have same := Option.some.inj hdr
       change r.tick = e.tick at latch
       have st : t.queue.latch = (Event.evt s.queue).2.latch := all.2.2.2.2
@@ -208,7 +208,7 @@ theorem Change.failed_off {c c' : Config} {k : Nat} {up down : Bool}
   cases bad <;> simp [Config.off, bound]
 
 def report (d : Device) (c : Config) (bad : Bool) (r : Event.Event) :=
-  !bad && decide (r.header.channel < d.channels ∧ r.header.bin < d.bins r.header.channel) && Accounting.deliver (c.selection r.header.channel) r
+  !bad && decide (r.header.channel < d.channels) && Accounting.deliver (c.selection r.header.channel) r
 
 /-- A failed status read invalidates every later report. The C driver
 also turns off the masks on this path. Omitting those writes while bad

@@ -6,9 +6,35 @@ open Bus Registers Memory
 def TableOK (d : Device) (k period : Nat) (xs : List Nat) :=
   xs.length = d.bins k ∧ xs.Pairwise (· ≤ ·) ∧ ∀ x ∈ xs, x < period
 
+/-- A successful DEFAULT or REPLACE on the public port. The staging
+halves are private until the final command. This projects the whole
+operation to its publication point in the logical view of the banks. -/
+structure Manual (d : Device) (period : Nat) (b : State) (m : Shared) (k : Nat) where
+  lo : Nat → Option Word
+  hi : Nat → Option Word
+  cmd : Word
+  kind : cmd &&& 0x1900 = 0x800 ∨ cmd &&& 0x1900 = 0x1000
+  channel : (cmd.extractLsb' 0 5).toNat = k
+  scale : period = periodQ32 d.freq
+  ready : b.ready
+  free : b.cal.busy = false
+  idle : (b.idle d).getLsbD k
+  done : (CalPort.execute d b {m.port with lo, hi} cmd none true).1.cal.done
+
+def Manual.result {d period b m k} (a : Manual d period b m k) :=
+  (CalPort.execute d b {m.port with lo := a.lo, hi := a.hi} a.cmd none true).2
+
+theorem Manual.publish {d period b m k} (a : Manual d period b m k) :
+    TableOK d k period (a.result.active k) ∧
+    a.result.active = (fun j => if j = k then a.result.active k else m.tables j) ∧
+    a.result.skew = m.skew := by
+  obtain ⟨ok,eq,skew⟩ := CalPort.installed {m.port with lo := a.lo, hi := a.hi}
+    d k b a.cmd none (by simp only [Bool.or_eq_true,beq_iff_eq]; exact a.kind.imp_left Or.inr) a.channel a.ready a.free a.idle a.done
+  rw [← a.scale] at ok
+  exact ⟨by simpa [CalPort.valid,TableOK,Manual.result,List.all_eq_true,and_assoc] using ok,eq,skew⟩
+
 def Phase.OK (d : Device) (k period : Nat) : Phase → Prop
   | .polling => True
-  | .selectBin xs | .readBin xs => xs.length < d.bins k
   | .finish result none => result = .io ∨ result = .timeout ∨ result = .invalid
   | .finish result (some xs) => result = .success ∧ TableOK d k period xs
 
@@ -44,15 +70,14 @@ inductive Step (d : Device) (period : Nat) :
   | beginCal {s t m n j k p} (op : Begin d m k p s t n .pending) :
       Step d period s m j t n (some ⟨k,p,.polling⟩)
   | poll {s m k p} (expired : Bool) :
-      Step d period s m (some ⟨k,p,.polling⟩) s m (some ⟨k,p,pollCal s d k expired⟩)
-  | selectBin {s t m k p xs} (post : Store d s CALBIN (BitVec.ofNat 32 xs.length) STATUS t) :
-      Step d period s m (some ⟨k,p,.selectBin xs⟩) t m (some ⟨k,p,.readBin xs⟩)
-  | readBin {s m k p xs} :
-      Step d period s m (some ⟨k,p,.readBin xs⟩) s m (some ⟨k,p,collect d s k period xs⟩)
+      Step d period s m (some ⟨k,p,.polling⟩) s m (some ⟨k,p,pollCal s d k period expired⟩)
+
   | finish {s t m n k p r cs ret} (op : EndCal d m k p s r cs t n ret) :
       Step d period s m (some ⟨k,p,.finish r cs⟩) t n none
   | missed {s t m j} (bank : Nat) (g : During d s t) :
       Step d period s m j t (account d s t m bank) j
+  | skew {s j k} {m : Shared} (allowed : m.canSetSkew d s k) (x : BitVec 64) :
+      Step d period s m j s (m.setSkew k x) j
   | manual {s j k xs} {m : Shared} (valid : k < d.channels) (table : TableOK d k period xs)
       (free : (m.reserved ||| m.enabled).getLsbD k = false) :
       Step d period s m j s {m with tables := fun i => if i = k then xs else m.tables i} j
@@ -85,23 +110,23 @@ theorem Owner.exclusive (o : Owner d period m j) {p r}
   have eq := o.free (op.owner.1 rfl).1
   simp [other] at eq
 
-theorem collect_ok (pos : 0 < period) (xs : List Nat) (valid : xs.length < d.bins k) :
-    (collect d s k period xs).OK d k period := by
-  unfold collect
-  dsimp only
+theorem poll_ok (pos : 0 < period) (expired : Bool) :
+    (pollCal s d k period expired).OK d k period := by
+  simp only [pollCal]
   split
-  · exact ‹_›
-  · rename_i last
-    let hist := ((read d s CAL_COUNT).1.toNat :: xs).reverse
-    have length : hist.length = d.bins k := by
-      simp [hist]; simp at last; omega
-    by_cases enough : 4096 ≤ hist.sum
-    · obtain ⟨ys,ok,len,order,bound⟩ := Setup.calibrated_table period hist pos enough
-      rw [ok]
-      exact ⟨rfl,len.trans length,order,bound⟩
-    · have err : Setup.binCenters period hist = none := by simp [Setup.binCenters, Nat.lt_of_not_ge enough]
-      rw [err]
-      exact .inr (.inr rfl)
+  · split <;> simp [Phase.OK]
+  split
+  · split
+    · let hist := histogram s.cal (d.bins k)
+      by_cases enough : 4096 ≤ hist.sum
+      · obtain ⟨ys,ok,len,order,bound⟩ := Setup.calibrated_table period hist pos enough
+        rw [ok]
+        exact ⟨rfl,len.trans (by simp [hist,histogram]),order,bound⟩
+      · have err : Setup.binCenters period hist = none := by simp [Setup.binCenters, Nat.lt_of_not_ge enough]
+        rw [err]
+        exact .inr (.inr rfl)
+    · exact .inr (.inr rfl)
+  · exact .inl rfl
 
 theorem Step.safe (x : Step d period s m j t n l) (v : Safe d period s m j)
     (pos : 0 < period) : Safe d period t n l := by
@@ -115,22 +140,12 @@ theorem Step.safe (x : Step d period s m j t n l) (v : Safe d period s m j)
     exact ⟨op.valid v,mask,b,trivial⟩
   | @poll _ k _ expired =>
     obtain ⟨mask,b,_⟩ := o
-    refine ⟨v,mask,b,?_⟩
-    have bins : 0 < d.bins k := (d.binsOK k b).1
-    simp only [pollCal]
-    split
-    · split <;> simp [Phase.OK]
-    · split <;> simp [Phase.OK,bins]
-  | selectBin post =>
-    obtain ⟨a,g,h⟩ := post.split (by decide) (by decide)
-    exact ⟨((v.gap g).localStep (t := (write d a CALBIN _).2) rfl rfl rfl rfl).gap h,o⟩
-  | readBin =>
-    obtain ⟨mask,b,len⟩ := o
-    exact ⟨v,mask,b,collect_ok pos _ len⟩
+    exact ⟨v,mask,b,poll_ok pos expired⟩
+
   | finish op => exact ⟨(op.valid v).1,(op.valid v).2.1⟩
   | missed _ g =>
     exact ⟨⟨v.1,fun clean => .baseline ((v.gap g).2 clean) _⟩,o.same rfl⟩
-  | manual | ready => exact ⟨v,o.same rfl⟩
+  | skew | manual | ready => exact ⟨v,o.same rfl⟩
   | unregister op => exact ⟨op.valid v,o.same rfl⟩
   | shutdown op => exact ⟨op.valid v,o.same rfl⟩
   | service rise fall cal _ reset =>

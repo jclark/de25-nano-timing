@@ -2,11 +2,14 @@
 from fabric import fabric
 
 integrated = dict(
-    top='ts', params=fabric['params'].replace('--keep-hierarchy', ''),
+    top='ts_raw', params=fabric['params'].replace('--keep-hierarchy', ''),
     inputs={**{k: x.replace('i.', 'i.p.') for k, x in fabric['inputs'].items()},
             'rst_s_n': 'i.resetN', 'avs_address': 'i.a.address', 'avs_read': 'i.active && !i.a.wr',
             'avs_write': 'i.active && i.a.wr', 'avs_writedata': 'i.a.value', 'avs_byteenable': '15#4'},
-    outputs=dict(cnt_f='s.reg.counter', cnt_out='s.reg.counter', clk_req='s.reg.request',
+    outputs=dict(idle='System.idle s i.p', chsel='s.reg.ch', calbin='s.reg.index',
+                 evt='Ring.header s.fifo', cal_busy='s.cal.busy', cal_done='s.cal.done',
+                 ready='Fabric.lock s.reg && !Fabric.busy s.reg', cal_count='s.cal.packed',
+                 cnt_f='s.reg.counter', cnt_out='s.reg.counter', clk_req='s.reg.request',
                  clk_sel='s.reg.selection', avs_readdata='s.reg.result',
                  avs_readdatavalid='s.reg.valid', irq='s.reg.irq', pout='s.pulse.pin',
                  avs_waitrequest='i.active && Snapshot.stall s.snap (System.snapIn s i.a)',
@@ -49,4 +52,33 @@ def bindings(module, jobs):
     for job in [*instances, 'Capture']:
         for term in jobs[job]['unfold'].split(', '):
             unfold.append(term if term.startswith(('Registers.', 'Sync.')) else f'{job}.{term}')
+    return registers, ', '.join(dict.fromkeys(unfold))
+
+
+# Flatten after local optimisation to retain the divider's full-width state.
+public = dict(integrated, top='ts', params=fabric['params'],
+              outputs={k: v.replace('s.', 's.raw.', 1) for k, v in integrated['outputs'].items()
+                       if k not in ('idle', 'chsel', 'calbin', 'evt', 'cal_busy', 'cal_done', 'ready', 'cal_count')})
+public['outputs']['avs_readdata'] = 'result s i'
+public['outputs']['avs_waitrequest'] = 'i.active && Snapshot.stall s.raw.snap (System.snapIn s.raw i.a)'
+
+
+def public_bindings(module, jobs):
+    from calibration import compact
+    nets = module['netnames']
+    raw = {k.removeprefix('u_raw.'): v for k, v in nets.items() if k.startswith('u_raw.')}
+    regs, defs = bindings(dict(netnames=raw), jobs)
+    nets.update({'u_raw.' + key: net for key, net in raw.items()})
+    registers = {'u_raw.' + k: v.replace('s.', 's.raw.', 1) for k, v in regs.items()}
+    compact(module, 'status', [0, 1, 2, 3, 4, 9, 10])
+    compact(module, 'u_centers.nominal', [14, 15, 45, 46, 47, 48, 49])
+    unfold = ['step', 'address', 'rawIn', 'portIn', 'pins', 'table', 'result', 'Engine.step', 'Engine.wires',
+              'Engine.data', 'Engine.go', 'Engine.control', 'sys', 'ite_true', 'ite_false', 'Bool.false_eq_true']
+    unfold.extend(x if '.' in x else 'Integrated.' + x for x in defs.split(', '))
+    for job, prefix, field in [('Port', '', 'port'), ('Centers', 'u_centers.', 'eng.d'),
+                               ('CalControl', 'u_centers.control.', 'eng.c'),
+                               ('Banks', 'u_centers.banks.', 'eng.b'), ('Divide', 'u_centers.divide.', 'eng.v')]:
+        for key, expr in jobs[job]['registers'].items():
+            registers[prefix + key] = expr.replace('s.', f's.{field}.', 1)
+        unfold.extend(term if '.' in term else f'{job}.{term}' for term in jobs[job]['unfold'].split(', '))
     return registers, ', '.join(dict.fromkeys(unfold))

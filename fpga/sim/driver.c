@@ -36,16 +36,14 @@ struct ptp_system_timestamp;
 struct ptp_clock_request { int type; struct ptp_extts_request extts; };
 struct ptp_clock_event { int type; unsigned index; u64 tick, timestamp; int64_t skew_q32; };
 struct mctc_channel {
-    unsigned bins;
     bool can_calibrate;
-    int64_t bin_center_q32[4];
     int64_t skew_q32;
 };
 struct mctc {
     struct ptp_clock_info info;
     char *base;
     bool has_pout, pout_on, ready, has_falling, bad;
-    unsigned rising, falling, enabled, calibrating_bins, nch, fifo_depth;
+    unsigned rising, falling, enabled, calibrating, nch, fifo_depth;
     u64 anchor_ns, anchor_cyc, mult, base_mult, generation;
     u32 anchor_frac;
     u64 pout_start, pout_phase, pout_period, pout_width, pout_next, pout_fall;
@@ -128,17 +126,9 @@ int main(void)
         if (op == 'C') {
             assert(scanf("%u", &mode) == 1);
             struct mctc m = { .base = regs, .ready = true, .has_falling = true, .base_mult = MCTC_NS_Q32 };
-            m.channels[2].bins = 4;
             m.channels[2].can_calibrate = true;
-            for (unsigned j = 0; j < 4; j++)
-                m.channels[2].bin_center_q32[j] = j+1;
-            int rc = mctc_calibrate_bins(&m, 2, false);
-            assert(rc == (mode == 2 ? -ETIMEDOUT : mode ? -EIO : 0) && !locked && !m.calibrating_bins);
-            for (unsigned j = 0; j < 4; j++) {
-                int64_t center;
-                assert(scanf("%" SCNd64, &center) == 1);
-                assert(m.channels[2].bin_center_q32[j] == center);
-            }
+            int rc = mctc_apply(&m, 2, false, MCTC_CAL_START);
+            assert(rc == (mode == 2 ? -ETIMEDOUT : mode ? -EIO : 0) && !locked && !m.calibrating);
             if (mode == 2) {
                 struct ptp_clock_request rq = { .type = PTP_CLK_REQ_EXTTS,
                     .extts = { .index = 2, .flags = PTP_RISING_EDGE } };
@@ -200,7 +190,6 @@ int main(void)
         ++trial;
         struct mctc m = { .ready = true, .has_falling = true, .base = regs,
                           .nch = 8, .fifo_depth = depth };
-        m.channels[k].bins = 4;
         m.channels[k].skew_q32 = -(int64_t)(k + 1);
         struct ptp_clock_request rq = { .type = PTP_CLK_REQ_EXTTS,
             .extts = { .index = k, .flags = edges << 1 } };

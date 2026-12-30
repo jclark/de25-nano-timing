@@ -1,3 +1,5 @@
+import TsSpec.Micro.Divide
+import TsSpec.CalPort
 import TsSpec.DeliveryExample
 import TsSpec.Delivery
 import TsSpec.Tables
@@ -11,8 +13,11 @@ open Lean TsSpec.Driver
 
 run_cmd do
   let checked := [
+    ``TsSpec.Micro.Divide.quotient,
+    ``TsSpec.CalPort.decimal_exact, ``TsSpec.CalPort.exact_readback, ``TsSpec.CalPort.atomic, ``TsSpec.CalPort.independent,
+    ``Manual.publish, ``TsSpec.CalPort.rejected, ``TsSpec.CalPort.automatic, ``TsSpec.CalPort.public_event,
     ``Delivery.capture_to_notification, ``Delivery.board_delivery, ``Examples.Delivery.edge,
-    ``initial_tables, ``Session.tables, ``Tables.read, ``Session.safe, ``Session.removed, ``Probe.start, ``Lifetime.Prefix.live,
+    ``initial_tables, ``Session.tables, ``Tables.read, ``Session.safe, ``Session.removed, ``Probe.start, ``Probe.channels, ``Probe.names, ``convert.exact, ``Lifetime.Prefix.live,
     ``Enable.authorized, ``Enable.success_masks, ``Enable.other, ``Enable.errors,
     ``History.publish, ``History.boundary, ``Halt.off, ``Lock.Execution.visible, ``Lock.Execution.published,
     ``Memory.missing_readback, ``Memory.Load.after_store, ``Memory.after_readback,

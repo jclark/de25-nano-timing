@@ -1,3 +1,4 @@
+import TsSpec.CalPort
 import TsSpec.Memory
 import TsSpec.Missed
 
@@ -12,7 +13,18 @@ structure Shared where
   reserved : Word := 0
   ready : Bool := false
   bad : Bool := false
-  tables : Nat → List Nat := fun _ => []
+  tables : Nat → List Nat := fun _ => [] -- logical view of the active FPGA banks
+  skew : Nat → Int := fun _ => 0
+
+def Shared.port (m : Shared) : CalPort.State := {active := m.tables, skew := m.skew}
+
+def Shared.setSkew (m : Shared) (k : Nat) (x : BitVec 64) :=
+  {m with skew := fun i => if i = k then x.toInt else m.skew i}
+
+def Shared.canSetSkew (m : Shared) (d : Device) (s : State) (k : Nat) :=
+  k < d.channels ∧ m.ready ∧ !m.bad ∧ readStatus d s ∧
+  !(m.reserved ||| m.enabled).getLsbD k ∧ !calBusy (read d s CAL).1 k ∧
+  (read d s IDLE).1.getLsbD k
 
 def Shared.Sane (m : Shared) := m.enabled = m.cfg.rise ||| m.cfg.fall
 

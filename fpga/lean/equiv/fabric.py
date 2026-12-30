@@ -1,7 +1,7 @@
 """Map the register block's submodule boundary to Fabric.Input."""
 
 fabric = dict(
-    top='ts', params='--keep-hierarchy -G NCH=2 -G PRESCALE=3 -G HAS_PEROUT=1 -G FIFO_AW=1 -G NREF=4',
+    top='ts_raw', params='--keep-hierarchy -G NCH=2 -G PRESCALE=3 -G HAS_PEROUT=1 -G FIFO_AW=1 -G NREF=4',
     inputs=dict(rst_s_n='i.resetN', avs_address='i.addr', avs_read='i.rd', avs_write='i.wr',
                 avs_writedata='i.value', avs_byteenable='i.bytes', pll_locked='i.pll',
                 clk_done='i.done', clk_cur='i.current', clk_fail='i.failure', clk_lost='i.lost',
@@ -17,7 +17,9 @@ fabric = dict(
                    was_lost='s.wasLost', chsel='s.ch', calbin='s.index', en_s='s.enable',
                    fall_s='s.falling', div_s='s.dividers', irq_en='s.irqEnable', irq='s.irq',
                    avs_readdatavalid='s.valid', avs_readdata='s.result'),
-    outputs=dict(cnt_f='s.counter', cnt_out='s.counter', clk_req='s.request', clk_sel='s.selection',
+    outputs=dict(idle='i.idle', chsel='s.ch', calbin='s.index', evt='i.evt',
+                 cal_busy='i.calBusy', cal_done='i.calDone', ready='lock s && !busy s', cal_count='i.counts',
+                 cnt_f='s.counter', cnt_out='s.counter', clk_req='s.request', clk_sel='s.selection',
                  avs_readdata='s.result', avs_readdatavalid='s.valid', avs_waitrequest='i.stall',
                  sample_data='sampleData i.pins i.mux i.calIn', cal_run='i.calRun',
                  pout='i.output', irq='s.irq'),
@@ -58,8 +60,8 @@ children = {
 }
 
 
-def boundary(module, inputs, outputs):
-    for instance, (kind, bindings) in children.items():
+def boundary(module, inputs, outputs, instances=children):
+    for instance, (kind, bindings) in instances.items():
         cell = module['cells'].pop(instance)
         if cell['type'].split('$')[0] != kind:
             raise ValueError(f'wrong module at {instance}')

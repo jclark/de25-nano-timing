@@ -1,7 +1,7 @@
 import TsSpec.Setup
 
-/-! Mask ownership at driver lock boundaries. Software can still be reading
-a histogram after BUSY clears, and BUSY can outlive the polling thread. -/
+/-! Mask ownership at driver lock boundaries. Software can still hold its
+reservation after BUSY clears, and BUSY can outlive the polling thread. -/
 namespace TsSpec.Driver
 open Bus Registers
 

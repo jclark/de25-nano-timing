@@ -92,7 +92,7 @@ module tb_ts #(parameter int PHASES = 12);
     always @(negedge clk_s) if (rst_s_n) begin
         if (irq !== irq_want) irq_bad++;
         if (irq) irq_hi++; else irq_lo++;
-        irq_want = dut.irq_en && (dut.u_fifo.wp != dut.u_fifo.rp || (dut.u_perout.pie && dut.u_perout.ppend));
+        irq_want = dut.u_raw.irq_en && (dut.u_raw.u_fifo.wp != dut.u_raw.u_fifo.rp || (dut.u_raw.u_perout.pie && dut.u_raw.u_perout.ppend));
     end
 
     // Drive the internal register port directly. tb_axi covers the adapter.
@@ -189,8 +189,13 @@ module tb_ts #(parameter int PHASES = 12);
             if (!e[31]) break;
             rd(A_EVT_LO, lo); rd(A_EVT_HI, hi);
             if (e[23:16] >= NCH) fail($sformatf("bad channel %0d", e[23:16]));
-            else check_event(int'(e[23:16]), PHASES * {hi, lo} + e[15:0], e[30]);
-            if (e[29:24] != 0 || e[15:0] >= PHASES) fail($sformatf("EVT %h: reserved bits", e));
+            else begin
+                int k;
+                k = (int'(e[15:0]) * PHASES) >> 16;
+                if (e[15:0] != ((2*k+1)*32768 + PHASES/2)/PHASES) fail("wrong default fraction");
+                check_event(int'(e[23:16]), PHASES * {hi, lo} + k, e[30]);
+            end
+            if (e[29:24] != 0) fail($sformatf("EVT %h: reserved bits", e));
         end
     endtask
 
@@ -217,11 +222,11 @@ module tb_ts #(parameter int PHASES = 12);
     int po_begins = 0;
     bit pout_q = 0, po_merged = 0;
     always @(negedge clk_f) pout_q = pout;
-    always @(dut.u_perout.pfire_f) begin po_begin_cnt = dut.cnt_f; po_begins++; po_merged = pout_q; end
+    always @(dut.u_raw.u_perout.pfire_f) begin po_begin_cnt = dut.cnt_f; po_begins++; po_merged = pout_q; end
     int po_unequal = 0;
-    always @(negedge clk_f) if (dut.u_perout.pout_r !== dut.u_perout.plv_f) po_unequal++;
+    always @(negedge clk_f) if (dut.u_raw.u_perout.pout_r !== dut.u_raw.u_perout.plv_f) po_unequal++;
     int cntp_bad = 0;
-    always @(negedge clk_f) if (dut.u_perout.cnt_p != dut.cnt_f + 64'd3) cntp_bad++;
+    always @(negedge clk_f) if (dut.u_raw.u_perout.cnt_p != dut.cnt_f + 64'd3) cntp_bad++;
 
     task automatic now(output longint unsigned v);
         logic [31:0] lo, hi;
@@ -335,6 +340,9 @@ module tb_ts #(parameter int PHASES = 12);
         rd(A_EVT, d); if ((d >> 16) != 32'hc000 + ch) fail("input not restored");
         wr(A_FALLING, 0);
         wr(A_ENABLE, 0);
+        repeat (20) @(posedge clk_s);
+        wr(A_CAL, 2048 + ch);
+        rd(A_CAL, d); if (d != 1024 + ch) fail("default command");
         $display("calibration: channel %0d, %0d rising edges", ch, PHASES*(PHASES+1)/2*n);
     endtask
 
@@ -361,7 +369,7 @@ module tb_ts #(parameter int PHASES = 12);
             @(posedge clk_f); #300;
             tin = '1; #100_000;
             tin = '0; #100_000;
-            if ((dut.u_fifo.req_s ^ dut.u_fifo.ack_s) !== '1)
+            if ((dut.u_raw.u_fifo.req_s ^ dut.u_raw.u_fifo.ack_s) !== '1)
                 fail($sformatf("congestion: not all channels waiting before pop %0d", j));
             rd(A_EVT, d);
             want = j < 64 ? NCH - 1 : (j - 64) % NCH;
@@ -432,7 +440,7 @@ module tb_ts #(parameter int PHASES = 12);
         if (!d[9]) fail("missing RESET");
         wr(A_CLEAR, 1);
         rd(A_STATUS, d); if (d[9]) fail("sticky RESET after CLEAR");
-        rd(8'h80, d); if (d != 1) fail("VERSION");
+        rd(8'h80, d); if (d != 2) fail("VERSION");
         rd(8'h84, d); if (d != ALL) fail("IDLE");
         rd(8'h88, d); if (d != 0) fail("UNCERTAIN");
         for (int i = 0; i < 32; i++) begin

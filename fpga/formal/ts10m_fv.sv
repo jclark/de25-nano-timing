@@ -140,11 +140,11 @@ module ts10m_fv (
         return int'(a != b) + int'(b != c) + int'(c != d) + int'(d != e) + int'(e != f) + int'(f != a);
     endfunction
     for (genvar i = 0; i < NCH; i++) begin : g_r1
-        always_comb R1_evt: assert (chg6(dut.u_capture.req_f[i], dut.u_capture.req_m1[i], dut.req_s[i],
-                                         dut.ack_s[i], dut.u_capture.ack_m1[i], dut.u_capture.ack_f[i]) <= 2);
+        always_comb R1_evt: assert (chg6(dut.u_raw.u_capture.req_f[i], dut.u_raw.u_capture.req_m1[i], dut.u_raw.req_s[i],
+                                         dut.u_raw.ack_s[i], dut.u_raw.u_capture.ack_m1[i], dut.u_raw.u_capture.ack_f[i]) <= 2);
     end
-    always_comb R1_snap: assert (chg6(dut.u_snapshot.snap_req_s, dut.u_snapshot.snap_m1, dut.u_snapshot.snap_f,
-                                      dut.u_snapshot.snap_ack_f, dut.u_snapshot.snap_ack_m1, dut.u_snapshot.snap_ack_s) <= 2);
+    always_comb R1_snap: assert (chg6(dut.u_raw.u_snapshot.snap_req_s, dut.u_raw.u_snapshot.snap_m1, dut.u_raw.u_snapshot.snap_f,
+                                      dut.u_raw.u_snapshot.snap_ack_f, dut.u_raw.u_snapshot.snap_ack_m1, dut.u_raw.u_snapshot.snap_ack_s) <= 2);
 
     // ------------------------------------------------------------ R2: conservation
     logic [3:0] captured [NCH], acked [NCH], taken [NCH], dropped [NCH], n_captured [NCH];
@@ -152,20 +152,20 @@ module ts10m_fv (
     initial for (int i = 0; i < NCH; i++) begin acked[i] = '0; taken[i] = '0; dropped[i] = '0; end
     always_comb
         for (int i = 0; i < NCH; i++)
-            n_captured[i] = captured[i] + 4'(dut.u_capture.req_f[i] != req_f_d[i]);
+            n_captured[i] = captured[i] + 4'(dut.u_raw.u_capture.req_f[i] != req_f_d[i]);
     logic [5:0] u_cap_pad;
-    fv_step u_cap (.d({6'd0, dut.u_capture.req_f, n_captured[1], n_captured[0]}),
+    fv_step u_cap (.d({6'd0, dut.u_raw.u_capture.req_f, n_captured[1], n_captured[0]}),
                    .q({u_cap_pad, req_f_d, captured[1], captured[0]}));
     always_ff @(posedge clk_s)
         for (int i = 0; i < NCH; i++) begin
-            if (dut.u_fifo.take_ok && 32'(dut.u_fifo.take_ch) == i) taken[i] <= taken[i] + 1'b1;
-            if (dut.resync && dut.req_s[i] != dut.ack_s[i]) dropped[i] <= dropped[i] + 1'b1;
+            if (dut.u_raw.u_fifo.take_ok && 32'(dut.u_raw.u_fifo.take_ch) == i) taken[i] <= taken[i] + 1'b1;
+            if (dut.u_raw.resync && dut.u_raw.req_s[i] != dut.u_raw.ack_s[i]) dropped[i] <= dropped[i] + 1'b1;
         end
     always_comb
         for (int i = 0; i < NCH; i++) acked[i] = taken[i] + dropped[i];
     for (genvar i = 0; i < NCH; i++) begin : g_r2
         // (n_captured: the captures so far, this step's included)
-        always_comb R2_inflight: assert (4'(n_captured[i] - acked[i]) == 4'(dut.u_capture.req_f[i] != dut.ack_s[i]));
+        always_comb R2_inflight: assert (4'(n_captured[i] - acked[i]) == 4'(dut.u_raw.u_capture.req_f[i] != dut.u_raw.ack_s[i]));
     end
 
     // ------------------------------------------------------------ F1, F2: NOW_LO
@@ -176,16 +176,16 @@ module ts10m_fv (
     wire rd_now = read && address == 8'h20;
     always_ff @(posedge clk_s) begin
         rd_now_d <= rd_now && waitrequest;
-        if (rd_now && !rd_now_d) cnt_start <= dut.cnt_f;
+        if (rd_now && !rd_now_d) cnt_start <= dut.u_raw.cnt_f;
         now_wait <= (rd_now && waitrequest) ? now_wait + 1'b1 : '0;
-        timed_out <= dut.u_snapshot.now_to;
+        timed_out <= dut.u_raw.u_snapshot.now_to;
         now_ret <= rd_now && !waitrequest;     // readdatavalid of a NOW_LO read follows
         if (rd_now && !waitrequest) begin
-            if (!dut.u_snapshot.now_to)
-                F1_fresh: assert (dut.u_snapshot.now_f >= cnt_start && dut.u_snapshot.now_f <= dut.cnt_f);
+            if (!dut.u_raw.u_snapshot.now_to)
+                F1_fresh: assert (dut.u_raw.u_snapshot.now_f >= cnt_start && dut.u_raw.u_snapshot.now_f <= dut.u_raw.cnt_f);
         end
         F2_bounded: assert (32'(now_wait) <= NOW_TO + 2);
-        if (now_ret && readdatavalid && timed_out) F1_none: assert (readdata == 0 && dut.now_hi == 0 && dut.now_bad);
+        if (now_ret && readdatavalid && timed_out) F1_none: assert (readdata == 0 && dut.u_raw.now_hi == 0 && dut.u_raw.now_bad);
     end
 
     // ------------------------------------------------------------ S1: STATUS
@@ -202,8 +202,8 @@ module ts10m_fv (
     logic [DIV_W-1:0] position = '0, n1 = '0;
     logic en1_d = 0, changed = 0, saw_edge = 0;
     wire edge1 = hit[1] && !falling[1];
-    wire enabled = dut.u_capture.en_f[1];
-    wire same_div = !en1_d || (!changed && dut.div_s[1] == n1);
+    wire enabled = dut.u_raw.u_capture.en_f[1];
+    wire same_div = !en1_d || (!changed && dut.u_raw.div_s[1] == n1);
     always_ff @(posedge clk_f) begin
         en1_d <= enabled;
         if (!enabled) begin
@@ -211,12 +211,12 @@ module ts10m_fv (
             changed <= 0;
             saw_edge <= 0;
         end else begin
-            if (!en1_d) n1 <= dut.div_s[1];
-            else if (dut.div_s[1] != n1) changed <= 1;
+            if (!en1_d) n1 <= dut.u_raw.div_s[1];
+            else if (dut.u_raw.div_s[1] != n1) changed <= 1;
             if (edge1) begin
                 if (same_div)
-                    D1_div: assert ((dut.u_capture.pre_f[1] == '0) == (position == '0));
-                position <= position == dut.div_s[1] ? '0 : position + 1'b1;
+                    D1_div: assert ((dut.u_raw.u_capture.pre_f[1] == '0) == (position == '0));
+                position <= position == dut.u_raw.div_s[1] ? '0 : position + 1'b1;
                 saw_edge <= 1;
             end
         end
@@ -228,18 +228,18 @@ module ts10m_fv (
     logic reset_with_snap = 1'b0;
     always_ff @(posedge clk_s) begin
         if (c_out && c_rst_eff) stopped_in_req <= 1'b1;
-        if (dut.resync) begin
+        if (dut.u_raw.resync) begin
             resyncs <= (resyncs != 2'd3) ? resyncs + 1'b1 : resyncs;
             post <= 1'b0;
-            fifo_empty_at <= dut.empty && dut.u_capture.req_f[0] == dut.ack_s[0];
-        end else if (dut.u_fifo.take_ok && dut.u_fifo.take_ch == 1'b0 && fifo_empty_at && resyncs != 0)
+            fifo_empty_at <= dut.u_raw.empty && dut.u_raw.u_capture.req_f[0] == dut.u_raw.ack_s[0];
+        end else if (dut.u_raw.u_fifo.take_ok && dut.u_raw.u_fifo.take_ch == 1'b0 && fifo_empty_at && resyncs != 0)
             post <= 1'b1;
-        if (!rst_s_n && dut.u_snapshot.snap_req_s != dut.u_snapshot.snap_ack_s) reset_with_snap <= 1'b1;
-        C_stop_switch: cover (dut.resync && stopped_in_req);
+        if (!rst_s_n && dut.u_raw.u_snapshot.snap_req_s != dut.u_raw.u_snapshot.snap_ack_s) reset_with_snap <= 1'b1;
+        C_stop_switch: cover (dut.u_raw.resync && stopped_in_req);
         C_evt_after:   cover (post && readdatavalid && readdata[31] && readdata[23:16] == 8'd0);
         C_two_switch:  cover (resyncs == 2'd2);
         C_now_fail:    cover (now_ret && readdatavalid && timed_out);
-        C_full_resync: cover (dut.resync && dut.u_fifo.full);
+        C_full_resync: cover (dut.u_raw.resync && dut.u_raw.u_fifo.full);
         C_reset_snap:  cover (reset_with_snap && now_ret && readdatavalid && !timed_out);
     end
     always_ff @(posedge clk_f)

@@ -14,6 +14,9 @@ static struct resource mapping;
 static struct mctc *driver;
 static u32 reg[64], mac[160], bins, divs[32], hist[128];
 #define REG(off) reg[(off)/4]
+static unsigned char halves[128];
+static s64 active[32][128], staged[128];
+static unsigned command;
 static unsigned step, inject, ncleanup, irq, group, mapped, posted, reads, writes;
 static unsigned diagnostics, events, pops, arms, attempts, changes, mdio, fail_mdio;
 static unsigned mac_bytes;
@@ -87,20 +90,20 @@ void *devm_platform_get_and_ioremap_resource(struct platform_device *p, int i,
 static void remove_group(void *p)
 {
 	assert(group && driver->ready == !!REG(MCTC_CTRL));
-	assert(p == (group == 2 ? &driver->skew_group : &driver->bin_centers_group));
+	assert(p == &driver->channels[group - 1].group);
 	group--;
 }
 int devm_device_add_group(struct device *d, struct attribute_group *g)
 {
 	if (fail()) return -ENOMEM;
-	assert(driver == d->data && driver->ready && group < 2);
-	assert(g == (group ? &driver->skew_group : &driver->bin_centers_group));
-	assert(!strcmp(g->name, group ? "skew" : "bin_centers"));
-	for (unsigned ch = 0; ch < driver->nch; ch++) {
-		struct mctc_channel *c = &driver->channels[ch];
-		assert(g->attrs[ch] == (group ? &c->skew_attr.attr : &c->attr.attr));
-	}
-	assert(g->attrs[driver->nch] == NULL);
+	assert(driver == d->data && driver->ready && group < driver->nch);
+	struct mctc_channel *c = &driver->channels[group];
+	char name[32];
+	snprintf(name, sizeof(name), "channel%u", group);
+	assert(g == &c->group && !strcmp(g->name, name));
+	assert(g->attrs[0] == &c->skew_attr.attr && !strcmp(g->attrs[0]->name, "skew"));
+	assert(g->attrs[1] == (c->length ? &c->attr.attr : NULL) && !g->attrs[2]);
+	if (c->length) assert(!strcmp(c->attr.attr.name, (char *)&REG(0xac)));
 	group++;
 	push(remove_group, g);
 	return 0;
@@ -179,23 +182,6 @@ int sysfs_emit_at(char *buf, int at, const char *fmt, ...)
 	assert(len > 0 && len < 4096-at);
 	return len;
 }
-int kstrtodec64(const char *s, unsigned scale, s64 *result)
-{
-	/* Input already checked for syntax and length by mctc_parse_ns. */
-	unsigned __int128 v = 0;
-	bool neg = *s == '-';
-	if (neg || *s == '+') s++;
-	while (isdigit(*s)) v = v*10 + (*s++ - '0');
-	if (*s++ != '.') return -EINVAL;
-	while (scale--) {
-		v *= 10;
-		if (isdigit(*s)) v += *s++ - '0';
-	}
-	if (*s || v > (u64)KTIME_MAX + neg) return -ERANGE;
-	*result = neg ? -(__int128)v : (__int128)v;
-	return 0;
-}
-
 struct device_node *of_parse_phandle(struct device_node *n, const char *name, int i)
 {
 	assert(!strcmp(name, "jclark,smtg-mac") && !i);
@@ -273,7 +259,7 @@ static void agree(void)
 	assert(!locked && !posted);
 	assert(driver->enabled == (driver->rising | driver->falling));
 	assert(driver->rising == REG(0x18) && driver->falling == REG(0x3c));
-	assert(!(driver->enabled & driver->calibrating_bins));
+	assert(!(driver->enabled & driver->calibrating));
 }
 static void apply(unsigned off, u32 v)
 {
@@ -297,12 +283,29 @@ static void apply(unsigned off, u32 v)
 		assert(!phc.live && (REG(0x68) & BIT(k)));
 		divs[k] = v;
 		return;
-	case 0x8c: assert(v < (REG(4) & 255)); break;
+	case 0x8c:
+		assert(v < (REG(4) & 255));
+		memset(halves, 0, sizeof(halves));
+		break;
 	case 0x98:
-		assert(locked && (v & 256) && !(cal & 512) && !(driver->enabled & BIT(v & 31)));
+		command = v & ~31u;
+		assert(locked && (command == 256 || command == 2048 || command == 4096) && !(cal & 512) && !(driver->enabled & BIT(v & 31)));
+		if (command == 4096) {
+			assert((v & 31) == REG(0x8c));
+			for (unsigned i = 0; i < bins; i++) assert(halves[i] == 3);
+		}
+		memset(halves, 0, sizeof(halves));
 		v = 512 | (v & 31);
 		break;
-	case 0x9c: assert(!locked && v < bins && (cal & 1024)); break;
+	case 0x9c: assert(!locked && v < bins && driver->cal_lock.held); break;
+	case 0xa4: case 0xa8: {
+		unsigned i = REG(0x9c);
+		assert(driver->cal_lock.held && i < bins && !(cal & 512));
+		halves[i] |= off == 0xa4 ? 1 : 2;
+		staged[i] = off == 0xa4 ? ((u64)staged[i] & ~0xffffffffULL) | v :
+					 ((u64)v << 32) | (u32)staged[i];
+		break;
+	}
 	case 0x6c:
 		if (v == 64) { REG(off) &= ~64; return; }
 		if (v & 1) {
@@ -359,6 +362,30 @@ void writel(u32 v, void *p)
 	pending_value = v;
 }
 
+/* FPGA model for the two sampler formats exercised below. */
+static bool complete(unsigned ch)
+{
+	u64 period = driver->base_mult, total = 0, sum = 0;
+	if (command == 256) {
+		for (unsigned i = 0; i < bins; i++) total += hist[i];
+		if (total < 4096 || total >= 524288) return false;
+	}
+	for (unsigned i = 0; i < bins; i++) {
+		if (command == 256) {
+			u64 x = ((2*sum + hist[i])*period + total)/(2*total);
+			staged[i] = x < period ? x : period-1;
+			sum += hist[i];
+		} else if (command == 2048) {
+			staged[i] = ((2*i+1)*period + bins)/(2*bins);
+		}
+		if (!strcmp((char *)&REG(0xac), "bin_centers") &&
+		    ((u64)staged[i] >= period || (i && staged[i] < staged[i-1])))
+			return false;
+	}
+	memcpy(active[ch], staged, bins*sizeof(s64));
+	return true;
+}
+
 u32 readl(void *p)
 {
 	assert(mapped);
@@ -374,7 +401,7 @@ u32 readl(void *p)
 		apply(posted, pending_value);
 		posted = 0;
 	}
-	if (phc.live && off != 12 && off != 0x98 && off != 0xa0)
+	if (phc.live && off != 12 && off != 0x98 && off != 0xa4 && off != 0xa8)
 		assert(locked);
 	switch (off) {
 	case 0x20:
@@ -393,21 +420,23 @@ u32 readl(void *p)
 		if (!locked && (REG(off) & 512)) {
 			unsigned ch = REG(off) & 31;
 			if (interleave) {
-				assert(driver->calibrating_bins == BIT(ch));
+				assert(driver->calibrating == BIT(ch));
 				struct device_attribute *skew = &driver->channels[ch].skew_attr;
 				assert(skew->store(&pdev.dev, skew, "0.0", 3) == -EBUSY);
 				if (interleave == 1) return REG(off);
 				REG(off) = 1024 | ch;
 				assert(edge(ch, 2, 1) == -EBUSY);
 				assert(edge(ch ^ 1, 2, 1) == 0);
-				assert(mctc_calibrate_bins(driver, ch ^ 1, false) == -EBUSY);
+				assert(mctc_apply(driver, ch ^ 1, false, MCTC_CAL_START) == -EBUSY);
 				agree();
-				if (interleave == 3) mctc_driver.shutdown(&pdev);
+				assert(driver->cal_lock.held); /* shutdown waits here */
 			}
-			REG(off) = 1024 | ch;
+			REG(off) = (complete(ch) ? 1024 : 0) | ch;
 		}
 		break;
-	case 0xa0: return hist[REG(0x9c)];
+	case 0xa4: case 0xa8:
+		assert(!locked && driver->cal_lock.held);
+		return (u64)active[REG(0x8c)][REG(0x9c)] >> (off == 0xa4 ? 0 : 32);
 	}
 	return REG(off);
 }
@@ -452,7 +481,9 @@ static void init(unsigned nch, unsigned depth, unsigned b, unsigned caps)
 	mapping.size = 256;
 	mac_bytes = sizeof(mac);
 	REG(0) = 0x4d435431;
-	REG(0x80) = 1;
+	REG(0x80) = 2;
+	memcpy(&REG(0xac), "bin_centers", 12);
+	memset(active, 0, sizeof(active));
 	REG(4) = nch | (depth << 8) | (caps << 20);
 	REG(8) = 1000000000;
 	REG(12) = 0x301;
@@ -484,7 +515,7 @@ static void lifetime(void)
 }
 static void discovery(void)
 {
-	for (unsigned i = 0; i < 14; i++) {
+	for (unsigned i = 0; i < 23; i++) {
 		init(1, 1, 1, 0);
 		switch (i) {
 		case 0: mapping.size--; break;
@@ -498,22 +529,35 @@ static void discovery(void)
 		case 8: REG(8) = 999999; break;
 		case 9: REG(8)++; break;
 		case 10: REG(0x1c) = 2; break;
-		case 11: bins = 0; break;
+		case 11: bins = 0; REG(4) |= BIT(22); break;
 		case 12: bins = 129; break;
 		case 13: REG(0x68) = 2; break;
+		case 14: REG(0xac) = 0; break;
+		case 15: memcpy(&REG(0xac), "skew", 5); break;
+		case 16: memset(&REG(0xac), 'a', 16); break;
+		case 17: REG(0xac) = '/'; break;
+		case 18: REG(0xac) = 0x20; break;
+		case 19: REG(0xac) = 0x7f; break;
+		case 20: REG(0xac) = 0xe0; break;
+		case 21: REG(0xac) = '.'; break;
+		case 22: REG(0xac) = 0x612e62; break;
 		}
 		assert(probe() < 0);
 		if (i < 11) assert(!writes);
 		if (i < 3) assert(reads == i);
 		unwind();
 	}
+	init(1, 1, 1, 0);
+	memcpy(&REG(0xac), "!A-~", 5);
+	assert(!probe());
+	unwind();
 	for (unsigned i = 1; i <= 128; i++) {
 		init((i-1)%32+1, (i-1)%12+1, i, i%8);
 		nohub = 1;
 		assert(!probe());
 		assert(!driver->capture && !driver->info.getcrosststamp);
 		assert(driver->nch == (i-1)%32+1 && driver->fifo_depth == 2U << ((i-1)%12));
-		assert(driver->channels[driver->nch-1].bins == i);
+		assert(driver->channels[driver->nch-1].length == i);
 		assert(driver->has_pout == !!(i & 2) && driver->has_falling == !!(i & 1));
 		assert(edge(driver->nch-1, 4, 1) == (i%2 ? 0 : -EOPNOTSUPP));
 		agree();
@@ -550,17 +594,45 @@ static void tables(void)
 	struct device_attribute *a = &c->attr;
 	char page[4096];
 	s64 saved[128];
-	memcpy(saved, c->bin_center_q32, sizeof(saved));
+	memcpy(saved, active[0], sizeof(saved));
 	int n = a->show(&pdev.dev, a, page);
 	assert(n > 0 && n < 4096 && page[n-1] == '\n');
-	memset(c->bin_center_q32, 0, sizeof(saved));
+	memset(active[0], 0, sizeof(saved));
 	assert(a->store(&pdev.dev, a, page, n) == n);
-	assert(!memcmp(saved, c->bin_center_q32, sizeof(saved)));
+	assert(!memcmp(saved, active[0], sizeof(saved)));
 	assert(!edge(0, 2, 1));
 	assert(a->store(&pdev.dev, a, page, n) == -EBUSY);
 	assert(!edge(0, 2, 0));
 	page[2] = 0;
 	assert(a->store(&pdev.dev, a, page, n) == -EINVAL);
+	unwind();
+
+	init(1, 6, 0, 0);
+	assert(!probe() && !driver->channels[0].attrs[1]);
+	unwind();
+
+	/* A reload must discard custom values even if the burst fails. */
+	init(1, 6, 1, 4);
+	active[0][0] = 1;
+	hist[0] = 0;
+	assert(!probe() && active[0][0] == 1LL << 31);
+	unwind();
+
+	init(2, 6, 3, 3);
+	memcpy(&REG(0xac), "offsets", 8);
+	assert(!probe());
+	c = driver->channels;
+	a = &c->attr;
+	assert(!strcmp(a->attr.name, "offsets") && active[0][1] == 1LL << 31);
+	assert(a->store(&pdev.dev, a, "calibrate", 9) == -EOPNOTSUPP);
+	const char *line = "-2147483648.0 -0.0000000002 2147483647.9999999998\n";
+	n = strlen(line);
+	assert(a->store(&pdev.dev, a, line, n) == n);
+	assert(active[0][0] == S64_MIN && active[0][1] == -1 && active[0][2] == KTIME_MAX);
+	assert(a->show(&pdev.dev, a, page) == n && !strcmp(line, page));
+	assert(a->store(&pdev.dev, a, "default", 7) == 7);
+	assert(active[0][1] == 1LL << 31);
+	assert(a->store(&pdev.dev, a, page, n) == n && active[0][1] == -1);
 	unwind();
 
 	init(2, 6, 2, 7);
@@ -569,21 +641,23 @@ static void tables(void)
 	a = &c->attr;
 	struct device_attribute *skew = &c->skew_attr;
 	assert(group == 2 && !c->skew_q32);
+	assert(skew->store(&pdev.dev, skew, "2.0", 3) == 3);
+	assert(skew->store(&pdev.dev, skew, "default", 7) == 7 && !c->skew_q32);
 	assert(skew->store(&pdev.dev, skew, "-1.375", 6) == 6);
 	assert(skew->show(&pdev.dev, skew, page) == 7 && !strcmp(page, "-1.375\n"));
 	assert(skew->store(&pdev.dev, skew, "1.0 2.0", 7) == -EINVAL);
-	assert(skew->store(&pdev.dev, skew, "-922337203.6854775808", 21) == -ERANGE);
+	assert(skew->store(&pdev.dev, skew, "2147483648.0", 12) == -ERANGE);
 	const char *bad[] = {"-0.1 0.5", "0.4 0.3", "0.4 1.0", "0.4", ".1 0.2",
 			     "0.12345678901 0.8", "0.5 0.7 ", "0.5 0.7 0.9", "0.0 99999999999.0"};
 	for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); i++)
-		assert(a->store(&pdev.dev, a, bad[i], strlen(bad[i])) == -EINVAL);
+		assert(a->store(&pdev.dev, a, bad[i], strlen(bad[i])) < 0);
 	assert(a->store(&pdev.dev, a, "0.0 0.5", 7) == 7);
 	hist[0] = hist[1] = 0;
-	assert(a->store(&pdev.dev, a, "calibrate", 9) == -EIO && !c->bin_center_q32[0]);
+	assert(a->store(&pdev.dev, a, "calibrate", 9) == -EIO && !active[0][0]);
 	hist[0] = 4096;
 	interleave = 1;
 	assert(a->store(&pdev.dev, a, "calibrate", 9) == -ETIMEDOUT);
-	assert(!driver->calibrating_bins && edge(0, 2, 1) == -EBUSY);
+	assert(!driver->calibrating && edge(0, 2, 1) == -EBUSY);
 	agree();
 	REG(0x98) = 1024;
 	assert(!edge(0, 2, 1));
@@ -591,13 +665,14 @@ static void tables(void)
 	agree();
 	assert(!edge(0, 2, 0));
 	interleave = 2;
-	assert(a->store(&pdev.dev, a, "calibrate", 9) == 9 && c->bin_center_q32[0] == 1LL << 31);
+	assert(a->store(&pdev.dev, a, "calibrate", 9) == 9 && active[0][0] == 1LL << 31);
 	assert(c->skew_q32 == -(11LL << 29) && !c[1].skew_q32);
 	assert(!edge(1, 2, 0));
 	hist[1] = 4096;
-	interleave = 3;
-	assert(a->store(&pdev.dev, a, "calibrate", 9) == -EIO);
-	assert(c->bin_center_q32[0] == 1LL << 31 && !driver->ready && !driver->enabled);
+	assert(a->store(&pdev.dev, a, "calibrate", 9) == 9);
+	mctc_driver.shutdown(&pdev);
+	assert(a->store(&pdev.dev, a, "default", 7) == -EIO);
+	assert(active[0][0] == 1LL << 30 && !driver->ready && !driver->enabled);
 	unwind();
 }
 
@@ -617,7 +692,7 @@ static void service(void)
 		if (corrected) assert(skew->store(&pdev.dev, skew, "1.5", 3) == 3);
 		for (unsigned i = 0; i < 32; i++) assert(!edge(i, 6, 1));
 		agree();
-		REG(0x28) = 0xc01f0001;
+		REG(0x28) = 0xc01fc000;
 		REG(0x2c) = tick;
 		REG(0x30) = tick >> 32;
 		REG(0x5c) = 255U << 24;

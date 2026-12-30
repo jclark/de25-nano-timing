@@ -1,7 +1,7 @@
 import TsSpec.Bus
 
 /-!
-# One locked 0.1 driver read
+# One locked raw driver read
 
 Only successful insertions, lock loss and reset can intervene. The first gap includes
 any insertion on the EVT clock. Reset invalidates outstanding snapshots.
@@ -108,7 +108,7 @@ theorem transaction (d : Device) (s : Bus.State) (e : Event) (xs : List Event)
   let a := between p t.beforeLo
   let b := between a t.beforeHi
   have hd := Registers.header e.header (Nat.lt_of_lt_of_le valid.1 d.channelsOK.2)
-    (Nat.lt_of_lt_of_le valid.2 (d.binsOK _ valid.1).2)
+    (Nat.lt_trans valid.2 (Nat.lt_succ_of_le (d.binsOK _ valid.1).2))
   have eq : read d {s with queue := ⟨e :: xs, old⟩} t =
       (if healthy (finalState p t).status then
         .record ⟨e.header, hi b.queue ++ lo a.queue⟩ else .failed, finalState p t) := by

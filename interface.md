@@ -1,4 +1,4 @@
-# Multi-channel timestamping clock register interface, version 0.1
+# Multi-channel timestamping clock register interface, version 0.2
 
 The [DE25-Nano design](how-it-works.md#register-map) implements this
 version. Older prototypes used a different ID and different time units.
@@ -18,18 +18,16 @@ initial value is arbitrary. NOW, the counter supplied to a hub, event
 ticks and output targets use this same scale. Widths are in ticks.
 Adjusting the software clock leaves the counter alone.
 
-A channel divides a tick into B intervals, numbered 0 through B − 1 in
-increasing time order. An event gives the tick and the bin containing
-the edge. The last bin before tick t belongs to tick t − 1. The FPGA
-accounts for all decoder and pipeline latency. The bin identifies the
-same interval for both edge directions and in calibration results.
-Widths may differ. A bin number carries no unit of time.
+The time of an event is tick + fraction / 65536. The FPGA accounts for
+sampling and pipeline latency and applies the sampler calibration for
+both directions. Zero is the start of the tick and 65535 is the last
+position before the next tick. Even at tick 2⁶⁴ − 1, rounding within a
+tick never changes the reported tick.
 
-For example, at 400 MHz the counter, NOW and output targets all advance
-on a 2.5 ns grid whether a channel uses four phases, eight phases or
-a delay-line TDC. Channels can have different bin counts. A driver
-uses each channel's bin centres and can apply a separate signed skew
-correction. Neither correction applies to NOW or output targets.
+At 400 MHz, NOW and output targets use a 2.5 ns grid and the event
+fraction has a step of about 0.038 ps. The driver scales the timestamp
+at the current PHC rate and subtracts the channel's signed input skew
+at that rate. Neither correction applies to NOW or output targets.
 
 ## Access and discovery
 
@@ -40,7 +38,7 @@ of a register without read side effects, such as STATUS, before relying
 on its completion. Serialise access to each multiword operation and
 each index and its data. One owner controls the device.
 
-Write zero to reserved bits. In 0.1 reserved bits and unused offsets
+Write zero to reserved bits. In 0.2 reserved bits and unused offsets
 read zero and ignore writes. Read-only registers ignore writes.
 Write-only registers read zero. Absent optional blocks read zero and
 ignore writes. A channel mask uses bit n for channel n. Bits for
@@ -58,7 +56,7 @@ nonexistent channels read zero and ignore writes.
 | 1C | INTERNAL | R | Mask of channels internal to the device |
 | 20 | NOW_LO | R | Take snapshot, return low word |
 | 24 | NOW_HI | R | High word of that snapshot |
-| 28 | EVT | R | 31 valid, 30 falling, 23:16 channel, 15:0 bin |
+| 28 | EVT | R | 31 valid, 30 falling, 23:16 channel, 15:0 unsigned Q16 fraction of tick |
 | 2C | EVT_LO | R | Low word of popped tick |
 | 30 | EVT_HI | R | High word of popped tick |
 | 34 | CLKSEL | RW | 2:0 requested reference |
@@ -71,43 +69,51 @@ nonexistent channels read zero and ignore writes.
 | 6C | PEROUT | RW | Output control and status |
 | 70, 74 | TARGET_LO, TARGET_HI | RW | Output target, low word first |
 | 78, 7C | WIDTH_LO, WIDTH_HI | RW | Pulse width, low word first |
-| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000001 |
+| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000002 |
 | 84 | IDLE | R | Mask of channels acknowledged disabled |
 | 88 | UNCERTAIN | R | Mask of channels whose missed counts may be incomplete |
-| 8C | CHSEL | RW | 4:0 channel for CHINFO and DIV |
-| 90 | CHINFO | R | 15:0 B, 16 calibration available for this channel |
+| 8C | CHSEL | RW | 4:0 channel for CHINFO, DIV and calibration array |
+| 90 | CHINFO | R | 15:0 array length, 16 automatic calibration |
 | 94 | DIV | RW | 23:0 divisor minus one for CHSEL |
-| 98 | CAL | RW | 4:0 channel, 8 START on write, 9 BUSY, 10 DONE |
-| 9C | CALBIN | RW | 15:0 bin for CAL_COUNT |
+| 98 | CAL | RW | 4:0 channel, 8 START, 9 BUSY, 10 DONE, 11 DEFAULT, 12 REPLACE |
+| 9C | CALBIN | RW | 15:0 array index for CAL_LO, CAL_HI and CAL_COUNT |
 | A0 | CAL_COUNT | R | Number of calibration edges in the selected bin |
+| A4, A8 | CAL_LO, CAL_HI | RW | Active value on read, staging on write, Q32 ns |
+| AC–B8 | CAL_NAME0..3 | R | Calibration name, NUL padded, low byte first |
 
 MCT1 identifies the register family. VERSION gives the interface version.
 Check the mapping covers 256 bytes, then read ID and VERSION in order.
 Reject a short mapping, unknown ID or unsupported version before
 writing anything. Ignore unknown read bits.
 
-Before 1.0, require an exact version match (currently 0.1). From 1.0
+Before 1.0, require an exact version match (currently 0.2). From 1.0
 onward, a change requiring driver participation needs a new major
 version. Minor revisions within a stable major version may add optional
 features in reserved space while preserving all defined operations and
 zero writes to old reserved bits.
 
 INFO, FREQ, INTERNAL, DIVMASK, REFINFO, REFFREQ and each channel's
-CHINFO are constant for the lifetime of the device. Validate them before
-enabling capture. Require 1–32 channels, FIFO log₂ depth 1–12, 0–4
-external references, a nonzero FREQ and 1–65535 bins per channel.
-CHSEL outside the channel range makes CHINFO and DIV read zero and
-DIV writes ineffective. INFO calibration is set exactly when at least
-one channel supports calibration. Reject inconsistent descriptions,
-invalid reference mappings and sizes or frequencies outside the
-driver's arithmetic or storage limits. An optional feature can be left
-disabled if the driver can safely ignore it.
+CHINFO and calibration name are constant for the lifetime of the device.
+Validate them before enabling capture. Require 1–32 channels, FIFO log₂
+depth 1–12, 0–4 external references and a nonzero FREQ. The Linux driver
+supports 1 MHz through 1 GHz. An invalid CHSEL makes CHINFO, DIV, the
+name and the indexed values read zero and DIV writes ineffective.
+
+Each channel advertises at most one sampler array. CHINFO gives its
+length in values and whether START is supported. Length zero means
+neither an array nor START. INFO bit 22 is set exactly when some channel
+supports START. With nonzero length read the four CAL_NAME words in
+order, least significant byte first. Use 1–15 ASCII characters followed
+by NUL and zero padding. Use printable ASCII bytes 0x21–0x7e. Exclude
+`/` and `.` anywhere in the name and reserve the name `skew`. The driver
+supplies `skew` itself. The name defines the meaning and order of the
+values. The Linux driver accepts up to 128 values for one sysfs page.
 
 ## Initialisation and failure
 
 Reset leaves the interrupt disabled and low, both edge masks zero,
 the FIFO empty, both read latches zero, MISSED and UNCERTAIN zero,
-CHSEL, all dividers, CAL and CALBIN zero, calibration idle without results, and the
+CHSEL, all dividers, CAL and CALBIN zero, calibration idle with default arrays, and the
 output low with all its registers zero. It returns to reference 0 (SWITCHING stays set until any outstanding
 request and the return complete) and clears switch failure, LOCK_LOST and NOW_FAILED. RESET is set even
 on power-up. Live status, including IDLE and LOCKED, reflects actual
@@ -195,8 +201,8 @@ transfer and no intervening clear, switch or reset.
 
 1. Read EVT. An empty queue returns zero and leaves the event latch
    unchanged. Otherwise atomically remove the head, return its header
-   with valid set and latch its entire tick. Channel and bin are zero
-   based and strictly below the advertised counts.
+   with valid set and latch its entire tick. The zero-based channel is
+   below the advertised count. All 16-bit fractions are valid.
 2. If valid, read EVT_LO and EVT_HI and combine as HI × 2³² + LO. These
    reads have no side effects. Only a successful EVT read or reset
    replaces the latch. In particular, NOW has its own latch.
@@ -224,32 +230,55 @@ counts and clock faults have no interrupt of their own.
 
 ## Calibration
 
-CAL takes its own channel number, independent of CHSEL. Write START
-and the channel in one word. Accept only when that channel supports
-calibration and is idle, BUSY is clear, the clock is locked and no
-switch is in progress. Ignore other writes. Acceptance records the
-channel, sets BUSY and clears DONE. An eligible retry sets BUSY even
-if the previous burst's gate acknowledgement is still returning. If it
-remains high when the new counting window should open, the burst fails
-without opening the gate. While BUSY, force both of that
-channel's edge masks off and ignore attempts to enable it.
+Read the active array by writing CHSEL once and then, for each index
+from zero, writing CALBIN and reading CAL_LO and CAL_HI. Combine the
+words as a signed two’s complement integer in units of 2⁻³² nominal ns.
+An out-of-range index reads zero. Serialise the entire transfer with
+other users of the indices and with commands. Wait for BUSY to clear
+before reading a complete array.
 
-Measure rising edges distributed across the period through the same
-decoder as real edges, before division. Keep them out of the FIFO and
-missed counts. Leave other channels and clock references undisturbed.
-Restore the input and allow it to settle before releasing the channel.
-On success clear BUSY and set DONE. On failure, timeout or lock loss
-stop the source and clear both bits. Results are invalid until DONE.
+Write a channel number and exactly one command bit to CAL. The channel
+must be idle, the engine free and the clock locked outside a switch.
+Ignore ineligible requests. Command bits read zero. An accepted command
+records the channel, clears DONE and invalidates the staging area for
+the next command. BUSY covers measurement, calculation and validation.
+Completion can be immediate. Check the channel and DONE after BUSY
+clears. Failure clears both bits and preserves the entire active array.
 
-While DONE is set, write CALBIN then read CAL_COUNT for each bin of
-the recorded channel. Invalid indices and invalid results read zero.
-Counts are unsigned and must fit without wrapping or saturation, or
-the burst fails. Results remain stable until another accepted START or
-reset. Serialise the whole burst and readout against another START.
-Drivers may check the total and reject empty bins, retain old tables
-on failure and choose equal nominal bins as a fallback. For n counts in
-one bin, s in preceding bins and N in all, its estimated centre in ticks
-is (2s + n)/(2N).
+- **START** measures and installs new values on a channel advertising
+  automatic calibration.
+- **DEFAULT** restores that channel's reset values.
+- **REPLACE** installs a complete staged array. First write CHSEL, then
+  for each index write CALBIN and both data words using full-word writes
+  with BUSY clear. Writes to CHSEL discard all staged halves, even if
+  the channel stays the same. REPLACE fails if CHSEL differs from the
+  command channel, any half is missing or the sampler rejects a value.
+
+While BUSY, ignore CLKSEL writes and force both edge masks off for the
+reserved channel. Other channels continue capturing. Lock loss aborts
+the operation. A software timeout alone does not cancel a command.
+Check BUSY before reusing the port. Reset discards staging and restores
+all default arrays. CLEAR leaves calibration alone.
+
+The twelve-phase sampler advertises `bin_centers`, twelve positions in
+order from the start of a tick. Values must be nondecreasing, at least
+zero and strictly less than the nominal period P rounded to Q32 ns.
+The default for bin k of B is (2k + 1)P / (2B). START counts rising
+edges from an internal source through the same decoder before division,
+outside FIFO and miss accounting. Restore the input and allow it to
+settle before releasing the channel. For n edges in a bin, s in earlier
+bins and N in total, use (2s + n)P / (2N). Require 4096 ≤ N < 524288.
+Round centres to nearest, ties up, limiting them to P − 1 in Q32 units.
+Empty bins can coincide. CAL_COUNT exposes the frozen counts indexed
+by CALBIN for the last successful START until another command is accepted
+or reset. Otherwise it reads zero.
+
+At acceptance of EVT, resolve the raw bin against the active table.
+Round 65536 × centre / P to nearest, ties up, saturating at 65535.
+This applies even to observations pending at disable. A simultaneous
+table change takes effect after that pop. No pop can combine entries
+from two tables. Software still discards events outside the current
+enable interval.
 
 ## Clock references
 

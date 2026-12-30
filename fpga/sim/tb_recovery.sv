@@ -46,7 +46,7 @@ module tb_recovery;
         check('h84, 1, 1);
         pll_locked = 1; run = resume_clock;
         repeat (2) @(negedge clk_s);
-        if (!dut.lock_m[1] || !dut.u_cal.cal_ack_s) $fatal(1, "missed retry window");
+        if (!dut.u_raw.lock_m[1] || !dut.u_raw.u_cal.cal_ack_s) $fatal(1, "missed retry window");
         write('h98, 'h100);
         check('h98, 'h600, 'h200);
     endtask
@@ -58,12 +58,13 @@ module tb_recovery;
         write('h70, 160); write('h78, 8); write('h6c, 'h23);
         repeat (36) @(negedge clk_s);
         retry(1);
-        repeat (65580) @(negedge clk_s);
-        check('h98, 'h600, 'h400);
+        repeat (65600) @(negedge clk_s);
+        if (!dut.cal_done) $fatal(1, "burst failed to recover"); // zero edges, table rejected
+        check('h98, 'h600, 0);
         retry(0);
         repeat (18) begin
             @(negedge clk_s);
-            if (dut.u_cal.cal_gate_s) $fatal(1, "opened gate with stale acknowledgement");
+            if (dut.u_raw.u_cal.cal_gate_s) $fatal(1, "opened gate with stale acknowledgement");
         end
         check('h98, 'h600, 0);
         $display("Lock recovery PASS");

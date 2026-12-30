@@ -4,10 +4,9 @@ The aim is to try different ways of timing an edge without changing the
 Linux driver. Userspace must still be able to initiate calibration,
 inspect the values the FPGA uses, save them and load them again.
 
-In [interface 0.1](../interface.md#calibration) the FPGA supplies a
-histogram and reports a bin number for each event. The driver calculates
+In interface 0.1 the FPGA supplies a histogram and reports a bin number for each event. The driver calculates
 the bin centres and looks up the centre for each event. With
-[burst averaging](burst-averaging.md), one event can combine several
+[burst averaging](../burst-averaging.md), one event can combine several
 observations. By the time the driver sees the average, it is too late
 to correct the individual observations.
 
@@ -17,7 +16,7 @@ The FPGA calculates and applies the sampler calibration. For each
 resolved input edge it reports the channel, direction, whole tick and
 fraction of a tick. The fraction has the same meaning for every channel.
 The driver converts the result to PHC time at the current rate and
-subtracts the channel's [input skew](skew-calibration.md) as it does
+subtracts the channel's [input skew](../skew-calibration.md) as it does
 today. The Linux PTP event format stays the same.
 
 One possible encoding uses the existing 16-bit bin field for an unsigned
@@ -74,4 +73,4 @@ Compare the FPGA's bin centres with the existing driver calculation,
 including empty bins. Check save and restore through sysfs, failed
 calibration, reset, tick boundaries and counter wrap. Exercise a second
 calibration name and length with the same driver. Decide how to migrate
-the [existing sysfs paths](../install.md#bin-calibration) before release.
+the [existing sysfs paths](../../install.md#bin-calibration) before release.

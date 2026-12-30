@@ -10,19 +10,23 @@ maintainers:
   - James Clark <jjc@jclark.com>
 
 description:
-  The MCTC 0.1 register interface (ID MCT1) for a clock with
+  The MCTC 0.2 register interface (ID MCT1) for a clock with
   timestamping inputs. It has a free-running 64-bit counter and up to 32
   input channels. An edge on an enabled channel (rising, falling or both, as
-  the channel is set) puts the 64-bit tick, bin, channel and direction into a
-  FIFO. Each channel advertises its own bin count. The level interrupt
-  signals queued records and enabled periodic output notifications.
+  the channel is set) queues an event. Reading it returns the channel,
+  direction, 64-bit tick and calibrated 16-bit fraction of a tick.
+  The level interrupt signals queued records and enabled periodic output
+  notifications.
+
   The FPGA manages the counter clock internally and reports its rate in
   FREQ. The reference design uses an internal PLL. The MCTC node needs
   no clocks property.
-  An optional bin calibration engine measures the widths of the sampling
-  bins within one counter period on a disabled channel. Its control and
-  counts share the register block. It uses an internal oscillator and
-  needs no additional pins, clocks or interrupts.
+  Each channel can advertise a named calibration array of signed Q32
+  nanosecond values and optional automatic calibration. The FPGA validates
+  and applies the array. The reference design measures bin widths on a
+  disabled channel with an internal oscillator. Calibration needs no
+  additional pins, clocks or interrupts.
+
   It may have a periodic output, which goes high when the counter reaches
   a value written to it; a pulse's beginning also raises the interrupt,
   until it is cleared.

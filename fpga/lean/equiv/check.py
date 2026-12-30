@@ -7,9 +7,10 @@ import subprocess
 import sys
 
 from netlist import Netlist
-from integrated import integrated, bindings
+from integrated import integrated, bindings, public, public_bindings
 from fabric import boundary, children, fabric
 from axi import axi, wiring
+from calibration import port, port_boundary, centers, centers_boundary
 
 lean = Path(__file__).resolve().parents[1]
 work = lean.parent / 'work/micro'
@@ -18,6 +19,28 @@ os.chdir(lean)
 os.environ['PATH'] = str(Path.home() / '.elan/bin') + ':' + os.environ['PATH']
 
 jobs = {'Axi': axi, 'Fabric': fabric}
+jobs['Port'] = port
+jobs['Centers'] = centers
+jobs['Divide'] = dict(
+    top='ts_divide', clocks={'clk_s': 'e.sys'},
+    inputs=dict(rst_s_n='i.resetN', start='i.start', numerator='i.numerator', denominator='i.denominator'),
+    registers=dict(bits='s.bits', rem='s.rem', divisor='s.divisor', remaining='s.left'),
+    outputs=dict(busy='busy s', bits='s.bits'), unfold='step, busy, digit, trial')
+jobs['Banks'] = dict(
+    top='ts_banks', clocks={'clk_s': 'e.sys'},
+    inputs=dict(rst_s_n='i.resetN', publish='i.publish', restore='i.restore', channel='i.channel'),
+    registers=dict(active='s.active', custom='s.custom'),
+    outputs=dict(active='s.active', custom='s.custom'), unfold='step, mask')
+jobs['CalControl'] = dict(
+    top='ts_cal_control', clocks={'clk_s': 'e.sys'},
+    inputs=dict(rst_s_n='i.resetN', ready='i.ready', idle='i.idle', command='i.command',
+                requested='i.channel', complete='i.complete', counting='i.counting', measured='i.measured',
+                enough='i.enough', valid='i.valid', dividing='i.dividing', last='i.last'),
+    registers=dict(phase='s.phase', automatic_mode='s.auto', done='s.done', channel='s.channel'),
+    outputs=dict(phase='s.phase', automatic_mode='s.auto', done='s.done', channel='s.channel',
+                 busy='busy s', accept='accept s i', publish='publish s i', restore='restore s i'),
+    unfold='step, busy, accept, publish, restore, advance')
+
 jobs['Snapshot'] = dict(
     top='ts_snapshot',
     inputs=dict(rst_s_n='i.resetN', clk_busy='i.switching', clear='i.clear',
@@ -136,6 +159,7 @@ BOARD_PHASES = 12
 jobs['Sampler'] = sampler(BOARD_PHASES)
 jobs['SamplerReduced'] = sampler(4)
 jobs["Integrated"] = integrated
+jobs["Public"] = public
 
 
 def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None):
@@ -143,18 +167,29 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
         clocks = {'clk_s': 'e.sys', 'clk_f': 'e.fast'}
     net = work / (name + '.json')
     extra = ''
+    if name == 'Centers':
+        extra = '../src/ts_divide.sv ../src/ts_banks.sv ../src/ts_cal_control.sv'
+    if name in ('Port', 'Public'):
+        extra = ' '.join(str(p) for p in Path('../src').glob('ts_*.sv'))
     if name in ('Fabric', 'Integrated'):
         extra = ' '.join(f'../src/{kind}.sv' for kind, _ in children.values())
+    flatten = 'flatten -noscopeinfo;' if name == 'Public' else ''
     command = (f'read_slang --top {top} {params} ../src/{top}.sv {extra}; '
-               'proc; opt -full; memory_map; opt -full; pmuxtree; dffunmap; opt_clean; '
+               f'proc; opt -full; memory_map; opt -full; pmuxtree; bmuxmap; dffunmap; opt_clean; {flatten} '
                f'write_json "{net}"')
     subprocess.run(['yosys', '-q', '-m', 'slang', '-p', command], check=True)
     module = json.loads(net.read_text())['modules'][top]
     inputs, outputs = inputs.copy(), outputs.copy()
+    if name == 'Centers':
+        centers_boundary(module, inputs, outputs)
+    if name == 'Port':
+        port_boundary(module, inputs, outputs)
     if name == 'Fabric':
         boundary(module, inputs, outputs)
     elif name == 'Integrated':
         registers, unfold = bindings(module, jobs)
+    elif name == 'Public':
+        registers, unfold = public_bindings(module, jobs)
     model, state, init = name, 'State', 'initial'
     if top == 'ts_multiphase':
         # Give each bit of the unpacked arrays its own name for the scalar model.
@@ -175,6 +210,8 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
     proofs = [f'import TsSpec.Micro.{model}', f'namespace TsSpec.Micro.{model}',
               'set_option maxRecDepth 4096', 'set_option maxHeartbeats 2000000',
               'set_option linter.unusedVariables false', 'set_option linter.unusedSimpArgs false']
+    if name == 'Public':
+        init += ', Integrated.initial, Integrated.shared, Capture.initial, Calibration.initial, Fabric.initial, Periodic.initial, Ring.initial, Snapshot.initial'
     if name == 'Integrated':
         init += (', shared, Capture.initial, Calibration.initial, Fabric.initial, '
                  'Periodic.initial, Ring.initial, Snapshot.initial')

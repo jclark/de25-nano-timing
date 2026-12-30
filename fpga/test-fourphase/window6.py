@@ -18,7 +18,7 @@ def parse(f, kind, ch, check_mux=False):
     t = open(f).read()
     arr, req = t.split('Data Required Path')[0].split('Data Arrival Path')[1], t.split('Data Required Path')[1]
     if kind == 'setup' and check_mux:
-        cells = re.findall(r';\s*(\w+_X\d+_Y\d+_N\d+)\s*;[^;\n]*;\s*u_ts\|sample_in\[%d\]\|combout\s*;' % ch, arr)
+        cells = re.findall(r';\s*(\w+_X\d+_Y\d+_N\d+)\s*;[^;\n]*;\s*u_ts\|u_raw\|sample_in\[%d\]\|combout\s*;' % ch, arr)
         if len(cells) != 1 or mux.setdefault(ch, cells[0]) != cells[0]:
             sys.exit('window6.py: expected one shared calibration switch on channel %d (%s)' % (ch, f))
     tot = lambda l: float(l.split(';')[1])

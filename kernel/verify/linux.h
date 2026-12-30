@@ -205,7 +205,6 @@ void *devm_kcalloc(struct device *, size_t, size_t, int);
 #define devm_kzalloc(d,n,f) devm_kcalloc(d,1,n,f)
 char *devm_kasprintf(struct device *, int, const char *, unsigned);
 void *devm_platform_get_and_ioremap_resource(struct platform_device *, int, struct resource **);
-int kstrtodec64(const char *, unsigned, s64 *);
 int sysfs_emit_at(char *, int, const char *, ...);
 bool sysfs_streq(const char *, const char *);
 u64 arch_timer_read_counter(void);

@@ -116,33 +116,33 @@ module pout_fv (
         end
 
     // ------------------------------------------------------------ G1, H1, H2, E2, L1
-    wire [63:0] w_clk = (dut.u_perout.pw_s < 64'd4) ? 64'd4 : dut.u_perout.pw_s;
+    wire [63:0] w_clk = (dut.u_raw.u_perout.pw_s < 64'd4) ? 64'd4 : dut.u_raw.u_perout.pw_s;
     always_comb begin
-        G1_ahead: assert (dut.u_perout.cnt_p == dut.cnt_f + 64'd3);
-        if (dut.u_perout.p_idle) begin
-            H1_handshake: assert (!dut.u_perout.parm_m1 && !dut.u_perout.parm_f && !dut.u_perout.pack_m1 && !dut.u_perout.pack_m2
-                                  && !dut.u_perout.pack_s);
-            H1_counted: assert (dut.u_perout.pfire_f == dut.u_perout.pfr_m1 && dut.u_perout.pfr_m1 == dut.u_perout.pfr_s
-                                && dut.u_perout.pfr_s == dut.u_perout.pfr_d);
+        G1_ahead: assert (dut.u_raw.u_perout.cnt_p == dut.u_raw.cnt_f + 64'd3);
+        if (dut.u_raw.u_perout.p_idle) begin
+            H1_handshake: assert (!dut.u_raw.u_perout.parm_m1 && !dut.u_raw.u_perout.parm_f && !dut.u_raw.u_perout.pack_m1 && !dut.u_raw.u_perout.pack_m2
+                                  && !dut.u_raw.u_perout.pack_s);
+            H1_counted: assert (dut.u_raw.u_perout.pfire_f == dut.u_raw.u_perout.pfr_m1 && dut.u_raw.u_perout.pfr_m1 == dut.u_raw.u_perout.pfr_s
+                                && dut.u_raw.u_perout.pfr_s == dut.u_raw.u_perout.pfr_d);
         end
-        if (dut.u_perout.parm_s || dut.u_perout.parm_m1 || dut.u_perout.parm_f)
-            H2_end: assert (dut.u_perout.pf_s == dut.u_perout.pt_s + w_clk);
-        E2_equal: assert (dut.u_perout.pout_r == dut.u_perout.plv_f && pout == dut.u_perout.pout_r);
-        if (!lock) L1_unlocked: assert (!pout && !dut.u_perout.pen_m1 && !dut.u_perout.pen_f);
+        if (dut.u_raw.u_perout.parm_s || dut.u_raw.u_perout.parm_m1 || dut.u_raw.u_perout.parm_f)
+            H2_end: assert (dut.u_raw.u_perout.pf_s == dut.u_raw.u_perout.pt_s + w_clk);
+        E2_equal: assert (dut.u_raw.u_perout.pout_r == dut.u_raw.u_perout.plv_f && pout == dut.u_raw.u_perout.pout_r);
+        if (!lock) L1_unlocked: assert (!pout && !dut.u_raw.u_perout.pen_m1 && !dut.u_raw.u_perout.pen_f);
     end
     logic        idle_d = 1'b1, busy_d = 1'b0;
     logic [63:0] pt_d = '0, pw_d = '0;
     always_ff @(posedge clk_s) begin
-        idle_d <= dut.u_perout.p_idle;
-        busy_d <= dut.clk_busy;
-        pt_d <= dut.u_perout.pt_s; pw_d <= dut.u_perout.pw_s;
-        if (!idle_d && rst_s_n) H2_still: assert (dut.u_perout.pt_s == pt_d && dut.u_perout.pw_s == pw_d);
-        if (busy_d) S1_switch: assert (!dut.u_perout.parm_p && !dut.u_perout.pen_s);
+        idle_d <= dut.u_raw.u_perout.p_idle;
+        busy_d <= dut.u_raw.clk_busy;
+        pt_d <= dut.u_raw.u_perout.pt_s; pw_d <= dut.u_raw.u_perout.pw_s;
+        if (!idle_d && rst_s_n) H2_still: assert (dut.u_raw.u_perout.pt_s == pt_d && dut.u_raw.u_perout.pw_s == pw_d);
+        if (busy_d) S1_switch: assert (!dut.u_raw.u_perout.parm_p && !dut.u_raw.u_perout.pen_s);
     end
 
     // ------------------------------------------------------------ P1 to P5, I1
     // The clock before: a pulse counted, a write of 1 to PEND, and the registers.
-    wire  tog_s = (dut.u_perout.pfr_s != dut.u_perout.pfr_d);
+    wire  tog_s = (dut.u_raw.u_perout.pfr_s != dut.u_raw.u_perout.pfr_d);
     wire  clr_w = write && address == 8'h6c && writedata[6];
     logic refused_d = 0, fired_d = 0;
     logic locked_d = 0, disable_d = 0;
@@ -150,35 +150,35 @@ module pout_fv (
     logic ppend_d = 1'b0, pen_sd = 1'b0, pie_d = 1'b0, parm_pd = 1'b0, irq_w = 1'b0, emp_d = 1'b0;
     always_ff @(posedge clk_s) begin
         refused_d <= write && address == 8'h6c && !writedata[6] && &writedata[1:0] &&
-                     (!dut.u_perout.p_idle || !dut.lock_m[1] || dut.clk_busy);
-        fired_d <= dut.u_perout.pfired;
-        locked_d <= dut.lock_m[1];
+                     (!dut.u_raw.u_perout.p_idle || !dut.u_raw.lock_m[1] || dut.u_raw.clk_busy);
+        fired_d <= dut.u_raw.u_perout.pfired;
+        locked_d <= dut.u_raw.lock_m[1];
         disable_d <= write && address == 8'h6c && !writedata[6] && !writedata[1];
         spast   <= 1'b1;
         tog_sd  <= tog_s;
         clr_d   <= clr_w;
         rst_d   <= rst_s_n;
-        ppend_d <= dut.u_perout.ppend; pen_sd <= dut.u_perout.pen_s; pie_d <= dut.u_perout.pie; parm_pd <= dut.u_perout.parm_p;
-        emp_d   <= dut.empty;
-        irq_w   <= dut.irq_en && (!dut.empty || (dut.u_perout.pie && dut.u_perout.ppend));
+        ppend_d <= dut.u_raw.u_perout.ppend; pen_sd <= dut.u_raw.u_perout.pen_s; pie_d <= dut.u_raw.u_perout.pie; parm_pd <= dut.u_raw.u_perout.parm_p;
+        emp_d   <= dut.u_raw.empty;
+        irq_w   <= dut.u_raw.irq_en && (!dut.u_raw.empty || (dut.u_raw.u_perout.pie && dut.u_raw.u_perout.ppend));
         if (spast) begin
             if (refused_d && rst_d) begin
-                Refused_ie: assert (dut.u_perout.pie == pie_d);
-                Refused_fired: assert (dut.u_perout.pfired == (fired_d || tog_sd));
+                Refused_ie: assert (dut.u_raw.u_perout.pie == pie_d);
+                Refused_fired: assert (dut.u_raw.u_perout.pfired == (fired_d || tog_sd));
             end
-            if (dut.u_perout.ppend && !ppend_d) P1_only: assert (tog_sd);
-            if (tog_sd && pen_sd && rst_d && locked_d && !busy_d && !disable_d) P2_set: assert (dut.u_perout.ppend);
-            if (clr_d && !tog_sd) P3_clear: assert (!dut.u_perout.ppend);
+            if (dut.u_raw.u_perout.ppend && !ppend_d) P1_only: assert (tog_sd);
+            if (tog_sd && pen_sd && rst_d && locked_d && !busy_d && !disable_d) P2_set: assert (dut.u_raw.u_perout.ppend);
+            if (clr_d && !tog_sd) P3_clear: assert (!dut.u_raw.u_perout.ppend);
             if (clr_d && rst_d) begin
-                P3_ie: assert (dut.u_perout.pie == pie_d);
-                if (locked_d && !busy_d) P3_en: assert (dut.u_perout.pen_s == pen_sd);
-                if (locked_d && !busy_d && !tog_sd) P3_arm: assert (dut.u_perout.parm_p == parm_pd);
+                P3_ie: assert (dut.u_raw.u_perout.pie == pie_d);
+                if (locked_d && !busy_d) P3_en: assert (dut.u_raw.u_perout.pen_s == pen_sd);
+                if (locked_d && !busy_d && !tog_sd) P3_arm: assert (dut.u_raw.u_perout.parm_p == parm_pd);
             end
-            if (ppend_d && pen_sd && rst_d && locked_d && !busy_d && !disable_d && !clr_d) P4_stays: assert (dut.u_perout.ppend);
-            if (!pen_sd || !locked_d || busy_d || disable_d) P5_off: assert (!dut.u_perout.ppend);
+            if (ppend_d && pen_sd && rst_d && locked_d && !busy_d && !disable_d && !clr_d) P4_stays: assert (dut.u_raw.u_perout.ppend);
+            if (!pen_sd || !locked_d || busy_d || disable_d) P5_off: assert (!dut.u_raw.u_perout.ppend);
             if (rst_d) I1_irq: assert (irq == irq_w);
             C_irq:   cover (irq && emp_d && ppend_d && pie_d);
-            C_again: cover (clr_d && tog_sd && ppend_d && dut.u_perout.ppend);
+            C_again: cover (clr_d && tog_sd && ppend_d && dut.u_raw.u_perout.ppend);
             C_fifo:  cover (irq && !ppend_d);
         end
     end
@@ -190,47 +190,47 @@ module pout_fv (
     fv_step u_unl (.d({15'd0, unl || !lock}), .q({u_unl_pad, unl}));
     always_ff @(posedge clk_f) begin
         fpast  <= 1'b1;
-        fire_d <= dut.u_perout.fire;
-        pout_d <= dut.u_perout.pout_r;
-        pen_d  <= dut.u_perout.pen_f;
-        if (dut.u_perout.fire)
-            R1_at_target: assert (dut.cnt_f + 64'd1 == dut.u_perout.pt_s);
-        if (dut.u_perout.pout_r && !pout_d) R1_rise: assert (fire_d);
-        if (dut.u_perout.pout_r) F1_ahead: assert (dut.cnt_f < dut.u_perout.pf_f);
-        if (fpast && pout_d && !dut.u_perout.pout_r && pen_d && !unl && lock)
-            F2_at_end: assert (dut.cnt_f == dut.u_perout.pf_f);
-        if (fpast && !pen_d) E1_disabled: assert (!dut.u_perout.pout_r);
+        fire_d <= dut.u_raw.u_perout.fire;
+        pout_d <= dut.u_raw.u_perout.pout_r;
+        pen_d  <= dut.u_raw.u_perout.pen_f;
+        if (dut.u_raw.u_perout.fire)
+            R1_at_target: assert (dut.u_raw.cnt_f + 64'd1 == dut.u_raw.u_perout.pt_s);
+        if (dut.u_raw.u_perout.pout_r && !pout_d) R1_rise: assert (fire_d);
+        if (dut.u_raw.u_perout.pout_r) F1_ahead: assert (dut.u_raw.cnt_f < dut.u_raw.u_perout.pf_f);
+        if (fpast && pout_d && !dut.u_raw.u_perout.pout_r && pen_d && !unl && lock)
+            F2_at_end: assert (dut.u_raw.cnt_f == dut.u_raw.u_perout.pf_f);
+        if (fpast && !pen_d) E1_disabled: assert (!dut.u_raw.u_perout.pout_r);
     end
 
     // ------------------------------------------------------------ R2, R3
     logic       pfire_d, parm_p_d;
     logic [3:0] n_fire;                    // pulses begun (mod 16)
     logic [1:0] n_since;                   // pulses begun since the last arming
-    wire        tog    = (dut.u_perout.pfire_f != pfire_d);
-    wire        armed  = dut.u_perout.parm_p && !parm_p_d;
+    wire        tog    = (dut.u_raw.u_perout.pfire_f != pfire_d);
+    wire        armed  = dut.u_raw.u_perout.parm_p && !parm_p_d;
     wire [3:0]  n_fire_n  = n_fire + 4'(tog);
     wire [1:0]  n_since_n = armed ? 2'd0 : (n_since == 2'd3 ? 2'd3 : n_since + 2'(tog));
     logic [7:0] u_cnt_pad;
-    fv_step u_cnt (.d({8'd0, dut.u_perout.pfire_f, dut.u_perout.parm_p, n_fire_n, n_since_n}),
+    fv_step u_cnt (.d({8'd0, dut.u_raw.u_perout.pfire_f, dut.u_raw.u_perout.parm_p, n_fire_n, n_since_n}),
                    .q({u_cnt_pad, pfire_d, parm_p_d, n_fire, n_since}));
     always_comb begin
         R2_once: assert (n_since_n <= 2'd1);
-        R3_count: assert (4'(n_fire_n - dut.u_perout.pcount[3:0]) == 4'(dut.u_perout.pfire_f != dut.u_perout.pfr_d));
+        R3_count: assert (4'(n_fire_n - dut.u_raw.u_perout.pcount[3:0]) == 4'(dut.u_raw.u_perout.pfire_f != dut.u_raw.u_perout.pfr_d));
     end
 
     // ------------------------------------------------------------ covers
     logic had_arm_f = 1'b0;                // the counter side has had this arming
     always_ff @(posedge clk_f) begin
-        if (dut.u_perout.parm_f) had_arm_f <= 1'b1;
-        C_pulse: cover (fpast && pout_d && !dut.u_perout.pout_r && pen_d && lock && !unl
-                        && dut.u_perout.pw_s == 64'd6);
-        C_merge: cover (dut.u_perout.fire && dut.u_perout.pout_r);
+        if (dut.u_raw.u_perout.parm_f) had_arm_f <= 1'b1;
+        C_pulse: cover (fpast && pout_d && !dut.u_raw.u_perout.pout_r && pen_d && lock && !unl
+                        && dut.u_raw.u_perout.pw_s == 64'd6);
+        C_merge: cover (dut.u_raw.u_perout.fire && dut.u_raw.u_perout.pout_r);
     end
     always_ff @(posedge clk_s) begin
-        C_two:    cover (dut.u_perout.pcount == 8'd2);
-        C_cancel: cover (had_arm_f && dut.u_perout.p_idle && dut.u_perout.pcount == 8'd0 && rst_s_n && !unl);
-        if (spast && pen_sd && rst_d) No_switch: assert (!dut.clk_busy);
-        C_switch: cover (write && address == 8'h34 && writedata[2:0] == 1 && dut.u_perout.parm_p);
+        C_two:    cover (dut.u_raw.u_perout.pcount == 8'd2);
+        C_cancel: cover (had_arm_f && dut.u_raw.u_perout.p_idle && dut.u_raw.u_perout.pcount == 8'd0 && rst_s_n && !unl);
+        if (spast && pen_sd && rst_d) No_switch: assert (!dut.u_raw.clk_busy);
+        C_switch: cover (write && address == 8'h34 && writedata[2:0] == 1 && dut.u_raw.u_perout.parm_p);
     end
-    always_comb C_unlock: cover (!lock && pout_d && dut.u_perout.pen_s);
+    always_comb C_unlock: cover (!lock && pout_d && dut.u_raw.u_perout.pen_s);
 endmodule

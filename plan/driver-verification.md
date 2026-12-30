@@ -55,11 +55,12 @@ has 21 channels and twelve bins and starts at the sampler port.
 Carry the direction, tick and bin through that boundary. State where
 pipeline fill, input spacing and the common tick epoch enter the proof.
 
-Extend [the delivery theorem](../fpga/lean/TsSpec/Delivery.lean) to
-nonzero input skew. Relate the published bin centre and signed skew to
-the values used in IRQ service. Account for rate adjustment, negative
-offsets, rounding and rejection of unrepresentable times. Check the
-relationship between a table or skew update and a queued record.
+The [delivery theorem](../fpga/lean/TsSpec/Delivery.lean) uses the active
+FPGA table and signed skew. Use the [clocked command proof](../fpga/lean/TsSpec/Micro/Transaction.lean)
+and [concurrent pop proof](../fpga/lean/TsSpec/Micro/Readback.lean) to relate each
+published bank to the session view across a timeout and late completion.
+Check the C conversion against the model for adjusted rates, negative
+offsets and rejection of unrepresentable times.
 
 ### Channel enable during calibration
 

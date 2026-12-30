@@ -1,4 +1,4 @@
-import TsSpec.Setup
+import TsSpec.CalPort
 import TsSpec.Adjust
 import TsSpec.Polling
 import TsSpec.Missed
@@ -62,7 +62,7 @@ def emit (k edges mode : Nat) (depth := device.depth) : IO Unit := do
     if mode == 3 && j == 3 then
       rd EVT 0
       break
-    let e : Event.Event := ⟨⟨if j == 5 then 8 else k, j % 2 == 1, if j == 6 then 4 else 1⟩,
+    let e : Event.Event := ⟨⟨if j == 5 then 8 else k, j % 2 == 1, if j == 6 then 65535 else 1⟩,
       tick + BitVec.ofNat 64 j - 1⟩
     rd EVT (pack (some e.header))
     rd EVT_LO (e.tick.extractLsb' 0 32)
@@ -174,15 +174,14 @@ def main : IO Unit := do
       | _ => [1024,1024,1024,1024]
     let s : State := { locked := true, disabled := 255, resetSeen := false }
     let some (t,_) := Setup.reserve device s 2 0 0 | throw (IO.userError "reserve")
-    let done := finishCal t (if mode == 1 then none else
-      some (fun k => BitVec.ofNat 32 hist[k]!))
+    let (done,_) := CalPort.execute device s (CalPort.reset device) 0x102
+      (if mode == 1 then none else some hist) true
+
     let final := if mode == 8 then t else
       if mode == 2 then {done with cal := {done.cal with channel := 3}} else done
-    let result := Setup.counts device final 2
-    let table := result.bind fun counts =>
-      Setup.binCenters (2^32) ((List.finRange 4).map fun k => (counts k).toNat)
-    let good := mode != 3
-    IO.println s!"C {if mode == 8 then 2 else if good && table.isSome then 0 else 1}"
+    let good := mode != 3 && Setup.finished final.cal.word 2
+    IO.println s!"C {if mode == 8 then 2 else if good then 0 else 1}"
+
     rd STATUS s.status
     rd CAL s.cal.word
     rd IDLE (s.idle device)
@@ -190,15 +189,8 @@ def main : IO Unit := do
     rd CAL t.cal.word
     IO.println s!"r {CAL} {t.cal.word.toNat}"
     IO.println s!"r {CAL} {final.cal.word.toNat}"
-    if let some counts := result then
-      for k in List.finRange 4 do
-        IO.println s!"w {CALBIN} {k.val}"
-        IO.println s!"r {STATUS} 1"
-        IO.println s!"r {CAL_COUNT} {(counts k).toNat}"
     rd STATUS (if mode == 3 then 513 else 1)
     if mode == 3 then masks ⟨0,0,fun _ => 0,fun _ => 0⟩
-    for center in Setup.install [1,2,3,4] table false true good do
-      IO.println center
     if calBusy final.cal.word 2 then
       -- The poll timed out. Retry the same enable before and after completion.
       rd STATUS 1

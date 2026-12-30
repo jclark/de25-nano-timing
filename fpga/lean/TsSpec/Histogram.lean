@@ -92,16 +92,9 @@ theorem Begin.while_owned {p r} (x : Begin d m k p s t n r) (held : m.reserved �
   | fault _ _ _ _ stop => exact stop.stable
   | timeout _ test | start _ test => exact (held (eligible.free test).1).elim
 
-def histogram (c : Bus.Calibration) (len : Nat) :=
-  (List.range len).map fun i => (c.counts i).toNat
-
-def Reading (c : Bus.Calibration) (k : Nat) (xs : List Nat) :=
-  c.busy = false ∧ c.done ∧ c.channel = k ∧ xs.reverse = histogram c xs.length
-
 def Faithful (d : Device) (period : Nat) (s : State) (k : Nat) : Phase → Prop
   | .polling => True
-  | .selectBin xs => Reading s.cal k xs
-  | .readBin xs => Reading s.cal k xs ∧ s.calbin = xs.length
+
   | .finish _ none => True
   | .finish _ (some ys) => s.cal.busy = false ∧ s.cal.done ∧ s.cal.channel = k ∧
       Setup.binCenters period (histogram s.cal (d.bins k)) = some ys
@@ -117,52 +110,13 @@ theorem Honest.move {j} (h : Honest d period s j) (stable : Stable s t) :
   | mk k p ph =>
     cases ph with
     | polling => trivial
-    | selectBin xs => rw [show Faithful d period t k (.selectBin xs) = Reading t.cal k xs from rfl,
-                            stable.frozen clean valid.1]; exact valid
-    | readBin xs =>
-      exact ⟨by rw [stable.frozen clean valid.1.1]; exact valid.1,
-        (stable.selector clean).trans valid.2⟩
+
     | finish r cs =>
       cases cs with
       | none => trivial
       | some ys =>
         simp only [Faithful] at valid ⊢
         rwa [stable.frozen clean valid.1]
-
-theorem select_bin {xs : List Nat} (h : Store d s CALBIN (BitVec.ofNat 32 xs.length) STATUS t)
-    (bound : k < d.channels) (size : xs.length < d.bins k)
-    (clean : t.resetSeen = false) (valid : s.resetSeen = false → Reading s.cal k xs) :
-    Reading t.cal k xs ∧ t.calbin = xs.length := by
-  obtain ⟨b,g,f⟩ := h.split (by decide) (by decide)
-  have e := f.stable.reset clean
-  have old := valid (g.stable.reset e)
-  have eq := g.stable.frozen e old.1
-  have stable : t.cal = b.cal := f.stable.frozen clean (show b.cal.busy = false by rw [eq]; exact old.1)
-  refine ⟨by rw [stable,eq]; exact old, (f.stable.selector clean).trans ?_⟩
-  change ((BitVec.ofNat 32 xs.length).extractLsb' 0 16).toNat = xs.length
-  have lim := d.binsOK k bound
-  simp [BitVec.toNat_ofNat]; omega
-
-theorem read_bin {xs : List Nat} (size : xs.length < d.bins k)
-    (h : Reading s.cal k xs) (index : s.calbin = xs.length) :
-    Faithful d period s k (collect d s k period xs) := by
-  obtain ⟨busy,done,ch,prefixEq⟩ := h
-  have word : (read d s CAL_COUNT).1 = s.cal.counts xs.length := by
-    change (if s.cal.done && s.calbin < d.bins s.cal.channel then s.cal.counts s.calbin else 0) = _
-    simp [index,done,ch,size]
-  have eq : ((s.cal.counts xs.length).toNat :: xs).reverse = histogram s.cal (xs.length+1) := by
-    simp [histogram,List.range_succ,prefixEq]
-  unfold collect
-  simp only [word,List.length_cons,eq]
-  split
-  · exact ⟨busy,done,ch,eq⟩
-  · have len : xs.length + 1 = d.bins k := by omega
-    rw [len]
-    split
-    · trivial
-    · exact ⟨busy,done,ch,by assumption⟩
-
-variable {j l : Option JobState}
 
 theorem Step.honest (x : Step d period s m j t n l) (o : Owner d period m j)
     (range : s.resetSeen = false → s.cal.channel < 32)
@@ -188,23 +142,18 @@ theorem Step.honest (x : Step d period s m j t n l) (o : Owner d period m j)
         have small : k < 32 := Nat.lt_of_lt_of_le b d.channelsOK.2
         simp only [Setup.finished,(cal_flags ..).1,(cal_flags ..).2.1,(cal_flags ..).2.2,
           Bool.and_eq_true, Bool.not_eq_true',beq_iff_eq] at done
-        refine ⟨done.1.1,done.1.2,?_,rfl⟩
         have eq := congrArg BitVec.toNat done.2
         simp only [BitVec.toNat_ofNat] at eq
         have := range clean
-        omega
+        split
+        · split
+          · exact ⟨done.1.1,done.1.2,by omega,by assumption⟩
+          · trivial
+        · trivial
       · trivial
-  | selectBin post =>
-    intro clean task e
-    cases e
-    exact select_bin post o.2.1 o.2.2 clean (fun c => h c _ rfl)
-  | readBin =>
-    intro clean task e
-    cases e
-    have r := h clean _ rfl
-    exact read_bin o.2.2 r.1 r.2
+
   | finish => simp [Honest]
-  | manual | ready => exact h
+  | skew | manual | ready => exact h
   | unregister op | shutdown op => exact h.move op.stable
   | service _ _ cal selector reset =>
     exact h.move ⟨fun e => reset ▸ e,fun _ => selector,fun _ => congrArg Bus.Calibration.channel cal,fun _ _ => cal⟩
@@ -233,9 +182,7 @@ theorem Step.range (x : Step d period s m j t n l) (h : InRange s) : InRange t :
   | hardware g | missed _ g => exact g.stable.range h
   | enable _ op => exact op.stable.range h
   | refused op _ | beginCal op => exact op.range h
-  | selectBin post =>
-    obtain ⟨a,g,f⟩ := post.split (by decide) (by decide)
-    exact f.stable.range (g.stable.range h)
+
   | finish op =>
     cases op with
     | fault _ _ _ st => exact st.stable.range h

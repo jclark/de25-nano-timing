@@ -29,8 +29,12 @@ when `apt full-upgrade` brings a new kernel, it brings that kernel's headers too
 `sudo dkms status` lists the kernels the module is built for.
 Linux loads it at boot whenever the `timing` core is active.
 
-**Install core 0.16 and module 0.14 together.** They use [register interface 0.1](interface.md).
-Modules 0.13 through 0.13.2 also support this interface but lack the skew correction. Cores before 0.14 and modules before 0.13 use a different ID and different counter units. Mixing generations prevents the driver from binding.
+**Install core 0.17 and module 0.15 together.** They use [register interface 0.2](interface.md).
+The event now contains a fraction of a tick. Drivers and cores for 0.1 refuse to bind to the other version.
+
+Update scripts from `bin_centers/channelN` to `channelN/bin_centers` and from
+`skew/channelN` to `channelN/skew`. The old paths have no aliases. The files
+still use decimal nanoseconds. Measure again after changing the FPGA image.
 
 After rebooting, check that everything came up:
 
@@ -133,23 +137,24 @@ This lists `jclark MCTC` alongside the Ethernet PHC.
 ### Bin calibration
 
 Each channel divides the 2.5 ns counter period into twelve intervals called bins.
-The driver measures the bin widths and stores their centres once when it loads, normally at boot.
+At driver load, normally at boot, the FPGA restores defaults and measures the bin widths on each channel.
 It does not repeat the measurement on a timer or in response to temperature changes.
 For a particularly sensitive experiment, let the board warm up and recalibrate the inputs you plan to use before enabling them.
 
-Each of the 21 channels has a writable sysfs file under `bin_centers` on the MCTC platform device.
-The driver uses **decimal nanoseconds**. To reuse a table saved in integer picoseconds, divide each value by 1000 and include a decimal point in every value.
-Scripts for modules 0.9 and 0.10 also need to change the directory name from `calibration` to `bin_centers`.
+Each of the 21 channels has a directory on the MCTC platform device.
+The FPGA supplies the name and length of its calibration array. This
+sampler provides `bin_centers` with twelve values in **decimal nanoseconds**.
+
 For example, to read the table for channel 8, calibrate that channel and save the new table:
 
 ```
-table=/sys/bus/platform/devices/20011000.mctc/bin_centers/channel8
+table=/sys/bus/platform/devices/20011000.mctc/channel8/bin_centers
 cat "$table"
 echo calibrate | sudo tee "$table" >/dev/null
 cat "$table" | tee channel8.ns
 ```
 
-The channel must be idle for the burst. If it is timestamping either edge or another calibration is running, the write returns `Device or resource busy`.
+The channel must be idle for the burst. If it is timestamping either edge, the write returns `Device or resource busy`. The driver serialises access to the shared calibration port.
 No cable or signal is needed. The write waits for the burst to finish.
 Other inputs, including the source of the counter clock, keep working.
 
@@ -162,7 +167,7 @@ With twelve bins the fallback table in nanoseconds is
 0.1041666667 0.3125 0.5208333333 0.7291666667 0.9375 1.1458333333 1.3541666667 1.5625 1.7708333333 1.9791666667 2.1875 2.3958333333
 ```
 
-The driver keeps tables in memory until it is unloaded. Reloading it measures all channels again.
+The FPGA keeps the table until reset or replacement. Write `default` to restore equal bins. Reloading the module repeats the initial measurements.
 To restore a saved table for the same channel, board and FPGA image:
 
 ```
@@ -170,12 +175,13 @@ sudo tee "$table" < channel8.ns >/dev/null
 ```
 
 Supply one decimal number per bin on a single line, separated by spaces or tabs.
-The driver reads the bin count from the FPGA. A four-bin table from an earlier image will be rejected.
+The driver checks the advertised array length. A four-bin table from an earlier image will be rejected.
 Each number must have a digit before the point and one to ten digits after it. A leading `+` is optional.
 After rounding to the nearest multiple of 2⁻³² ns, the centres must be in nondecreasing order, at least 0.0 and less than 2.5 ns.
 Consecutive empty bins can give identical centres.
-Disable timestamping on that channel before replacing a table. Each event uses the table in effect when the driver processes it.
+Disable timestamping on that channel before replacing a table. Each event uses the table active when the driver pops it from the FPGA.
 An invalid write or failed measurement leaves the table unchanged.
+A software timeout can leave a command running. Wait for the port to become idle and read the file again to determine the result.
 [Bin calibration](how-it-works.md#bin-calibration) corrects the spacing within a period. It leaves [skew between inputs](how-it-works.md#skew-calibration) unchanged.
 
 ### Input skew
@@ -184,18 +190,18 @@ The module starts with zero [skew](how-it-works.md#skew-calibration) on every ch
 You can set a value that you have measured. Set it again after each driver reload or reboot,
 and measure again after installing a different FPGA image.
 
-Each `skew/channelN` holds a signed decimal number of nanoseconds, with
+Each `channelN/skew` holds a signed decimal number of nanoseconds, with
 one to ten digits after the point. A positive value means the input reports
 late. For example, to move channel 8's timestamps earlier by 1.375 ns at
 the nominal clock rate, disable timestamping on that channel and run
 
 ```
-skew=/sys/bus/platform/devices/20011000.mctc/skew/channel8
+skew=/sys/bus/platform/devices/20011000.mctc/channel8/skew
 echo 1.375 | sudo tee "$skew" >/dev/null
 cat "$skew"
 ```
 
-Each write replaces the previous value. Write `0.0` to remove the correction.
+Each write replaces the previous value. Write `default` or `0.0` to remove the correction.
 Changing skew while the channel is enabled or being calibrated returns
 `Device or resource busy`. Recalibrating the bins preserves skew.
 Both stock and fractional PTP timestamps use the correction.

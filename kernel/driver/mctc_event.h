@@ -17,7 +17,7 @@
 struct mctc_event {
 	u64 tick;
 	unsigned int channel;
-	unsigned int bin;
+	unsigned int phase;
 	bool falling;
 };
 
@@ -44,7 +44,7 @@ static inline int mctc_pop(void __iomem *base, struct mctc_event *event)
 		return -EIO;
 	event->tick = (u64)hi << 32 | lo;
 	event->channel = (header >> 16) & 0xff;
-	event->bin = header & 0xffff;
+	event->phase = header & 0xffff;
 	event->falling = header & MCTC_EVT_FALLING;
 	return 1;
 }

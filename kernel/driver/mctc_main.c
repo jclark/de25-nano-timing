@@ -7,7 +7,7 @@
  * The MCTC is a free-running 64-bit counter, whose rate the FREQ register gives,
  * and a number of input channels. An edge on an enabled channel (rising, or,
  * where the hardware can, falling or both: PTP_RISING_EDGE, PTP_FALLING_EDGE)
- * puts a tick, bin, channel and direction into a FIFO. A level interrupt is
+ * puts a tick, fraction, channel and direction into a FIFO. A level interrupt is
  * high while the FIFO holds an event (or the periodic output's own interrupt
  * is pending). Each channel is an external timestamp
  * (extts) channel of the clock. There is no network interface.
@@ -50,7 +50,7 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
-#include <linux/kstrtox.h>
+#include <linux/mutex.h>
 #include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -92,7 +92,7 @@
 #define MCTC_UNCERTAIN		0x88
 #define MCTC_CHSEL		0x8c
 #define MCTC_CHINFO		0x90
-#define MCTC_CHINFO_BINS	GENMASK(15, 0)
+#define MCTC_CHINFO_LENGTH	GENMASK(15, 0)
 #define MCTC_CHINFO_CAL		BIT(16)
 #define MCTC_DIV		0x94
 #define MCTC_CAL			0x98
@@ -102,8 +102,16 @@
 #define MCTC_CAL_START		BIT(8)
 #define MCTC_CAL_BUSY		BIT(9)
 #define MCTC_CAL_DONE		BIT(10)
-/* Leave room for a line of decimal centers in a 4 KiB sysfs page. */
-#define MCTC_MAX_BINS		128
+#define MCTC_CAL_DEFAULT	BIT(11)
+#define MCTC_CAL_REPLACE	BIT(12)
+#define MCTC_CAL_LO		0xa4
+#define MCTC_CAL_HI		0xa8
+#define MCTC_CAL_NAME0		0xac
+#define MCTC_CAL_NAME1		0xb0
+#define MCTC_CAL_NAME2		0xb4
+#define MCTC_CAL_NAME3		0xb8
+/* Leave room for a line of signed decimal values in a 4 KiB sysfs page. */
+#define MCTC_MAX_VALUES		128
 
 #define MCTC_ID_MAGIC		0x4d435431	/* "MCT1" */
 #define MCTC_INFO_NCH		GENMASK(7, 0)
@@ -168,9 +176,11 @@ MODULE_PARM_DESC(ref_rate,
 struct mctc_channel {
 	struct device_attribute attr;
 	struct device_attribute skew_attr;
-	unsigned int bins;
+	struct attribute_group group;
+	struct attribute *attrs[3];
+	char name[16];
+	unsigned int length;
 	bool can_calibrate;
-	s64 *bin_center_q32;	/* ns from the start of the period */
 	s64 skew_q32;		/* ns late relative to the reference input */
 };
 
@@ -187,7 +197,7 @@ struct mctc {
 	/*
 	 * lock protects the anchor and rate, the counter snapshot (NOW_LO then
 	 * NOW_HI), the channel enables, the missed-edge bookkeeping, since[],
-	 * ready, bin calibration and the periodic output. The interrupt handler takes it.
+	 * ready, calibration reservations and the periodic output. The interrupt handler takes it.
 	 */
 	spinlock_t lock;
 	u64 anchor_cyc;
@@ -223,10 +233,9 @@ struct mctc {
 	u64 pout_skipped;	/* edges skipped, not yet logged */
 	int pout_err;		/* why the output was turned off, not yet logged */
 
-	u32 calibrating_bins;	/* mask, at most one channel */
+	u32 calibrating;	/* mask, at most one channel */
 	struct mctc_channel *channels;
-	struct attribute_group bin_centers_group;
-	struct attribute_group skew_group;
+	struct mutex cal_lock;	/* serializes indexed sysfs accesses */
 
 	struct delayed_work check;	/* the counter's clock, once a second */
 	struct mctc_capture *capture;
@@ -854,7 +863,7 @@ static int mctc_enable(struct ptp_clock_info *info,
 	if (on) {
 		/* A timed-out calibration may still mask this channel's writes. */
 		cal = mctc_read(mctc, MCTC_CAL);
-		if ((mctc->calibrating_bins & BIT(ch)) ||
+		if ((mctc->calibrating & BIT(ch)) ||
 		    ((cal & MCTC_CAL_BUSY) && FIELD_GET(MCTC_CAL_CHAN, cal) == ch)) {
 			spin_unlock_irqrestore(&mctc->lock, flags);
 			return -EBUSY;
@@ -992,8 +1001,7 @@ static irqreturn_t mctc_irq(int irq, void *data)
 		    raw.tick < mctc->since[ch])
 			continue;
 		chan = &mctc->channels[ch];
-		if (raw.bin >= chan->bins ||
-		    !mctc_timestamp(mctc_time(mctc, raw.tick), chan->bin_center_q32[raw.bin],
+		if (!mctc_timestamp(mctc_time(mctc, raw.tick), raw.phase,
 				    chan->skew_q32, mctc->mult, mctc->base_mult, &event))
 			continue;
 		event.index = ch;
@@ -1358,32 +1366,28 @@ static void mctc_check_stop(void *data)
 }
 
 /* At probe all channels are disabled and the PHC is not yet registered. */
-static int mctc_calibrate_bins(struct mctc *mctc, unsigned int ch, bool probing)
+static int mctc_apply(struct mctc *mctc, unsigned int ch, bool probing, u32 command)
 {
-	struct mctc_channel *chan = &mctc->channels[ch];
-	unsigned int bins = chan->bins;
-	u32 counts[MCTC_MAX_BINS], st;
-	s64 centers[MCTC_MAX_BINS];
-	unsigned int k;
+	u32 st;
 	int ret;
 
-	if (!chan->can_calibrate)
+	if (command == MCTC_CAL_START && !mctc->channels[ch].can_calibrate)
 		return -EOPNOTSUPP;
 	/* Reserve this input under the same lock as extts enables. */
 	scoped_guard(spinlock_irqsave, &mctc->lock) {
 		if ((!probing && !mctc->ready) || mctc_failed(mctc))
 			return -EIO;
-		if (mctc->calibrating_bins || (mctc->enabled & BIT(ch)) ||
+		if (mctc->calibrating || (mctc->enabled & BIT(ch)) ||
 		    (mctc_read(mctc, MCTC_CAL) & MCTC_CAL_BUSY))
 			return -EBUSY;
 		if (readl_poll_timeout_atomic(mctc->base + MCTC_IDLE, st,
 					      st & BIT(ch), 1, 200))
 			return -ETIMEDOUT;
-		writel(MCTC_CAL_START | ch, mctc->base + MCTC_CAL);
+		writel(command | ch, mctc->base + MCTC_CAL);
 		st = mctc_read(mctc, MCTC_CAL);
 		if (!(st & (MCTC_CAL_BUSY | MCTC_CAL_DONE)) || FIELD_GET(MCTC_CAL_CHAN, st) != ch)
 			return -EIO;
-		mctc->calibrating_bins = BIT(ch);
+		mctc->calibrating = BIT(ch);
 	}
 
 	/* The burst lasts about 656 us. Leave interrupts and other inputs live. */
@@ -1391,160 +1395,134 @@ static int mctc_calibrate_bins(struct mctc *mctc, unsigned int ch, bool probing)
 				 !(st & MCTC_CAL_BUSY), 100, 200000);
 	if (!ret && (!(st & MCTC_CAL_DONE) || FIELD_GET(MCTC_CAL_CHAN, st) != ch))
 		ret = -EIO;
-	if (!ret) {
-		for (k = 0; k < bins; k++) {
-			mctc_write(mctc, MCTC_CALBIN, k);
-			counts[k] = mctc_read(mctc, MCTC_CAL_COUNT);
-		}
-		ret = mctc_bin_centers(centers, counts, bins, mctc->base_mult);
-	}
-
 	guard(spinlock_irqsave)(&mctc->lock);
-	mctc->calibrating_bins = 0;
+	mctc->calibrating = 0;
 	if ((!probing && !mctc->ready) || mctc_failed(mctc))
 		return -EIO;
-	if (!ret)
-		memcpy(mctc->channels[ch].bin_center_q32, centers, bins * sizeof(*centers));
 	return ret;
 }
 
-/* Ten decimal places suffice to round-trip every Q32 fraction. */
-#define MCTC_DECIMALS		10
-#define MCTC_SCALE		10000000000ULL
+/* Convert the whole and fractional parts separately. Scaling the whole
+ * number by 10^10 would lose part of the signed Q32 range.
+ */
+#define MCTC_SCALE	10000000000ULL
 
-static s64 mctc_decimal_to_q32(s64 decimal)
-{
-	u64 mag = decimal < 0 ? -(u64)decimal : decimal;
-	s64 q32 = mul_u64_add_u64_div_u64(mag, MCTC_NS_Q32, MCTC_SCALE / 2, MCTC_SCALE);
-
-	return decimal < 0 ? -q32 : q32;
-}
-
-/* Parse one signed decimal in ns. Require digits on both sides of the point. */
 static int mctc_parse_ns(const char **pos, s64 *value)
 {
-	const char *start = *pos, *p = start, *frac;
-	char token[24];
-	s64 decimal;
+	const char *p = *pos;
+	bool negative = *p == '-';
+	u64 whole = 0, fraction = 0, scale = 1, mag;
 
-	if (*p == '+' || *p == '-')
+	if (negative || *p == '+')
 		p++;
 	if (!isdigit(*p))
 		return -EINVAL;
-	while (isdigit(*p))
-		p++;
-	if (*p++ != '.')
+	while (isdigit(*p)) {
+		whole = 10 * whole + (*p++ - '0');
+		if (whole > BIT(31))
+			return -ERANGE;
+	}
+	if (*p++ != '.' || !isdigit(*p))
 		return -EINVAL;
-	frac = p;
-	while (isdigit(*p))
-		p++;
-	if (p == frac || p - frac > MCTC_DECIMALS || p - start >= sizeof(token))
-		return -EINVAL;
-	memcpy(token, start, p - start);
-	token[p - start] = '\0';
-	if (kstrtodec64(token, MCTC_DECIMALS, &decimal))
-		return -EINVAL;
-	/* The most negative decimal rounds outside s64 on readback. */
-	if (decimal == S64_MIN)
+	while (isdigit(*p)) {
+		if (scale == MCTC_SCALE)
+			return -EINVAL;
+		fraction = 10 * fraction + (*p++ - '0');
+		scale *= 10;
+	}
+	mag = (whole << 32) + mul_u64_add_u64_div_u64(fraction, MCTC_NS_Q32,
+						       scale / 2, scale);
+	if (mag > (1ULL << 63) - !negative)
 		return -ERANGE;
-	*value = mctc_decimal_to_q32(decimal);
+	*value = negative ? -mag : mag;
 	*pos = p;
 	return 0;
-}
-
-static int mctc_parse_bin_centers(s64 *centers, const char *buf, unsigned int bins,
-				  u64 period)
-{
-	unsigned int k;
-
-	for (k = 0; k < bins; k++) {
-		if (k) {
-			if (*buf != ' ' && *buf != '\t')
-				return -EINVAL;
-			buf += strspn(buf, " \t");
-		}
-		if (*buf == '-' || mctc_parse_ns(&buf, &centers[k]) ||
-		    centers[k] >= period || (k && centers[k] < centers[k - 1]))
-			return -EINVAL;
-	}
-	return sysfs_streq(buf, "") ? 0 : -EINVAL;
 }
 
 static int mctc_emit_ns(char *buf, int at, s64 value)
 {
 	u64 mag = value < 0 ? -(u64)value : value;
-	u64 decimal, ns, frac;
+	u64 frac = mul_u64_add_u64_div_u64((u32)mag, MCTC_SCALE,
+					    MCTC_NS_Q32 / 2, MCTC_NS_Q32);
 	int len;
 
-	/* Prefer the shorter spelling when it gives the same binary value. */
-	decimal = mul_u64_add_u64_div_u64(mag, MCTC_SCALE / 10, MCTC_NS_Q32 / 2,
-					   MCTC_NS_Q32) * 10;
-	if (mctc_decimal_to_q32(decimal) != mag)
-		decimal = mul_u64_add_u64_div_u64(mag, MCTC_SCALE, MCTC_NS_Q32 / 2,
-						   MCTC_NS_Q32);
-	ns = div64_u64_rem(decimal, MCTC_SCALE, &frac);
-	len = sysfs_emit_at(buf, at, "%s%llu.%0*llu", value < 0 ? "-" : "",
-			    ns, MCTC_DECIMALS, frac);
+	len = sysfs_emit_at(buf, at, "%s%llu.%010llu", value < 0 ? "-" : "",
+			    mag >> 32, frac);
 	while (len > 1 && buf[at + len - 1] == '0' && buf[at + len - 2] != '.')
 		len--;
 	return len;
 }
 
-static ssize_t bin_centers_show(struct device *dev, struct device_attribute *attr,
-				char *buf)
+static ssize_t calibration_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
 	struct mctc *mctc = dev_get_drvdata(dev);
-	unsigned int bins = chan->bins;
-	s64 centers[MCTC_MAX_BINS];
 	unsigned int k;
 	int len = 0;
 
-	scoped_guard(spinlock_irqsave, &mctc->lock)
-		memcpy(centers, chan->bin_center_q32, bins * sizeof(*centers));
-	for (k = 0; k < bins; k++) {
-		len += mctc_emit_ns(buf, len, centers[k]);
-		len += sysfs_emit_at(buf, len, "%c", k + 1 == bins ? '\n' : ' ');
+	guard(mutex)(&mctc->cal_lock);
+	/* A command that timed out could still change the active bank. */
+	if (mctc_read(mctc, MCTC_CAL) & MCTC_CAL_BUSY)
+		return -EBUSY;
+	mctc_write(mctc, MCTC_CHSEL, chan - mctc->channels);
+	for (k = 0; k < chan->length; k++) {
+		u64 value;
+
+		mctc_write(mctc, MCTC_CALBIN, k);
+		value = mctc_read(mctc, MCTC_CAL_LO);
+		value |= (u64)mctc_read(mctc, MCTC_CAL_HI) << 32;
+		len += mctc_emit_ns(buf, len, (s64)value);
+		len += sysfs_emit_at(buf, len, "%c", k + 1 == chan->length ? '\n' : ' ');
 	}
+	if (!mctc_healthy(mctc_read(mctc, MCTC_STATUS)))
+		return -EIO;
 	return len;
 }
 
-/* Keep the manual table off the stack during hardware calibration. */
-static noinline_for_stack int mctc_set_bin_centers(struct mctc *mctc, unsigned int ch,
-						   const char *buf)
-{
-	struct mctc_channel *chan = &mctc->channels[ch];
-	unsigned int bins = chan->bins;
-	s64 centers[MCTC_MAX_BINS];
-	int ret;
-
-	ret = mctc_parse_bin_centers(centers, buf, bins, mctc->base_mult);
-	if (ret)
-		return ret;
-	guard(spinlock_irqsave)(&mctc->lock);
-	if ((mctc->calibrating_bins | mctc->enabled) & BIT(ch))
-		return -EBUSY;
-	memcpy(chan->bin_center_q32, centers, bins * sizeof(*centers));
-	return 0;
-}
-
-static ssize_t bin_centers_store(struct device *dev, struct device_attribute *attr,
+static ssize_t calibration_store(struct device *dev, struct device_attribute *attr,
 				 const char *buf, size_t len)
 {
 	struct mctc_channel *chan = container_of(attr, struct mctc_channel, attr);
 	struct mctc *mctc = dev_get_drvdata(dev);
-	unsigned int ch = chan - mctc->channels;
+	unsigned int ch = chan - mctc->channels, k;
+	u32 command;
 	int ret;
 
 	if (memchr(buf, '\0', len))
 		return -EINVAL;
-	if (sysfs_streq(buf, "calibrate"))
-		ret = mctc_calibrate_bins(mctc, ch, false);
-	else
-		ret = mctc_set_bin_centers(mctc, ch, buf);
-	if (ret)
-		return ret;
-	return len;
+	guard(mutex)(&mctc->cal_lock);
+	if (sysfs_streq(buf, "calibrate")) {
+		command = MCTC_CAL_START;
+	} else if (sysfs_streq(buf, "default")) {
+		command = MCTC_CAL_DEFAULT;
+	} else {
+		/* CHSEL discards any partial line. Only REPLACE makes values
+		 * visible, after the FPGA has checked the entire array.
+		 */
+		if (mctc_read(mctc, MCTC_CAL) & MCTC_CAL_BUSY)
+			return -EBUSY;
+		mctc_write(mctc, MCTC_CHSEL, ch);
+		for (k = 0; k < chan->length; k++) {
+			s64 x;
+
+			if (k) {
+				if (*buf != ' ' && *buf != '\t')
+					return -EINVAL;
+				buf += strspn(buf, " \t");
+			}
+			ret = mctc_parse_ns(&buf, &x);
+			if (ret)
+				return ret;
+			mctc_write(mctc, MCTC_CALBIN, k);
+			mctc_write(mctc, MCTC_CAL_LO, (u32)x);
+			mctc_write(mctc, MCTC_CAL_HI, (u64)x >> 32);
+		}
+		if (!sysfs_streq(buf, ""))
+			return -EINVAL;
+		command = MCTC_CAL_REPLACE;
+	}
+	ret = mctc_apply(mctc, ch, false, command);
+	return ret ? ret : len;
 }
 
 static ssize_t skew_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -1567,76 +1545,93 @@ static ssize_t skew_store(struct device *dev, struct device_attribute *attr,
 	struct mctc *mctc = dev_get_drvdata(dev);
 	unsigned int ch = chan - mctc->channels;
 	const char *p = buf;
-	s64 skew;
+	s64 skew = 0;
+	u32 cal;
 	int ret;
 
 	if (memchr(buf, '\0', len))
 		return -EINVAL;
-	ret = mctc_parse_ns(&p, &skew);
-	if (ret)
-		return ret;
-	if (!sysfs_streq(p, ""))
-		return -EINVAL;
+	if (!sysfs_streq(buf, "default")) {
+		ret = mctc_parse_ns(&p, &skew);
+		if (ret)
+			return ret;
+		if (!sysfs_streq(p, ""))
+			return -EINVAL;
+	}
 
 	guard(spinlock_irqsave)(&mctc->lock);
-	if ((mctc->calibrating_bins | mctc->enabled) & BIT(ch))
+	if (!mctc->ready || mctc_failed(mctc))
+		return -EIO;
+	cal = mctc_read(mctc, MCTC_CAL);
+	if (((mctc->calibrating | mctc->enabled) & BIT(ch)) ||
+	    ((cal & MCTC_CAL_BUSY) && FIELD_GET(MCTC_CAL_CHAN, cal) == ch) ||
+	    !(mctc_read(mctc, MCTC_IDLE) & BIT(ch)))
 		return -EBUSY;
 	chan->skew_q32 = skew;
 	return len;
 }
 
-static int mctc_bins_init(struct mctc *mctc, bool has_cal)
+static int mctc_channels_init(struct mctc *mctc, bool has_cal)
 {
 	struct device *dev = mctc->dev;
-	struct attribute **attrs, **skew;
 	unsigned int ch, k;
 	bool any_cal = false;
+	int ret;
 
 	mctc->channels = devm_kcalloc(dev, mctc->nch, sizeof(*mctc->channels), GFP_KERNEL);
-	attrs = devm_kcalloc(dev, mctc->nch + 1, sizeof(*attrs), GFP_KERNEL);
-	skew = devm_kcalloc(dev, mctc->nch + 1, sizeof(*skew), GFP_KERNEL);
-	if (!mctc->channels || !attrs || !skew)
+	if (!mctc->channels)
 		return -ENOMEM;
-
+	ret = devm_mutex_init(dev, &mctc->cal_lock);
+	if (ret)
+		return ret;
 	for (ch = 0; ch < mctc->nch; ch++) {
 		struct mctc_channel *chan = &mctc->channels[ch];
 		struct device_attribute *attr = &chan->attr;
-		u32 info;
+		u32 info, word = 0;
 
-		mctc_write(mctc, MCTC_CHSEL, ch);
-		info = mctc_read(mctc, MCTC_CHINFO);
-		chan->bins = FIELD_GET(MCTC_CHINFO_BINS, info);
-		if (!chan->bins || chan->bins > MCTC_MAX_BINS)
-			return dev_err_probe(dev, -EINVAL, "channel %u has %u bins\n", ch, chan->bins);
-		chan->can_calibrate = info & MCTC_CHINFO_CAL;
-		any_cal |= chan->can_calibrate;
-		chan->bin_center_q32 = devm_kcalloc(dev, chan->bins, sizeof(s64), GFP_KERNEL);
-		if (!chan->bin_center_q32)
+		chan->group.name = devm_kasprintf(dev, GFP_KERNEL, "channel%u", ch);
+		if (!chan->group.name)
 			return -ENOMEM;
-		for (k = 0; k < chan->bins; k++)
-			chan->bin_center_q32[k] = DIV_ROUND_CLOSEST_ULL(
-				(2 * k + 1) * mctc->base_mult, 2 * chan->bins);
-		sysfs_attr_init(&attr->attr);
-		attr->attr.name = devm_kasprintf(dev, GFP_KERNEL, "channel%u", ch);
-		if (!attr->attr.name)
-			return -ENOMEM;
-		attr->attr.mode = 0644;
-		attr->show = bin_centers_show;
-		attr->store = bin_centers_store;
-		attrs[ch] = &attr->attr;
+		chan->group.attrs = chan->attrs;
 		sysfs_attr_init(&chan->skew_attr.attr);
-		chan->skew_attr.attr.name = attr->attr.name;
+		chan->skew_attr.attr.name = "skew";
 		chan->skew_attr.attr.mode = 0644;
 		chan->skew_attr.show = skew_show;
 		chan->skew_attr.store = skew_store;
-		skew[ch] = &chan->skew_attr.attr;
+		chan->attrs[0] = &chan->skew_attr.attr;
+
+		mctc_write(mctc, MCTC_CHSEL, ch);
+		info = mctc_read(mctc, MCTC_CHINFO);
+		chan->length = FIELD_GET(MCTC_CHINFO_LENGTH, info);
+		chan->can_calibrate = info & MCTC_CHINFO_CAL;
+		any_cal |= chan->can_calibrate;
+		if (!chan->length && !chan->can_calibrate)
+			continue;
+		if (!chan->length || chan->length > MCTC_MAX_VALUES)
+			return dev_err_probe(dev, -EINVAL, "channel %u calibration length %u\n",
+					     ch, chan->length);
+		for (k = 0; k < sizeof(chan->name); k++) {
+			if (!(k % 4))
+				word = mctc_read(mctc, MCTC_CAL_NAME0 + k);
+			chan->name[k] = (u8)word;
+			word >>= 8;
+			if (!chan->name[k])
+				break;
+			if (chan->name[k] < 0x21 || chan->name[k] > 0x7e ||
+			    chan->name[k] == '/' || chan->name[k] == '.')
+				return -EINVAL;
+		}
+		if (!k || k == sizeof(chan->name) || !strcmp(chan->name, "skew"))
+			return -EINVAL;
+		sysfs_attr_init(&attr->attr);
+		attr->attr.name = chan->name;
+		attr->attr.mode = 0644;
+		attr->show = calibration_show;
+		attr->store = calibration_store;
+		chan->attrs[1] = &attr->attr;
 	}
 	if (has_cal != any_cal)
 		return dev_err_probe(dev, -EINVAL, "inconsistent calibration capabilities\n");
-	mctc->bin_centers_group.name = "bin_centers";
-	mctc->bin_centers_group.attrs = attrs;
-	mctc->skew_group.name = "skew";
-	mctc->skew_group.attrs = skew;
 	return 0;
 }
 
@@ -1670,8 +1665,8 @@ static int mctc_probe(struct platform_device *pdev)
 
 	val = mctc_read(mctc, MCTC_VERSION);
 	/* Before 1.0 even a minor revision can break compatibility. */
-	if (val != 0x00000001)
-		return dev_err_probe(dev, -ENODEV, "unsupported VERSION %#x, need 0.1\n", val);
+	if (val != 0x00000002)
+		return dev_err_probe(dev, -ENODEV, "unsupported VERSION %#x, need 0.2\n", val);
 	val = mctc_read(mctc, MCTC_INFO);
 	nref = FIELD_GET(MCTC_INFO_NREF, val);
 	mctc->nch = FIELD_GET(MCTC_INFO_NCH, val);
@@ -1711,7 +1706,7 @@ static int mctc_probe(struct platform_device *pdev)
 	mctc_write_edges(mctc);
 	if (mctc->has_pout)
 		mctc_write(mctc, MCTC_PEROUT, 0);
-	ret = mctc_bins_init(mctc, val & MCTC_INFO_CAL);
+	ret = mctc_channels_init(mctc, val & MCTC_INFO_CAL);
 	if (ret)
 		return ret;
 	ret = readl_poll_timeout(mctc->base + MCTC_CAL, val,
@@ -1729,13 +1724,19 @@ static int mctc_probe(struct platform_device *pdev)
 				     val);
 
 	for (ch = 0; ch < mctc->nch; ch++) {
+		/* A module reload leaves the FPGA running with its old array. */
+		if (!mctc->channels[ch].length)
+			continue;
+		ret = mctc_apply(mctc, ch, true, MCTC_CAL_DEFAULT);
+		if (ret)
+			return dev_err_probe(dev, ret, "channel %u defaults failed\n", ch);
 		if (!mctc->channels[ch].can_calibrate)
 			continue;
-		ret = mctc_calibrate_bins(mctc, ch, true);
+		ret = mctc_apply(mctc, ch, true, MCTC_CAL_START);
 		if (mctc->bad)
 			return -EIO;
 		if (ret)
-			dev_warn(dev, "channel %u bin calibration failed (%d), using equal bins\n",
+			dev_warn(dev, "channel %u calibration failed (%d)\n",
 				 ch, ret);
 	}
 
@@ -1801,10 +1802,12 @@ static int mctc_probe(struct platform_device *pdev)
 	if (mctc->has_pout)
 		dev_info(dev, "one periodic output\n");
 	platform_set_drvdata(pdev, mctc);
-	ret = devm_device_add_group(dev, &mctc->bin_centers_group);
-	if (ret)
-		return ret;
-	return devm_device_add_group(dev, &mctc->skew_group);
+	for (ch = 0; ch < mctc->nch; ch++) {
+		ret = devm_device_add_group(dev, &mctc->channels[ch].group);
+		if (ret)
+			return ret;
+	}
+	return 0;
 }
 
 /* Nothing may come out of the output, or interrupt, after this (kexec). */
@@ -1815,6 +1818,8 @@ static void mctc_shutdown(struct platform_device *pdev)
 	if (!mctc)
 		return;
 	cancel_delayed_work_sync(&mctc->check);
+	/* Let an in-flight sysfs command report its result before clearing ready. */
+	guard(mutex)(&mctc->cal_lock);
 	mctc_irq_disable(mctc);
 	mctc_disable_channels(mctc);
 }

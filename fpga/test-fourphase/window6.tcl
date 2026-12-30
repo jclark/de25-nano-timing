@@ -5,25 +5,25 @@
 project_open top -revision baseline_a55
 # Include the first stages in the MTBF estimate for this analysis only.
 # Automatic identification alone omits them from the design MTBF.
-foreach node {u_ts|*_m1* u_ts|lock_m* u_tsclk|m1* u_tsclk|rq* u_tsclk|tl* u_tsclk|rs*} {
+foreach node {u_ts|u_raw|*_m1* u_ts|u_raw|lock_m* u_tsclk|m1* u_tsclk|rq* u_tsclk|tl* u_tsclk|rs*} {
   set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION "FORCED IF ASYNCHRONOUS" -to $node
 }
 create_timing_netlist
 read_sdc
 # ts.sdc bounds individual nets during fitting. Check total skew on
 # the routed paths too, including clock skew, before packaging.
-set src [get_registers {*u_ts|u_capture|gray_f*}]
-set dst [get_registers {*u_ts|u_capture|miss_m1*}]
+set src [get_registers {*u_ts|u_raw|u_capture|gray_f*}]
+set dst [get_registers {*u_ts|u_raw|u_capture|miss_m1*}]
 if {[get_collection_size $src] != 84 || [get_collection_size $dst] != 84} {
   error "expected 21 four-bit Gray counters and their synchronisers"
 }
 set_max_skew -from $src -to $dst 2.400
 # FIRED travels with the arm acknowledgement, and clock results with
 # done. Allow half a 100 MHz period of skew including clock paths.
-set fire [get_registers {*u_ts|u_perout|pfire_f *u_ts|u_perout|parm_f}]
-set notice [get_registers {*u_ts|u_perout|pfr_m1 *u_ts|u_perout|pack_m1}]
+set fire [get_registers {*u_ts|u_raw|u_perout|pfire_f *u_ts|u_raw|u_perout|parm_f}]
+set notice [get_registers {*u_ts|u_raw|u_perout|pfr_m1 *u_ts|u_raw|u_perout|pack_m1}]
 set result [get_registers {*u_tsclk|ts_done *u_tsclk|ts_mux[*] *u_tsclk|ts_fail}]
-set status [get_registers {*u_ts|cd_m1 *u_ts|cur_m1[*] *u_ts|fail_m1}]
+set status [get_registers {*u_ts|u_raw|cd_m1 *u_ts|u_raw|cur_m1[*] *u_ts|u_raw|fail_m1}]
 if {[get_collection_size $fire] < 2 || [get_collection_size $notice] != 2 ||
     [get_collection_size $result] != 5 || [get_collection_size $status] != 5} {
   error "missing periodic output or clock result paths"

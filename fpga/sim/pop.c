@@ -25,7 +25,7 @@ int driver_pop(u64 *fields)
 	if (rc == 1) {
 		fields[0] = e.channel;
 		fields[1] = e.falling;
-		fields[2] = e.bin;
+		fields[2] = e.phase;
 		fields[3] = e.tick;
 	}
 	return rc < 0 ? 2 : rc;
