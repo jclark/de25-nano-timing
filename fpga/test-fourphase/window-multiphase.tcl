@@ -10,8 +10,8 @@ foreach_in_collection oc [get_available_operating_conditions] {
   update_timing_netlist
   set name [string map {" " _} [get_operating_conditions_info $oc -display_name]]
   for {set i 0} {$i < 16} {incr i} {
-    if {$i < 8} { set reg "u_cap_a|r%d\[$i\]" } else { set reg "u_cap_b|r%d\[[expr {$i - 8}]\]" }
-    foreach k $::env(PHASES) {
+    if {$i < 8} { set reg "u_cap_a|r\[%d\]\[$i\]" } else { set reg "u_cap_b|r\[%d\]\[[expr {$i - 8}]\]" }
+    for {set k 0} {$k < $::env(PHASES)} {incr k} {
       foreach t {setup hold} {
         report_timing -rise_from [get_ports "tin\[$i\]"] -to [get_registers [format $reg $k]] -$t \
           -npaths 1 -detail full_path -file "rptw/${name}__${i}_${k}_$t.rpt"

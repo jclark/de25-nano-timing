@@ -1,32 +1,66 @@
-# place-multiphase: the sampling instants of each channel's samplers for a rising edge at its pin,
-# from window-multiphase.tcl's reports, found as window6.py finds them. Per corner: the range of the
-# bins (ps), the rms error of a calibrated timestamp from the bins alone, sqrt(sum bin^3 / (12 * 2500)),
-# and the channels with samplers out of order. -v: every channel.
-# Usage: python3 window-multiphase.py DIR/rptw [-v]
-import re, glob, sys, collections
-def parse(f, kind):
-    t = open(f).read()
-    arr, req = t.split('Data Required Path')[0].split('Data Arrival Path')[1], t.split('Data Required Path')[1]
-    tot = lambda l: float(l.split(';')[1])
-    launch = tot([l for l in arr.splitlines() if 'clock path' in [x.strip() for x in l.split(';')]][0])
-    darr = float(re.search(r'Data Arrival Time\s*;\s*([-\d.]+)', t).group(1))
-    latch = float(re.search(r';\s*([-\d.]+)\s*;\s*[-\d.]+\s*;[^\n]*latch edge time', req).group(1))
-    clk = tot([l for l in req.splitlines() if re.search(r'u_cap_[ab]\|r\d+\[\d+\]\|clk', l)][0])
-    row = [l for l in req.splitlines() if (' uTsu ' if kind == 'setup' else ' uTh ') in l][0]
-    return darr - launch, clk - latch, float(row.split(';')[2])
-res = collections.defaultdict(dict)
-for f in glob.glob(sys.argv[1] + '/*_setup.rpt'):
-    corner, rest = f.split('/')[-1][:-4].split('__'); ch, k, _ = rest.split('_'); ch, k = int(ch), int(k)
-    r, c, s = parse(f, 'setup')
-    _, _, h = parse(f.replace('_setup', '_hold'), 'hold')
-    res[corner][(ch, k)] = c + (s + h) / 2 - r
-N=max(k for v in res.values() for _,k in v)+1; T=2500.; import statistics as st
-for corner in sorted(res):
-    v=res[corner]; assert len(v)==16*N; S=[]; Q=[]; bad=0
-    for ch in range(16):
-        d=[(v[(ch,k)]-v[(ch,0)])*1000 for k in range(N)]
-        p=[T/N*k+d[k] for k in range(N)]; bad+= any(p[k+1]<=p[k] for k in range(N-1)) or p[0]+T<=p[-1]
-        t=sorted(x%T for x in p); s=[t[(k+1)%N]-t[k]+(T if k==N-1 else 0) for k in range(N)]
-        q=(sum(x**3 for x in s)/(12*T))**.5; S+=s; Q.append(q)
-        if '-v' in sys.argv: print('  ch%-2d off'%ch,' '.join('%+5.0f'%x for x in d),' bins',' '.join('%4.0f'%x for x in s),' rms %3.0f'%q)
-    print('%-22s bins %4.0f-%4.0f  rms median %3.0f worst %3.0f  out-of-order channels %d'%(corner,min(S),max(S),st.median(Q),max(Q),bad))
+"""Summarise the timing trial from place-multiphase.sh.
+
+Usage: python3 window-multiphase.py DIR/rptw [-v]
+Report bin widths in ps and RMS quantisation error for uniform edges.
+"""
+from collections import defaultdict
+from pathlib import Path
+import re
+import statistics
+import sys
+
+PERIOD = 2500  # ps
+
+
+def parse(path, kind):
+    """Pin delay, clock delay from the latch edge and register increment in ns."""
+    arrival, required = path.read_text().split('Data Required Path', 1)
+    summary, arrival = arrival.split('Data Arrival Path', 1)
+
+    def total(line):
+        return float(line.split(';')[1])
+
+    launch = total(next(line for line in arrival.splitlines()
+                        if 'clock path' in [x.strip() for x in line.split(';')]))
+    data = float(re.search(r'Data Arrival Time\s*;\s*([-\d.]+)', summary)[1])
+    latch = float(re.search(r';\s*([-\d.]+)\s*;\s*[-\d.]+\s*;[^\n]*latch edge time', required)[1])
+    clock = total(next(line for line in required.splitlines()
+                       if re.search(r'u_cap_[ab]\|r\[\d+\]\[\d+\]\|clk', line)))
+    field = ' uTsu ' if kind == 'setup' else ' uTh '
+    row = next(line for line in required.splitlines() if field in line)
+    return data - launch, clock - latch, float(row.split(';')[2])
+
+
+def main(directory, verbose):
+    reports = defaultdict(dict)
+    for path in directory.glob('*_setup.rpt'):
+        corner, key = path.stem.split('__')
+        ch, k, _ = key.split('_')
+        route, clock, setup = parse(path, 'setup')
+        _, _, hold = parse(path.with_name(path.name.replace('_setup', '_hold')), 'hold')
+        reports[corner][int(ch), int(k)] = 1000 * (clock + (setup + hold)/2 - route)
+    if not reports:
+        sys.exit('no timing reports')
+    n = 1 + max(k for v in reports.values() for _, k in v)
+    for corner, values in sorted(reports.items()):
+        widths, errors = [], []
+        unordered = 0
+        for ch in range(16):
+            offsets = [values[ch, k] - values[ch, 0] for k in range(n)]
+            phases = [PERIOD*k/n + d for k, d in enumerate(offsets)]
+            unordered += any(b <= a for a, b in zip(phases, phases[1:] + [PERIOD]))
+            edges = sorted(x % PERIOD for x in phases) + [PERIOD]
+            bins = [b-a for a, b in zip(edges, edges[1:])]
+            rms = (sum(x**3 for x in bins)/(12*PERIOD))**0.5
+            widths.extend(bins)
+            errors.append(rms)
+            if verbose:
+                print(f'  ch{ch:<2} off', *(f'{x:+5.0f}' for x in offsets),
+                      ' bins', *(f'{x:4.0f}' for x in bins), f' rms {rms:3.0f}')
+        print(f'{corner:22} bins {min(widths):4.0f}-{max(widths):4.0f}  '
+              f'rms median {statistics.median(errors):3.0f} worst {max(errors):3.0f}  '
+              f'out-of-order channels {unordered}')
+
+
+if __name__ == '__main__':
+    main(Path(sys.argv[1]), '-v' in sys.argv)
