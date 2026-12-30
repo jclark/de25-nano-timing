@@ -1,5 +1,5 @@
 #!/bin/bash
-# Do sampler clocks at 800 MHz close timing (plan/subnanosecond.md)? place800.sv: place17.sv
+# Do sampler clocks at 800 MHz close timing (plan/archive/external-timestamps.md)? place800.sv: place17.sv
 # with the samplers on two 800 MHz clocks, both edges, on the 16 header input pins, each
 # header's samplers in the design's placement region (assignments.qsf; REGIONS=0: none).
 # Native Quartus 26.3 on the build machine; builds in ../work/place800-V[-sSEED][-noreg].

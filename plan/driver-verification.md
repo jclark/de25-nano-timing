@@ -1,12 +1,11 @@
 # Verifying the driver
 
-The [Lean driver model and proof index](../fpga/lean/driver.md)
-describes the Phase 1 results, assumptions and examples. The next
-phase is implementation correspondence. Keep the scope of each
-comparison explicit, particularly where the session model uses a
-separate operation contract.
+Extend the Lean model and connect its operation contracts to executions
+of the whole driver. Compare those operations with production C. The
+[proof index](../fpga/lean/driver.md) gives the scope of each existing
+result and the assumptions that still have to be supplied by its caller.
 
-## Phase 1: Lean model
+## Lean model
 
 Start with what a Linux caller can observe. Specify the permitted return
 values, timestamps, events, output edges and effects on later requests.
@@ -26,8 +25,8 @@ which a request changes both driver memory and the device.
 
 Use the [Linux locking and I/O ordering guarantees](https://docs.kernel.org/core-api/wrappers/memory-barriers.html)
 for normal RAM and default device mappings on arm64. Document separately
-any stronger requirement on the board or bridge. The first model needs
-only the following distinctions.
+any stronger requirement on the board or bridge. Keep the following
+distinctions explicit in the proofs.
 
 | Operation | Rule to model | Obligation for the driver |
 |---|---|---|
@@ -46,41 +45,31 @@ reader outside the lock. Treat the hub mutex, MCTC lock, two register
 blocks and architectural counter as distinct. Identify any ordering
 needed between them explicitly.
 
+### Event delivery
+
+Connect the [twelve-phase transition theorem](../fpga/lean/TsSpec/Micro/Sampler.lean)
+to the selected hit that starts [event delivery](../fpga/lean/driver.md#event-delivery).
+The [joined model](../fpga/lean/TsSpec/Micro/Joined.lean) uses two four-phase
+channels. The [production array](../fpga/lean/TsSpec/Micro/Array.lean)
+has 21 channels and twelve bins and starts at the sampler port.
+Carry the direction, tick and bin through that boundary. State where
+pipeline fill, input spacing and the common tick epoch enter the proof.
+
+Extend [the delivery theorem](../fpga/lean/TsSpec/Delivery.lean) to
+nonzero input skew. Relate the published bin centre and signed skew to
+the values used in IRQ service. Account for rate adjustment, negative
+offsets, rounding and rejection of unrepresentable times. Check the
+relationship between a table or skew update and a queued record.
+
 ### Channel enable during calibration
 
-1. Start with one lock, two callers, an arbitrary valid channel and
-   arbitrary activity on the other channels. Include the enabled, rising
-   and falling masks, software reservation, readiness, fault state,
-   cutoff, missed byte and device state. Establish the initial relation
-   after disabling the inputs and clearing the device.
-2. Give issue and acceptance separate steps. Exhibit a legal execution
-   on a rising-only device where the final ENABLE write is still pending
-   at unlock if its STATUS readback is removed.
-   Prove that the readback excludes that execution. Allow reset and
-   autonomous hardware progress between all accesses.
-3. Model calibration from the first eligibility check through START,
-   readback, reservation, unlock, sleeping poll, histogram readout and
-   locked commit or abort. Software can own a channel after BUSY clears.
-   BUSY can persist after the software times out and releases it.
-4. Model enable, unchanged selection and disable. Derive the decision
-   from the values actually read. Include the IDLE timeout, MISSED
-   sample, NOW pair, status check and fault shutdown. Show that each
-   caller gets the specified result and that unrelated selections
-   survive ordinary changes.
-5. Derive the premises of [Change](../fpga/lean/TsSpec/Driver.lean)
-   and [Run.invariant](../fpga/lean/TsSpec/Ownership.lean) from the
-   execution. In particular, `Run.masks` takes a guard as a premise.
-   Prove where the CAL observation comes from and why permission lasts
-   until the writes land. Prove agreement at healthy lock boundaries
-   over arbitrary repetitions. Specify the weaker guarantee after reset.
-
-As a second negative example, omit the hardware BUSY check. Construct
-a timeout followed by an enable that reports success while hardware
-masks the write. Show how a retry after BUSY clears can leave the
-channel disabled. Require the intended program to satisfy both the
-completion invariant and the caller-visible success contract. Include
-successful executions to check that the assumptions admit useful
-behaviour.
+Use the [existing examples](../fpga/lean/driver.md#example-executions)
+to check the composition of the lock, MMIO and session proofs. Trace
+permission from the CAL observation to acceptance of the mask writes.
+Keep software ownership separate from hardware BUSY through a sleeping
+poll, timeout and retry. Derive the initial state from probe and the
+weaker guarantee after reset. Preserve unrelated channel selections and
+account for the IDLE timeout, cutoff and missed byte on each exit.
 
 ### Remaining operations
 
@@ -93,16 +82,26 @@ behaviour.
 | Shutdown and removal | Reuse the operation postconditions | Prove cancellation, IRQ quiescence, callback exclusion and mapping lifetime in each teardown path. Distinguish shutdown from unbind. |
 
 For each area separate safety under arbitrary delays from progress
-under explicit clock, fairness and service bounds. Finish Phase 1 with
+under explicit clock, fairness and service bounds. Connect the results in
 a theorem over executions from probe, a list of environmental assumptions
 and a mapping from every public operation to its contract and proof.
 
-## Phase 2: C implementation
+## C implementation
 
-Use the Phase 1 operations as the target for a mechanical comparison
-with production code. Map concrete locations, control flow and kernel
-primitives to the model. Account for all effects and reject unsupported
-ones. A candidate starting point is Clang's LLVM IR. Explicitly account
-for the compiler and Linux primitives on the way to arm64 memory
-operations. An IR comparison alone cannot establish the ordering of
-the machine code or the correctness of the bridge.
+Start with the gaps in the [existing C checks](../kernel/verify/README.md#connection-between-the-model-and-the-c-code).
+Trace the request, protected fields, device replies and return value of
+`mctc_enable` to the operation in Lean. Check that the comparison detects
+both a missing STATUS readback and an omitted hardware BUSY test.
+
+Map concrete locations, control flow and kernel primitives to the model.
+Account for all effects and reject unsupported ones. A candidate starting
+point is Clang's LLVM IR. Account for the compiler and Linux primitives
+on the way to arm64 memory operations. An IR comparison alone cannot
+establish the ordering of the machine code or the correctness of the bridge.
+
+Extend the comparison using the [operation contracts](../fpga/lean/driver.md#contracts-and-proof-boundaries)
+and [function inventory](../kernel/verify/functions). Distinguish the
+session invariants from the separate contracts for each operation.
+For each comparison state the environmental assumptions, bounds and
+effects outside the model. Keep progress assumptions about clocks,
+scheduling and service separate from safety under arbitrary delays.

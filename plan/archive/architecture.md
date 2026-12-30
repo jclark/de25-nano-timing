@@ -9,7 +9,7 @@ four-phase design as the starting point. Each stage should leave something
 useful in its own right.
 
 The reason to pursue upstream Linux support is to make the case for
-[fractional external timestamps](../subnanosecond.md) with real hardware and
+[fractional external timestamps](../../install.md#reading-timestamps) with real hardware and
 a userspace application. A portable driver must retain the fine timing
 information supplied by the bins. The DE25-Nano is the first implementation.
 Another FPGA should be able to implement the interface and use the same driver.
@@ -24,7 +24,8 @@ eight equal bins, and gives the first [Lean model](../../fpga/lean/TsSpec/Event.
 of reading the FIFO.
 
 See also [the register interface plan](register-interface.md),
-[how it works](../../how-it-works.md) and [the calibration plan](../calibration.md).
+[how it works](../../how-it-works.md), [bin calibration](bin-calibration.md)
+and [skew calibration](../skew-calibration.md).
 
 ## Interface and implementation structure
 
@@ -52,7 +53,7 @@ capture. Keep the portable driver useful without the hub. Factor protocol
 and arithmetic where it helps readability and verification. Leave the
 source file and kernel module boundaries open until the design warrants them.
 
-Keep the same source buildable with stock and [patched PTP headers](../subnanosecond.md).
+Keep the same source buildable with stock and [patched PTP headers](../../build.md#kernel-module).
 Check that whole nanoseconds agree and the signed fraction recovers the
 calibrated, rate-adjusted timestamp, including ties and second rollover.
 

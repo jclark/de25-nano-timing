@@ -152,7 +152,7 @@ The driver [accepts a skew per channel](install.md#input-skew), initially zero.
 It subtracts the skew from the bin centre for both edge directions before
 scaling by the PHC rate. The signed offset can extend beyond either end of
 the tick. Only the final timestamp is rounded to whole nanoseconds.
-To find it, [measure the relative delays](plan/calibration.md#measuring-skew)
+To find it, [measure the relative delays](plan/skew-calibration.md#measuring-skew)
 using an edge common to the inputs.
 
 ## Clocking and 10 MHz references

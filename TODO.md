@@ -6,7 +6,7 @@ Besides those below, test transmit and receive on each
 
 ## Register interface
 
-- Exercise reset and recovery with core 0.15 and module 0.14.
+- Exercise reset and recovery with the [current core and module](install.md#installation).
   Verify that RESET invalidates the old time mapping, input selections
   and output. Reload the driver and check that the clock works again.
 
@@ -35,11 +35,12 @@ Besides those below, test transmit and receive on each
 
 ## Timestamp inputs and delays
 
-- [Measure relative skew](plan/calibration.md#measuring-skew) with a common edge.
-- Test rising edges on channels 1–7 and 9–15. Test falling edges on
-  channels 0–7 and 9–15.
-- [Check bin widths independently](plan/calibration.md#checking-bin-widths)
-  using a signal whose phase drifts relative to the counter.
+- [Measure relative skew](plan/skew-calibration.md#measuring-skew) with a common edge.
+- Test both edge directions on channels 1–7 and 9–15.
+- Check the [bin widths](how-it-works.md#bin-calibration) independently
+  with a PPS source whose phase drifts relative to the counter. Collect
+  several thousand edges per input and compare the distribution across
+  bins with the oscillator's distribution before rounding to nanoseconds.
 - Measure the fixed delay between the timestamp hub's two captures.
 
 ## Periodic output

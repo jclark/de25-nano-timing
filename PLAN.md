@@ -5,16 +5,13 @@ The remaining checks on the board are in [TODO.md](TODO.md).
 
 ## Open work
 
-- [Driver verification](plan/driver-verification.md). Check the implementation
-  against the [Lean driver model](fpga/lean/driver.md) under Linux memory
-  and device ordering rules.
-- [Fractional external timestamps](plan/subnanosecond.md#fractional-external-timestamps).
-  The kernel interface is implemented, in a PTP core patch and the driver.
-  Use the fraction in an application and check the result with a PPS source.
-- [Skew calibration](plan/calibration.md#skew-calibration).
+- [Driver verification](plan/driver-verification.md). Extend the Lean proofs
+  from sampled edges through driver callbacks, including input skew.
+  Check the C implementation against the model under Linux memory and
+  device ordering rules.
+- [Skew calibration](plan/skew-calibration.md).
   Measure the relative delay of each input and check the build's estimates.
-  [Bin calibration](how-it-works.md#bin-calibration) already measures the
-  intervals within each channel.
+  Verify the corrections with a common edge.
 - Suspend and resume. The driver currently
   [invalidates the clock](how-it-works.md#linux-driver) on reset or loss of
   lock. Decide when a resume can keep the old time mapping and how to
@@ -26,8 +23,10 @@ The remaining checks on the board are in [TODO.md](TODO.md).
 - [Cycle counter reads](plan/sys-offset-cycles.md). Give Linux the MCTC
   counter as the clock's cycle counter, for virtual clocks and the
   `PTP_SYS_OFFSET_*_CYCLES` ioctls.
-- [Faster sampling](plan/subnanosecond.md#sampling-experiments).
-  Explore a short LUT delay line on selected channels to subdivide the twelve sampling intervals.
+- [Burst averaging](plan/burst-averaging.md). Aim to halve the error in
+  a PPS time difference by timing several edges from each input pulse
+  with the twelve-phase sampler. Measure the added jitter first.
+  A [short delay line](plan/delay-line.md) is a fallback.
 - [Port to the MicroPhase PE300](plan/pe300.md). Move the gateware to an
   Artix-7 PCIe card, with cross-timestamps through PCIe PTM.
 
@@ -42,8 +41,9 @@ an active plan. Use the [interface specification](interface.md) and
 [how it works](how-it-works.md) for current behaviour.
 
 - [Architecture](plan/archive/architecture.md),
-  [register interface](plan/archive/register-interface.md) and
-  [external timestamps](plan/archive/external-timestamps.md)
+  [register interface](plan/archive/register-interface.md),
+  [external timestamps](plan/archive/external-timestamps.md) and
+  [bin calibration](plan/archive/bin-calibration.md)
 - [10 MHz inputs](plan/archive/10mhz.md),
   [PPS outputs](plan/archive/pps-outputs.md) and
   [periodic output interrupt](plan/archive/perout-irq.md)

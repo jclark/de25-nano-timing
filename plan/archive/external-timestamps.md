@@ -15,7 +15,7 @@ Each channel divides a tick into `B` intervals numbered from 0 to `B − 1`
 in order of increasing edge time. Widths may differ and `B` need not be
 a power of two. For each channel, the event bin, calibration histogram
 index and centre table index all name the same interval. A common shift
-of all the intervals belongs in [skew](../calibration.md#skew-calibration).
+of all the intervals belongs in [skew](../skew-calibration.md).
 
 ### Four or eight phases
 
@@ -37,7 +37,7 @@ does not establish it for a different decoder.
 
 ### Delay-line TDC
 
-A [delay line](../subnanosecond.md#a-tdc-in-the-fpga-design) can measure
+A [delay line](../delay-line.md) can measure
 how far an edge has travelled by the next clock edge. An earlier edge
 has had more time to travel. The FPGA decoder must account for that
 direction, the actual order of tap delays and the tick boundary.
@@ -63,8 +63,10 @@ different choices even though their counters run at the same rate.
 | Four phases (previous prototype) | 1,600,000,000 | 17 | 62 | 4 |
 | Eight phases (`eight-phase`, `c000371`) | 3,200,000,000 | 33 | 61 | 8 |
 
-The experiment combines two groups of four samples from 800 MHz clocks
-and delays the counter copy (`event_cnt`) to match the extra stage.
+The [800 MHz trial](../../fpga/test-fourphase/place800.sh) used two
+sampler clocks and left little timing margin. The eight-phase prototype
+combines two groups of four samples from 800 MHz clocks and delays the
+counter copy (`event_cnt`) to match the extra stage.
 Its driver derives the correction from the number of samples. A further
 pipeline stage could change the correction without changing the bin count.
 
@@ -95,6 +97,14 @@ identity so an old driver cannot silently read ticks as quarters.
 
 ## Two events
 
+The [PTP core patch](https://github.com/jclark/linux/commit/23169f571cbec129255518d07ab93bf2ffd55608)
+and the MCTC driver support fractional external timestamps. Both driver
+builds return the same rounded nanoseconds. With patched headers the
+driver also supplies a signed correction in units of 2⁻³² ns. For example,
+100.625 ns arrives as 101 ns with a correction of −0.375 ns. The
+[host tests](../../build.md#comparing-implementations) cover both layouts.
+See [reading timestamps](../../install.md#reading-timestamps) for the request.
+
 Both examples use the nominal rate and zero skew. The numbers are chosen
 so that the centres are exact in units of 2⁻³² ns.
 
@@ -108,7 +118,7 @@ Subtracting 17 gives 403, or `4 × 100 + 3`.
 The new reads give `(valid, 2, rising, 3)` and tick 100. With tick 100
 anchored at 999,999,998 ns the event is at 1,000,000,000.03125 ns.
 Linux gets 1 s and 0 ns, with a signed correction of +134,217,728 if
-[fractional timestamps](../subnanosecond.md#fractional-external-timestamps)
+[fractional timestamps](../../install.md#reading-timestamps)
 are available. A channel enabled at tick 101 would discard this event.
 
 **Eight equal bins.** On channel 7 the previous period ended high and the

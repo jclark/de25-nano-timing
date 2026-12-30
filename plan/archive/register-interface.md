@@ -7,7 +7,7 @@ implement, and a driver that depends only on it, so that one driver serves every
 design. This would also make the driver fit to be upstreamed.
 
 The interface must be independent of the sampler. Four-phase sampling,
-eight-phase sampling and a [delay-line TDC](../subnanosecond.md#a-tdc-in-the-fpga-design)
+eight-phase sampling and a [delay-line TDC](../delay-line.md)
 must all work with the same driver. Changing the sampler alone must leave
 the counter units, snapshot and event read protocols, timestamp hub and
 periodic output unchanged. The driver can discover different bin counts
