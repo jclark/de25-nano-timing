@@ -9,15 +9,20 @@ Besides those below, test transmit and receive on each
 - Exercise reset and recovery with core 0.15 and module 0.14.
   Verify that RESET invalidates the old time mapping, input selections
   and output. Reload the driver and check that the clock works again.
-- Check [fractional timestamps](plan/subnanosecond.md#fractional-external-timestamps)
-  through the patched kernel with a PPS source and an application that
-  requests `PTP_TIMESTAMP_FRAC`.
 
 ## 10 MHz inputs
 
 - Repeat power cycles and check reference selection and lock at startup.
 - Try other values of `ref_rate` on channels 16–19. Check the event rate
   for divisors of 10 MHz and the logged fallback to 1 Hz for invalid rates.
+- Find the highest event rate that the driver and a program can sustain
+  without missed events, and decide whether to raise the 1000 Hz limit on
+  `ref_rate`. A use for higher rates is comparing the frequencies of two
+  external 10 MHz signals, on pin 1 of each header. One counter times both, so
+  its own oscillator cancels in the difference. Averaging many edges reduces the bin
+  error, provided the counter runs from a source independent of both
+  signals, so that the edges move through the bins. About 10 kHz should be
+  enough, because pin noise and temperature drift are likely to dominate beyond that.
 - With no source on pin 1, check the pin level and monitor REFOK for several minutes.
 - Check that the duty cycle of each 10 MHz signal is close to 50%.
 - Load the driver with `clock` set to an absent reference, including one
