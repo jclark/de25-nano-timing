@@ -104,9 +104,9 @@ The base design can also clock the Ethernet PHC from one of these pins; see [Clo
 Pins marked **free** are not connected in this design.
 
 The serial ports have fixed names (`/dev/ttyS1` to `/dev/ttyS4`).
-I2C buses and PTP clocks do not, because Linux numbers them in the order their drivers start.
+Linux numbers I2C buses and PTP clocks in the order their drivers start.
 To find the bus number of an I2C controller, look for an `i2c-<number>` directory in `/sys/bus/platform/devices/<address>.i2c/`.
-For giving the MCTC a fixed device name, see [Giving the MCTC a fixed device name](install.md#giving-the-mctc-a-fixed-device-name).
+The [udev rules](install.md#giving-the-mctc-a-fixed-device-name) give the clocks stable names, `/dev/ptp_mctc` and `/dev/ptp_emac0`.
 
 All pins used by the base core stay in the same places with the same functions: pins 6, 8, 10, 14, 36 and 38 on JP1, and pins 36 and 38 on JP2.
 Any wiring made for the base core continues to work unchanged.

@@ -83,13 +83,14 @@ ko=$here/driver/ptp_jclark_mctc.ko
 strings "$ko" | grep -q "^vermagic=$release " || fail "the module's vermagic is not $release"
 cp "$ko" "$out/"
 
-# The DKMS package. Its maintainer scripts are those debhelper's dh_dkms writes.
+# The DKMS package. The DKMS parts of its maintainer scripts follow dh_dkms.
 pkg=jclark-mctc-dkms
 name=jclark-mctc
 root=$out/pkg
 src=$root/usr/src/$name-$version
 rm -rf "$root"
 mkdir -p "$root/DEBIAN" "$src" "$root/usr/share/doc/$pkg"
+install -Dm644 "$here/80-ptp-mctc.rules" "$root/usr/lib/udev/rules.d/80-ptp-mctc.rules"
 for f in $sources; do cp "$here/driver/$f" "$src/"; done
 cat > "$src/dkms.conf" <<EOF
 PACKAGE_NAME="$name"
@@ -119,7 +120,8 @@ Priority: optional
 Description: PTP clock driver for the multi-channel timestamping clock (MCTC), for DKMS
  The source of the kernel module ptp_jclark_mctc, which dkms compiles for every
  installed kernel that has its headers. It is loaded when the core image
- de25-nano-core-timing is the one running.
+ de25-nano-core-timing is the one running. A udev rule gives the clock the
+ stable name /dev/ptp_mctc.
 EOF
 cat > "$root/DEBIAN/postinst" <<EOF
 #!/bin/sh
@@ -145,6 +147,10 @@ case "\$1" in
 			echo "You must either rebuild \$DKMS_PACKAGE_NAME with legacy postinst"
 			echo "support or upgrade DKMS to a more current version."
 			exit 1
+		fi
+		if [ -d /run/udev ]; then
+			udevadm control --reload || true
+			udevadm trigger --settle --subsystem-match=ptp --attr-match='clock_name=jclark MCTC' || true
 		fi
 	;;
 esac

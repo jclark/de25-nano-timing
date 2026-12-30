@@ -1,0 +1,1 @@
+SUBSYSTEM=="ptp", ATTR{clock_name}=="jclark MCTC", SYMLINK+="ptp_mctc", TAG+="systemd"

@@ -29,7 +29,7 @@ when `apt full-upgrade` brings a new kernel, it brings that kernel's headers too
 `sudo dkms status` lists the kernels the module is built for.
 Linux loads it at boot whenever the `timing` core is active.
 
-**Install core 0.17 and module 0.15 together.** They use [register interface 0.2](interface.md).
+**Install core 0.17 with module 0.15 or 0.16.** They use [register interface 0.2](interface.md).
 The event now contains a fraction of a tick. Drivers and cores for 0.1 refuse to bind to the other version.
 
 Update scripts from `bin_centers/channelN` to `channelN/bin_centers` and from
@@ -110,19 +110,15 @@ This setting belongs to de25-nano-debian and works with the base core as well; s
 ### Giving the MCTC a fixed device name
 
 Linux numbers `/dev/ptpN` devices in the order their drivers start.
-With `ptp_jclark_mctc` loaded at boot, the MCTC is usually `/dev/ptp0` and the Ethernet PHC is `/dev/ptp1`, the opposite of the base core.
-To give the MCTC a fixed device path at `/dev/ptp_mctc`, create `/etc/udev/rules.d/80-ptp-mctc.rules`:
+Use the udev links in scripts and service configurations so a change in probe order cannot swap the clocks.
 
-```
-SUBSYSTEM=="ptp", ATTR{clock_name}=="jclark MCTC", SYMLINK+="ptp_mctc", TAG+="systemd"
-```
+| Device | Clock | Package providing the link |
+|---|---|---|
+| `/dev/ptp_mctc` | MCTC | `jclark-mctc-dkms` 0.16 or later |
+| `/dev/ptp_emac0` | Ethernet PHC | `de25-nano-fpga-tools` 0.8 or later |
 
-Then reload udev and trigger the rule:
-
-```
-sudo udevadm control --reload
-sudo udevadm trigger -s ptp
-```
+Each link exists while its clock is registered. A local `/etc/udev/rules.d/80-ptp-mctc.rules`
+takes precedence over the packaged rule of the same name.
 
 ## Usage
 

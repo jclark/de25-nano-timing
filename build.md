@@ -410,7 +410,8 @@ flowchart LR
 ```
 
 The driver is one module.
-The package holds its source and a `dkms.conf`, and dkms on the board compiles it for every installed kernel that has its headers.
+The package holds its source, a `dkms.conf` and a udev rule for `/dev/ptp_mctc`.
+On the board, dkms compiles the driver for every installed kernel that has its headers.
 It depends on dkms, gcc, make and the base's `linux-headers-de25-nano`.
 Before packaging, the script compiles the module against the base's kernel build tree, so that a source that does not compile is found here rather than on a board.
 `kernel/driver/mctc_main.c` implements the PHC and register access.
