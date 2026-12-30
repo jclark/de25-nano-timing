@@ -112,14 +112,13 @@ Results go in `fpga/out/`:
 | `fpga.rbf` | FPGA core image, about 2 MB |
 | `fpga.dtbo` | Device tree overlay (base overlay plus `fpga/overlay/mctc.dtso`) |
 | `window6.txt` | Sampling instants of each channel's four samplers across timing corners |
-| `skew.ns`, `load-skew.sh` | [Estimated input skews](how-it-works.md#skew-calibration) and [loader](install.md#input-skew) for this image, supplied separately from the package |
+| `doc/build-info.json` | The version and image checksum, the pins of each channel, and Quartus's estimates of its delay and bin sizes |
 | `check.json` | Check results and metrics from `fpga/check.py` |
 | `de25-nano-core-timing_<version>_arm64.deb` | Debian package with the core image and overlay (see [install.md](install.md)) |
 
-To produce the estimates for an existing build, put its matching `window6.txt`
-and `fpga.rbf` in one directory and run `fpga/skew.py DIRECTORY`. Use
-`fpga/load-skew.sh` with the resulting `skew.ns`. The generator records the
-image hash, so keep the report with the image it describes.
+`fpga/build-info.py` writes `build-info.json` from the design's reports. The comment at the top
+of the script describes the fields. To produce the file for an existing build, run `window6.sh`
+and then the script, from the checkout that the image was built from.
 
 The build tree is `fpga/work/build`.
 After modifying a source file, delete `fpga/work/build` and build again; the base build script refuses to reuse a build tree prepared from different sources.
@@ -324,7 +323,6 @@ Run these from the repository root with Lean, Verilator, a host C and C++ compil
 
 ```
 fpga/sim/run-replay.sh
-fpga/sim/skew.py
 kernel/test/time.py
 ```
 
@@ -352,8 +350,6 @@ fault bits and drives arrivals, resets and lock loss. Replay compares each
 accepted address and returned word with Lean, then the driver result, event
 latch and FIFO level. It must detect both a substitution of the next head's
 high word and a second pop during a stalled EVT response.
-`fpga/sim/skew.py` checks the estimates and tests the loader against temporary
-files, including a mismatched image and rollback after a write failure.
 `kernel/test/time.py` compares the production calibration, signed skew, conversion and output-target helpers
 with Python integer arithmetic using both PTP event layouts. Kernel division helpers have host equivalents.
 These comparisons exercise specific cases. The Lean theorems quantify over the model,

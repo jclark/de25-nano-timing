@@ -40,7 +40,7 @@ The sampling intervals are not exactly equal, so the driver measures them on eac
 
 Signals also take different times to reach the counter from different pins.
 The FPGA tools estimate that this skew can be up to about 3 ns between two inputs.
-It is not corrected by default, but you can load the estimates for your build or your own measurements.
+It is not corrected by default, but you can measure it and set a correction for each input.
 Skew matters when comparing the absolute timing of two inputs, but not when watching how they change relative to each other.
 
 Standard Linux reports timestamps in whole nanoseconds.

@@ -30,7 +30,7 @@ Besides those below, test transmit and receive on each
 
 ## Timestamp inputs and delays
 
-- [Measure relative skew](plan/calibration.md#measuring-skew) with a common edge and compare residuals before and after loading the Quartus estimates.
+- [Measure relative skew](plan/calibration.md#measuring-skew) with a common edge.
 - Test rising edges on channels 1–7 and 9–15. Test falling edges on
   channels 0–7 and 9–15.
 - [Check bin widths independently](plan/calibration.md#checking-bin-widths)

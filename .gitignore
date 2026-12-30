@@ -7,3 +7,4 @@
 /fpga/sim/obj_bins/
 # On the kernel build machine: a worktree of the kernel tree (see kernel/)
 /linux/
+__pycache__/

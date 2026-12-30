@@ -42,11 +42,20 @@ set chans {
 foreach c $chans { set_input_delay -clock $clk 0 [get_ports [lindex $c 1]] }
 update_timing_netlist
 file mkdir rptw6
+# The timing models, for ../build-info.py: the name used for the reports, then Quartus's
+# identifier and properties, separated by tabs.
+set models [open rptw6/models.tsv w]
+puts $models [join {report id display_name speed_grade speed voltage temperature_c temperature_grade} "\t"]
 foreach_in_collection oc [get_available_operating_conditions] {
   set_operating_conditions $oc
   update_timing_netlist
   set name [string map {" " _} [get_operating_conditions_info $oc -display_name]]
   puts "Gray corner $name"
+  set row [list $name]
+  foreach p {name display_name speed model voltage temperature grade} {
+    lappend row [get_operating_conditions_info $oc -$p]
+  }
+  puts $models [join $row "\t"]
   report_metastability -nchains 1000 -file "rptw6/${name}_chains.rpt"
   report_max_skew -detail summary -stdout
   foreach c $chans {
@@ -60,4 +69,5 @@ foreach_in_collection oc [get_available_operating_conditions] {
     }
   }
 }
+close $models
 project_close -dont_export_assignments

@@ -11,9 +11,8 @@ on average. Choose one input as the reference. A positive skew means that an
 input reports the edge later than the reference. This measures relative delay.
 The absolute delay shared by the inputs cancels.
 
-Compare the residual skew with zero correction, with the build's
-[default table](../how-it-works.md#skew-calibration) and with measured
-corrections. Check whether the timing corner that best predicts the
+Compare the measured skew with the range of delays in the build's `build-info.json`.
+Check whether the timing model that best predicts the
 measured bin widths also predicts inter-channel delays. The calibration
 oscillator bypasses the path from the pin to the input switch, so the
 bin widths alone cannot validate the delay through that path.

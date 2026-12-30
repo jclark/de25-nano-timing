@@ -173,19 +173,9 @@ An invalid write or failed measurement leaves the table unchanged.
 
 ### Input skew
 
-The module starts with zero skew on every channel. To use the [Quartus estimates](how-it-works.md#skew-calibration),
-copy `skew.ns` and `load-skew.sh` from the same build's `fpga/out/` to
-one directory on the board. After booting that image, before enabling inputs, run
-
-```
-sudo sh ./load-skew.sh
-```
-
-The script checks the SHA-256 of `/boot/firmware/fpga.rbf` against the table.
-This is the file selected for boot. If you have changed it since booting,
-wait until the selected image is running. The script writes channels 0–19
-and leaves internal channel 20 alone. If a write fails it tries to restore
-the earlier values. Repeat after each driver reload or reboot.
+The module starts with zero [skew](how-it-works.md#skew-calibration) on every channel.
+You can set a value that you have measured. Set it again after each driver reload or reboot,
+and measure again after installing a different FPGA image.
 
 Each `skew/channelN` holds a signed decimal number of nanoseconds, with
 one to ten digits after the point. A positive value means the input reports
