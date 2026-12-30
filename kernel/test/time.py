@@ -61,6 +61,8 @@ with tempfile.TemporaryDirectory() as tmp:
     libs = [build(tmp, False), build(tmp, True)]
     four = table([1024, 1024, 512, 1536])
     eight = table([512]*8)
+    for center in table([512]*12):
+        check_time(100, 999999998, 0, PERIOD, 100, center, PERIOD, 10**9)
     for n in [1, 3, 100, 128]:
         table([S-1-i for i in range(n)])
     table([0]*4)

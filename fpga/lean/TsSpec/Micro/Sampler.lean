@@ -130,10 +130,39 @@ private theorem finish (s : State n w) (cnt : BitVec 64) (a x : Edge.Samples)
   rw [test]
   cases ((locate n (a (n-1)) x : BitVec w).toNat == n-1) <;> simp <;> bv_decide
 
+/-- Every lane reaches the same window, even for a waveform with
+multiple transitions. No initial register values are assumed. -/
+theorem lanes (s : State 12 4) (cnt : BitVec 64) (a x : Edge.Samples)
+    (rest : Nat → Edge.Samples) :
+    ∀ k : Fin 12, (pipeline s cnt a x rest).v2 k = x k := by
+  simp only [Fin.forall_fin_succ, Fin.forall_fin_zero]
+  repeat' first | constructor | rfl
+
 theorem alignment (s : State 12 4) (cnt : BitVec 64) (a x : Edge.Samples)
     (rest : Nat → Edge.Samples) (ch : Nat) : aligned s cnt a x rest ch := by
   apply finish _ _ _ _ _ _ (by decide) (by decide)
   exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+/-- Directly relate either polarity of the raw input to the event at
+the capture port. Tick t starts with sample base. Its preceding window
+can be arbitrary apart from the last level. -/
+theorem transition (s : State 12 4) (t : BitVec 64) (a input : Edge.Samples)
+    (rest : Nat → Edge.Samples) (ch base k : Nat) (hk : k < 12)
+    (previous : a 11 = Edge.prev input base) (spaced : Edge.apart input 12)
+    (change : Edge.trans input (base+k)) :
+    let p := pipeline s (t-2) a (fun j => input (base+j)) rest
+    hit p = true ∧
+      (⟨⟨ch, p.last, p.bin.toNat⟩, tick p⟩ : Event.Event) =
+        ⟨⟨ch, Edge.prev input (base+k), if k = 0 then 11 else k-1⟩,
+          if k = 0 then t-1 else t⟩ := by
+  obtain ⟨old,new,q⟩ := Edge.window input spaced base (base+k) (by omega) (by omega) change
+  rw [show base+12-1 = base+11 by omega] at new
+  rw [show base+k-base = k by omega] at q
+  obtain ⟨h,event⟩ := alignment s (t-2) a (fun j => input (base+j)) rest ch
+  simp only [show 12-1 = 11 by decide, previous, new, show t-2+8 = t+6 by bv_decide] at h event q
+  rw [q, Timestamp.history _ _ _ _ _ hk, old] at event
+  rw [old] at h
+  exact ⟨h.trans (bne_iff_ne.mpr (Ne.symm change)), event⟩
 
 theorem reduced (s : State 4 2) (cnt : BitVec 64) (a x : Edge.Samples)
     (rest : Nat → Edge.Samples) (ch : Nat) : aligned s cnt a x rest ch := by

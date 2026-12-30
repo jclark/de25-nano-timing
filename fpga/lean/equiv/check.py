@@ -114,23 +114,27 @@ jobs['Reference'] = dict(
                  ts_fail='s.failed', ts_lost='s.lost'),
     unfold='step, Sync.push, inWindow, goodMask, pick, measured, pin, boot, idle, hold, changeMux, acquire, settle')
 
-jobs['Sampler'] = dict(
-    top='ts_fourphase',
-    clocks={'clk_a0': ('e.q2', 'e.q0'), 'clk_a90': ('e.q3', 'e.q1'),
-            'clk_f': 'e.align', 'clk_f90': 'e.quarter'},
-    inputs=dict(sample_in='i.sample', cnt_f='i.counter'),
-    registers={
-        **{f'a{k}': f's.a{k}' for k in range(4)},
-        'u_decode.a0d': 's.p0.first', 'u_decode.a0dd': 's.p0.last',
-        'u_decode.b1': 's.p1.first', 'u_decode.b1d': 's.p1.last',
-        'u_decode.b2': 's.p2.first', 'u_decode.b2d': 's.p2.last',
-        'u_decode.b3': 's.b3', 'u_decode.c3': 's.c3', 'u_decode.last_f': 's.last',
-        'u_decode.v1[0]': 's.window.first', 'u_decode.v2[0]': 's.window.last',
-        'bin': 's.bin', **{f'u_decode.history[{k}]': f's.history {k}' for k in range(5)}},
-    outputs=dict(hit='hit s', falling='s.last', tick='tick s', bin='s.bin'),
-    unfold='step, Sync.push, locate, hit, tick')
+# Compare the production sampler and the smaller instance used by Joined.
+def sampler(n):
+    return dict(
+        top='ts_multiphase', params=f'-G PHASES={n}',
+        clocks={'clk_s': [(f'e.sample {k+n//2}', f'e.sample {k}') for k in range(n//2)],
+                'clk_f': ('e.fall', 'e.align'), 'clk_f90': ('e.fall90', 'e.rise90')},
+        inputs=dict(sample_in='i.sample', cnt_f='i.counter'),
+        registers={
+            **{f'{net}[{k}]': f's.{field} {k}'
+               for net, field in [('g_a.u_cap_a.r', 'a'), ('v1[0]', 'v1'), ('v2[0]', 'v2')]
+               for k in range(n)},
+            **{f'g_align[{k}].g_hop[{j}].r': f's.stage {k} {j}' for k in range(n) for j in range(4)},
+            'prev': 's.last', 'bin': 's.bin',
+            **{f'history[{k}]': f's.history {k}' for k in range(7)}},
+        outputs=dict(hit='hit s', falling='s.last', tick='tick s', bin='s.bin'),
+        unfold='step, Clock.atQuarter, locate, count, hit, tick, Nat.reduceSub, Nat.reduceDiv')
 
 
+BOARD_PHASES = 12
+jobs['Sampler'] = sampler(BOARD_PHASES)
+jobs['SamplerReduced'] = sampler(4)
 jobs["Integrated"] = integrated
 
 
@@ -138,7 +142,7 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
     if clocks is None:
         clocks = {'clk_s': 'e.sys', 'clk_f': 'e.fast'}
     net = work / (name + '.json')
-    extra = '../src/ts_decode.sv' if name == 'Sampler' else ''
+    extra = ''
     if name in ('Fabric', 'Integrated'):
         extra = ' '.join(f'../src/{kind}.sv' for kind, _ in children.values())
     command = (f'read_slang --top {top} {params} ../src/{top}.sv {extra}; '
@@ -151,15 +155,26 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
         boundary(module, inputs, outputs)
     elif name == 'Integrated':
         registers, unfold = bindings(module, jobs)
+    model, state, init = name, 'State', 'initial'
+    if top == 'ts_multiphase':
+        # Give each bit of the unpacked arrays its own name for the scalar model.
+        n = 2 * len(clocks['clk_s'])
+        for net in ('g_a.u_cap_a.r', 'v1[0]', 'v2[0]'):
+            # Only r has an ascending unpacked dimension [0:n-1].
+            bits = module['netnames'][net]['bits']
+            for k, b in enumerate(reversed(bits) if net.endswith('.r') else bits):
+                module['netnames'][f'{net}[{k}]'] = dict(bits=[b], attributes={})
+        model = 'Sampler'
+        state = f'State {n} {(n-1).bit_length()}'
+        init += ', cleared'
     for direction, mapped in [('input', inputs | clocks), ('output', outputs)]:
         ports = {k for k, v in module['ports'].items() if v['direction'] == direction}
         if ports != set(mapped):
             sys.exit(f'{name}: {direction} port mismatch {ports ^ set(mapped)}')
-    rtl = Netlist(module, inputs, registers, clocks)
-    proofs = [f'import TsSpec.Micro.{name}', f'namespace TsSpec.Micro.{name}',
+    rtl = Netlist(module, inputs, registers, clocks, state, keep_lets=model == 'Sampler')
+    proofs = [f'import TsSpec.Micro.{model}', f'namespace TsSpec.Micro.{model}',
               'set_option maxRecDepth 4096', 'set_option maxHeartbeats 2000000',
               'set_option linter.unusedVariables false', 'set_option linter.unusedSimpArgs false']
-    init = 'initial'
     if name == 'Integrated':
         init += (', shared, Capture.initial, Calibration.initial, Fabric.initial, '
                  'Periodic.initial, Ring.initial, Snapshot.initial')
@@ -168,7 +183,7 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
         proofs.append(rtl.proof(key, value.replace('s.', '(step s e i).', 1), unfold))
     for key, value in outputs.items():
         proofs.append(rtl.proof(key, value, unfold, output=True))
-    proofs.append(f'end TsSpec.Micro.{name}')
+    proofs.append(f'end TsSpec.Micro.{model}')
     source = work / (name + '.lean')
     source.write_text('\n'.join(proofs) + '\n')
     result = subprocess.run(['lake', 'env', 'lean', '-DwarningAsError=true', source])
@@ -188,7 +203,7 @@ def main():
     for name in names or jobs:
         check(name, **jobs[name])
         if name == 'Axi':
-            wiring(work)
+            wiring(work, BOARD_PHASES)
 
 
 if __name__ == '__main__':

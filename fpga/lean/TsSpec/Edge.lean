@@ -11,7 +11,7 @@ namespace TsSpec.Edge
 /-- The samples: `s k` is the input as sampled at instant `k`. -/
 abbrev Samples := Nat → Bool
 
-/-- The sample before instant `e` (before instant 0: 0, as `last_f` is from configuration). -/
+/-- The sample before instant `e` (before instant 0: 0, as the sampler starts low). -/
 def prev (s : Samples) (e : Nat) : Bool := if e = 0 then false else s (e - 1)
 
 /-- A transition just before instant `a`. -/

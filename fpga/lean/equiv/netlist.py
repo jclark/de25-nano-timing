@@ -63,18 +63,23 @@ def expr(cell, wire):
 
 
 class Netlist:
-    def __init__(self, module, inputs, registers, clocks):
+    def __init__(self, module, inputs, registers, clocks, state_type="State", keep_lets=False):
         self.module = module
+        self.state_type = state_type
+        # Expanding the shared partial sums of the sampler is exponential.
+        self.simp_config = 'failIfUnchanged := false' + (', zeta := false' if keep_lets else '')
         self.sources = {}
         self.drivers = {}
         self.next = {}
         self.clock = {}
-        self.edge_type = 'Clock' if 'clk50' in clocks or 'clk_a0' in clocks else 'Edges'
+        self.edge_type = 'Clock' if 'clk50' in clocks or 'clk_f90' in clocks else 'Edges'
         for name, edge in clocks.items():
             port = module['ports'][name]['bits']
-            if len(port) != 1 or not isinstance(port[0], int) or port[0] in self.clock:
-                raise ValueError(f'invalid clock port {name}')
-            self.clock[port[0]] = edge
+            edges = edge if isinstance(edge, list) else [edge]
+            for b, strobe in zip(port, edges, strict=True):
+                if not isinstance(b, int) or b in self.clock:
+                    raise ValueError(f'invalid clock port {name}')
+                self.clock[b] = strobe
         for name, value in inputs.items():
             self.bind(module['ports'][name]['bits'], value)
         for name, value in registers.items():
@@ -122,7 +127,7 @@ class Netlist:
                 rhs = literal(int(values, 2), len(bits))
             terms.append(f'{field} = {rhs}')
         predicate = ' ∧\n    '.join(terms) or 'True'
-        return (f'theorem power_up (s : State) : initial s ↔\n    {predicate} := by\n'
+        return (f'theorem power_up (s : {self.state_type}) : initial s ↔\n    {predicate} := by\n'
                 f'  simp only [{definitions}]\n  all_goals bv_decide\n')
 
     def bind(self, bits, value):
@@ -180,7 +185,7 @@ class Netlist:
             if isinstance(tick, tuple):
                 tick = tick[polarity]
             elif not polarity:
-                raise ValueError(f'negative edge {name}')
+                raise ValueError(f'unexpected negative edge on clock bit {c["CLK"][0]}')
             value = f"if {tick} then {self.wire(c['D'][part])} else {self.wire(c['Q'][part])}"
             if cell['type'] == '$adff':
                 reset = literal((int(p['ARST_VALUE'], 2) >> index) % (1 << n), n)
@@ -217,9 +222,9 @@ class Netlist:
                 steps += ', command, active, System.step, Fabric.step, Ring.step'
             cut += ('  cases edge : e.sys <;> simp only [edge, Bool.false_eq_true, '
                    f'ite_false, ite_true, {steps}]\n')
-        return '\n'.join([f'theorem {title} (s : State) (e : {self.edge_type}) (i : Input) :',
+        return '\n'.join([f'theorem {title} (s : {self.state_type}) (e : {self.edge_type}) (i : Input) :',
                           *self.lines, f'  {actual} = {spec} := by',
-                          f'{cut}  all_goals simp (config := {{failIfUnchanged := false, maxSteps := 2000000}}) '
+                          f'{cut}  all_goals simp (config := {{{self.simp_config}, maxSteps := 2000000}}) '
                           f'(disch := decide) only [{unfold}, apply_ite Sync.first, apply_ite Sync.last]',
-                          '  all_goals simp (config := {failIfUnchanged := false}) only [← Bool.cond_eq_ite]',
+                          f'  all_goals simp (config := {{{self.simp_config}}}) only [← Bool.cond_eq_ite]',
                           '  all_goals bv_decide\n'])

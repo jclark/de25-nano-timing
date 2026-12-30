@@ -1,44 +1,49 @@
-// One formal step per ideal sampling instant. The resolved input at
-// each instant is arbitrary. Compare the actual four samplers and
-// decoder with an independent serial history, once the pipeline fills.
-// The tick origin is arbitrary, including at 64-bit wrap.
-module decode_fv (input logic [3:0] sample);
-    logic [1:0] phase;
-    logic [13:0] pad;
-    fv_step u_phase (.d({14'd0, phase + 2'd1}), .q({pad, phase}));
-    wire clk_f = ^phase;       // 00 -> 01
-    wire clk_f90 = phase[1];   // 01 -> 10
-    // Two interleaved groups, with independent inputs and a shared counter.
+// One global step per sampling instant. Independent resolved inputs,
+// arbitrary tick origin and one serial reference history per channel.
+module decode_fv #(parameter int N = 12) (input logic [3:0] sample);
+    localparam int W = $clog2(N), WORDS = (7*N + 16)/16;
+    // Return to phase zero even from an arbitrary induction state.
+    logic [15:0] phase;
+    fv_step u_phase (.d(phase >= N-1 ? 16'd0 : phase + 16'd1), .q(phase));
+    wire [N/2-1:0] clocks;
+    for (genvar k = 0; k < N/2; k++) begin : clock_gen
+        assign clocks[k] = phase > k && phase <= k + N/2;
+    end
+    wire clk_f = clocks[0];
+
     logic [3:0] hit, falling;
     logic [63:0] cnt, tick [4];
-    logic [1:0] bin [4];
-    logic [5:0] ready = 0;
-    ts_fourphase #(.NCH(4), .CAP_B(32'hA)) dut (
-        .clk_f, .clk_f90, .clk_a0(clk_f), .clk_a90(clk_f90),
+    logic [W-1:0] bin [4];
+    logic [7:0] ready = 0;
+    ts_multiphase #(.NCH(4), .PHASES(N), .CAP_B(32'h5), .CAP_C(32'h2)) dut (
+        .clk_f, .clk_f90(clocks[N/4]), .clk_s(clocks),
         .sample_in(sample), .cnt_f(cnt), .hit, .falling, .tick, .bin);
     always_ff @(posedge clk_f) begin
-        ready <= {ready[4:0], 1'b1};
+        ready <= {ready[6:0], 1'b1};
         cnt <= cnt + 1;
     end
 
     for (genvar i = 0; i < 4; i++) begin : channel
-        logic [31:0] past;
-        fv_step u_new (.d({past[14:0], sample[i]}), .q(past[15:0]));
-        fv_step u_old (.d(past[30:15]), .q(past[31:16]));
-        // A transition at phase 0 ends the prior tick.
-        wire [3:0] changes = past[20:17] ^ past[19:16];
+        wire [16*WORDS-1:0] past;
+        wire [16*WORDS:0] shifted = {past, sample[i]};
+        for (genvar j = 0; j < WORDS; j++) begin : word
+            fv_step u_shift (.d(shifted[16*j+:16]), .q(past[16*j+:16]));
+        end
+        // Newest sample at bit 0. The window ends six periods ago.
+        wire [N-1:0] changes = past[7*N:6*N+1] ^ past[7*N-1:6*N];
+        for (genvar k = 0; k < N; k++) begin : lane
+            always_ff @(posedge clk_f) if (&ready)
+                Alignment: assert (dut.v2[i][k] == past[7*N-1-k]);
+        end
         always_ff @(posedge clk_f) if (&ready) begin
-            Alignment: assert ({dut.u_decode.last_f[i], dut.u_decode.v2[i][0],
-                                dut.u_decode.v2[i][1], dut.u_decode.v2[i][2],
-                                dut.u_decode.v2[i][3]} == past[20:16]);
+            Previous: assert (falling[i] == past[7*N]);
             if ($onehot0(changes)) begin
                 Detect: assert (hit[i] == (|changes));
                 if (hit[i]) begin
-                    Direction: assert (falling[i] == past[20]);
-                    Interval: assert (tick[i] == cnt - (changes[3] ? 64'd5 : 64'd4));
-                    Bin: assert (changes == (4'b1000 >> (bin[i] + 2'd1)));
-                    C_borrow: cover (falling[i] && bin[i] == 3 && tick[i] == '1);
-                    C_rise: cover (!falling[i] && bin[i] == 1);
+                    Interval: assert (tick[i] == cnt - (changes[N-1] ? 64'd7 : 64'd6));
+                    Bin: assert (bin[i] < N && (bin[i] == N-1 ? changes[N-1] : changes[N-2-bin[i]]));
+                    C_borrow: cover (falling[i] && bin[i] == N-1 && tick[i] == '1);
+                    C_rise: cover (!falling[i] && bin[i] == 0);
                 end
             end
         end

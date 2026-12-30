@@ -121,7 +121,7 @@ theorem valid_arrival (s : State d) (i : Cycle d) (r : Event.Event)
 def board : Device where
   channels := 21
   logDepth := 6
-  bins := fun _ => 4
+  bins := fun _ => 12
   freq := 400000000
   internal := 0x100000
   divMask := 0xf0000

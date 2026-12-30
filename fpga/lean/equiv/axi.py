@@ -22,7 +22,7 @@ axi = dict(
     unfold='step, awready, wready, arready, read, write, address')
 
 
-def wiring(work):
+def wiring(work, phases):
     # Check the wiring at the boundaries of the vendor subsystem and oscillator.
     wrapper = work / 'hook.sv'
     uart = ',\n'.join(f'output wire uart{n}_serial_sout, uart{n}_serial_sout_oe, '
@@ -31,12 +31,13 @@ def wiring(work):
                        f'input wire uart{n}_serial_sin, uart{n}_modem_cts_n, '
                        f'uart{n}_modem_dsr_n, uart{n}_modem_dcd_n, uart{n}_modem_ri_n'
                        for n in range(1, 4))
+    clocks = [f'ts_sclk{k}_clk' for k in range(phases // 2)]
     wrapper.write_text(f"""
 (* blackbox *) module ts_ring_agilex5 (input wire run, output wire out);
 endmodule
 (* blackbox *) module baseline (
     input wire clock, ts_ref_clk, ts_pll_reset_reset,
-    output wire ts_clk_clk, ts_clk90_clk, ts_sclk0_clk, ts_sclk90_clk, ts_pll_locked_export,
+    output wire ts_clk_clk, {', '.join(clocks)}, ts_pll_locked_export,
     output wire [7:0] ts_csr_awaddr, ts_csr_araddr,
     output wire [2:0] ts_csr_awprot, ts_csr_arprot,
     output wire ts_csr_awvalid, ts_csr_wvalid, ts_csr_arvalid, ts_csr_bready, ts_csr_rready,
@@ -98,10 +99,21 @@ endmodule
         used.update(bits)
     if len(adapter['address']) != 8 or ts['irq'] != top['ports']['fpga2hps_interrupts']['bits'][:1]:
         raise ValueError('wrong local address width or IRQ')
+    sampler = pins('u_sampler', 'ts_multiphase')
+    if (sampler['clk_f'] != bridge['ts_clk_clk'] or sampler['clk_f'] != ts['clk_f'] or
+            sampler['clk_s'] != [bridge[clock][0] for clock in clocks] or
+            sampler['clk_f90'] != bridge[clocks[phases // 4]]):
+        raise ValueError('wrong sampler clock wiring')
+    for port in ('sample_in', 'cnt_f', 'hit', 'falling', 'tick', 'bin'):
+        bits = sampler[port]
+        if not bits or bits != ts['sample_data' if port == 'sample_in' else port]:
+            raise ValueError(f'wrong sampler wiring at {port}')
+    if len(sampler['bin']) != 21 * (phases-1).bit_length():
+        raise ValueError('wrong sampler payload width')
     ring = pins('u_ts_ring', 'ts_ring_agilex5')
     for port, signal in [('run', 'cal_run'), ('out', 'cal_in')]:
         bits = ring[port]
         if len(bits) != 1 or not isinstance(bits[0], int) or bits != ts[signal] or bits[0] in used:
             raise ValueError(f'wrong calibration source wiring at {port}')
         used.update(bits)
-    print('Hook: AXI, clock, reset, IRQ and calibration source wiring match', flush=True)
+    print('Hook: AXI, clock, reset, IRQ, sampler and calibration source wiring match', flush=True)
