@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-  pins(["16 header pins, 4 10 MHz inputs<br/>and the Ethernet PHC output"]) --> s["Four-phase samplers<br/>(4 per channel)"]
+  pins(["16 header pins, 4 10 MHz inputs<br/>and the Ethernet PHC output"]) --> s["Six sampler clocks<br/>12 samples per channel"]
   refs(["10 MHz reference:<br/>header pin or 50 MHz / 5"]) --> pll
   pll["PLL<br/>400 MHz"] --> s
   pll --> c["64-bit counter"]
@@ -36,30 +36,38 @@ Setting or adjusting the clock changes only those three numbers and nothing in t
 
 The [0.1 register specification](interface.md) defines the hardware/software interface.
 [`ts.sv`](fpga/src/ts.sv) supplies the counter and switched inputs to
-[`ts_fourphase`](fpga/src/ts_fourphase.sv). The [sampler interface](sampler.md)
+[`ts_multiphase`](fpga/src/ts_multiphase.sv). The [sampler interface](sampler.md)
 returns a hit, direction, tick and bin per channel to capture and calibration.
 
-## Timestamps and 625 ps resolution
+## Timestamp resolution
 
-Each input is sampled four times per 2.5 ns clock cycle by four flip-flops clocked a quarter period apart.
-One tick is one whole 400 MHz counter cycle. A timestamp contains a 64-bit tick and a separate bin.
-Bin 0 spans the first two samples of a tick. Bin 3 ends at the first sample of the following tick.
-`ts_decode` aligns the four samples and finds the first one at the new level.
-It uses the counter from four ticks earlier, or five ticks earlier for bin 3, so the tick identifies the start of the period containing the edge.
-For example, a first high sample at phase 0 of tick 101 gives tick 100 and bin 3.
-Rising and falling edges use the same numbering.
+One tick is one cycle of the 400 MHz counter, or 2.5 ns.
+Six clocks spaced 30 degrees apart sample each input on both edges.
+This gives twelve samples per tick, nominally 208⅓ ps apart.
+An event contains a 64-bit tick and a bin numbered 0 to 11.
 `NOW`, the timestamp hub, output targets and widths all use whole ticks.
 
+The sampler [aligns the samples](NOTES.md#moving-the-samples-to-the-counter-clock)
+and compares the last sample with the last one of the previous tick.
+If they differ, the previous level gives the direction.
+The number of samples still at that level gives the position of the first sample at the new level.
+The edge belongs to the interval ending at that sample.
+For example, if the first high sample is at phase 3 of tick 101, the edge is in bin 2 of tick 101.
+If it is at phase 0 of tick 101, the edge is in bin 11 of tick 100.
+The sampler takes the counter value from six ticks earlier in the first case and seven in the second.
+The subtraction wraps modulo 2⁶⁴. Falling edges use the same numbering.
+
+[The edge proof](fpga/lean/TsSpec/Edge.lean) works in sample intervals.
+With transitions at least twelve intervals apart there is at most one change in a window.
+Each rising transition gives one hit in the correct bin. The window argument covers both directions.
 A sample taken just as the input changes may resolve either way.
-The edge detector is arranged so that this moves a timestamp by at most one quarter period and never produces two edges or drops one.
-This is proved for all inputs in `fpga/lean/TsSpec/Edge.lean`:
+For this case the proof assumes that the input starts low for at least two samples,
+transitions are at least fourteen intervals apart and at most one sample next to each transition
+is wrong. The rising hit then moves by at most one sample, even across a tick boundary.
+These bounds assume ordered samples. Actual bin widths vary.
 
-- When input transitions are at least four quarters (2.5 ns) apart, each rising edge gives one timestamp, exact to the quarter period.
-- When input transitions are at least six quarters (3.75 ns) apart and the sample nearest an edge goes the wrong way, there is still one timestamp, shifted by at most one quarter period.
+A pulse shorter than one tick can fall between successive final samples and be missed altogether.
 
-A falling edge is found the same way with the samples inverted, and gets the same resolution and the same delay; `Edge.lean` proves the one-period case for it.
-
-Because edge detection looks at the last of a period's four samples, a pulse shorter than one 2.5 ns period can be missed altogether.
 `ts_capture` holds one complete record per channel until the 100 MHz side accepts it.
 `ts_fifo` accepts at most one record per system clock. It starts at channel 0 and
 searches in round-robin order, starting just after the last channel it accepted.
@@ -80,10 +88,10 @@ The count still wraps after 256 misses. A zero difference cannot exclude a wrap.
 
 ## Accuracy and calibration
 
-Each channel samples the input four times per 2.5 ns period. The intervals
+Each channel samples the input twelve times per 2.5 ns period. The intervals
 between consecutive sampling instants are **bins**. Their nominal width is
-625 ps. Different routes to the four samplers make the bins unequal.
-A delay common to all four samplers shifts the whole set of bins together.
+about 208 ps. Different routes to the samplers make the bins unequal.
+A delay common to all samplers shifts the whole set of bins together.
 A difference in that delay between two inputs contributes to **skew**.
 
 ### Bin calibration
@@ -91,13 +99,13 @@ A difference in that delay between two inputs contributes to **skew**.
 The driver uses one table per channel to correct for unequal bin widths.
 The table in `bin_centers/channelN` gives the centre of each bin in decimal nanoseconds from the start of the 2.5 ns period.
 Once the counter clock has locked, the driver measures each channel in turn before registering the PTP clock.
-If a burst fails, the driver warns and keeps the centres of four equal bins (`0.3125 0.9375 1.5625 2.1875`) for that channel.
+If a burst fails, the driver warns and keeps the centres of equal bins (`2.5 × (k + ½) / B` ns for bin k of B) for that channel.
 Loss of the counter clock still prevents registration.
 After that first pass the driver measures a channel only on request.
 The driver discovers the bin count and calibration capability separately on each channel.
 It uses equal nominal bins on a channel without calibration. A user can supply a table while the channel is disabled.
 
-[Requesting bin calibration](install.md#bin-calibration) switches a gated ring oscillator onto the selected channel just before its input branches to the four samplers.
+[Requesting bin calibration](install.md#bin-calibration) switches a gated ring oscillator onto the selected channel just before its input branches to the samplers.
 Only a disabled channel can be selected.
 The oscillator feeds the same samplers as the input, including on channel 20 and on channels 16–19.
 The reference pins continue to feed the clock controller and PLL throughout.
@@ -123,7 +131,7 @@ A tie rounds to the later nanosecond. With the [fractional PTP patch](install.md
 The driver preserves the fractional part of the anchor when changing the rate.
 An event waiting in the FIFO uses the table, rate and anchor current when the driver processes it.
 Counter snapshots, cross-timestamps and the periodic output use no bin correction.
-[Temperature sensitivity](NOTES.md#temperature-sensitivity-of-bin-centres) was small
+On the earlier four-phase design, [temperature sensitivity](NOTES.md#temperature-sensitivity-of-bin-centres) was small
 over the range measured. This establishes repeatability over that range.
 Absolute accuracy requires an independent reference.
 
@@ -131,8 +139,7 @@ Absolute accuracy requires an independent reference.
 
 Skew is the systematic difference between the times two inputs report for the same edge.
 It depends on routing and can change when the FPGA image is rebuilt.
-The timing model for the four-phase design estimates up to about 3 ns between
-the earliest and latest phase-0 samplers across the 16 PPS inputs at a slow corner.
+Differences in the routes to the phase-0 samplers can amount to several nanoseconds.
 The internal oscillator enters after the signal has travelled from the pin to the calibration switch.
 Bin calibration therefore cannot measure the skew caused by that part of the input path.
 
@@ -157,7 +164,7 @@ Reference 0 is the onboard 50 MHz oscillator divided by 5, which is always there
 
 None of these pins reaches the counter PLL directly: pin 3 has no route to any PLL, and JP1 pin 1 reaches only the base design's system PLL.
 The counter PLL therefore takes its reference through a clock multiplexer in the FPGA fabric over ordinary routing.
-This adds some jitter, likely tens of picoseconds (not measured), which is small compared to the 625 ps timestamp resolution.
+Jitter on this path contributes to timestamp uncertainty. Bin calibration cannot remove it.
 
 The clock controller (`tsclk`) runs on the onboard 50 MHz clock and is held in reset by the base system reset until the device has started.
 It counts rising edges on each 10 MHz input over 10 ms windows and marks an input present when the last two counts were within 0.24% of 10 MHz.
@@ -244,7 +251,7 @@ Offsets below are hexadecimal bytes. The [interface specification](interface.md)
 | A0 | CAL_COUNT | R | Number of calibration edges in the selected bin |
 
 On this board `INFO` describes 21 channels, a 64-entry FIFO and four external references.
-All channels support falling edges and four-bin calibration. Channel 20 is internal.
+All channels support falling edges and twelve-bin calibration. Channel 20 is internal.
 Channels 16 through 19 have dividers. The reference frequency is 10 MHz.
 `PEROUT` controls one pulse at a time. See [the control bits](interface.md#periodic-output).
 

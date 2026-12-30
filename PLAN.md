@@ -27,8 +27,7 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   counter as the clock's cycle counter, for virtual clocks and the
   `PTP_SYS_OFFSET_*_CYCLES` ioctls.
 - [Faster sampling](plan/subnanosecond.md#sampling-experiments).
-  Compare eight phases from four 400 MHz sampler clocks, and four phases
-  at 500 MHz, with the current sampler. A LUT delay line is a further possibility.
+  Explore a short LUT delay line on selected channels to subdivide the twelve sampling intervals.
 - [Port to the MicroPhase PE300](plan/pe300.md). Move the gateware to an
   Artix-7 PCIe card, with cross-timestamps through PCIe PTM.
 

@@ -1,7 +1,7 @@
 # Multi-channel timestamping clock for the DE25-Nano
 
 This repository turns the [Terasic DE25-Nano](https://www.terasic.com.tw/), an Altera Agilex 5 SoC FPGA board, into a multi-channel timestamping clock (MCTC).
-It timestamps pulses on 16 inputs against a single counter in the FPGA, with a nominal resolution of 625 ps.
+It timestamps pulses on 16 inputs against a single counter in the FPGA, with a nominal resolution of about 208 ps.
 
 The motivating use case is comparing the pulse-per-second (PPS) signals of multiple GNSS receivers, with the board acting as a multi-channel time interval counter.
 But to Linux it is a completely normal PTP hardware clock (PHC), just without an associated network interface.
@@ -35,11 +35,11 @@ A jumper wire from the periodic output to an input is enough to see timestamps.
 
 ## Accuracy
 
-The nominal resolution of 625 ps comes from sampling each input four times in every 2.5 ns counter period.
+The nominal resolution of about 208 ps comes from sampling each input twelve times in every 2.5 ns counter period.
 The sampling intervals are not exactly equal, so the driver measures them on each channel when it loads and corrects for the differences.
 
 Signals also take different times to reach the counter from different pins.
-The FPGA tools estimate that this skew can be up to about 3 ns between two inputs.
+The difference between two inputs can be several nanoseconds, depending on the FPGA routing.
 It is not corrected by default, but you can measure it and set a correction for each input.
 Skew matters when comparing the absolute timing of two inputs, but not when watching how they change relative to each other.
 

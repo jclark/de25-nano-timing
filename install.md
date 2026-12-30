@@ -4,7 +4,7 @@ These instructions are for a DE25-Nano running [de25-nano-debian](https://github
 If your board is on an earlier release, update it first following the "Updating" section of de25-nano-debian's `install.md`.
 The driver package needs the base's kernel headers, which v0.5 was the first release to include.
 There is no release of this repository yet, so you need to build the two Debian packages yourself following [build.md](build.md).
-Use a base checkout of v0.4 or later for the FPGA build. If building with
+Use a base checkout with the [core documentation hook](build.md#prerequisites) for the FPGA build. If building with
 HDLCD, use the [matching kernel and overlay](build.md#choosing-the-base).
 
 ## Installation
@@ -29,7 +29,7 @@ when `apt full-upgrade` brings a new kernel, it brings that kernel's headers too
 `sudo dkms status` lists the kernels the module is built for.
 Linux loads it at boot whenever the `timing` core is active.
 
-**Install core 0.15 and module 0.14 together.** They use [register interface 0.1](interface.md).
+**Install core 0.16 and module 0.14 together.** They use [register interface 0.1](interface.md).
 Modules 0.13 through 0.13.2 also support this interface but lack the skew correction. Cores before 0.14 and modules before 0.13 use a different ID and different counter units. Mixing generations prevents the driver from binding.
 
 After rebooting, check that everything came up:
@@ -132,7 +132,7 @@ This lists `jclark MCTC` alongside the Ethernet PHC.
 
 ### Bin calibration
 
-Each channel divides the 2.5 ns counter period into four intervals called bins.
+Each channel divides the 2.5 ns counter period into twelve intervals called bins.
 The driver measures the bin widths and stores their centres once when it loads, normally at boot.
 It does not repeat the measurement on a timer or in response to temperature changes.
 For a particularly sensitive experiment, let the board warm up and recalibrate the inputs you plan to use before enabling them.
@@ -153,9 +153,15 @@ The channel must be idle for the burst. If it is timestamping either edge or ano
 No cable or signal is needed. The write waits for the burst to finish.
 Other inputs, including the source of the counter clock, keep working.
 
-The file gives the four bin centres relative to the start of the counter period.
+The file gives the bin centres relative to the start of the counter period.
 Saving and restoring the file preserves the exact values used for timestamping.
-If the initial measurement fails for a channel, the driver logs a warning and uses `0.3125 0.9375 1.5625 2.1875` for that channel, corresponding to four equal bins.
+If the initial measurement fails for a channel, the driver logs a warning and uses equal bins for that channel.
+With twelve bins the fallback table in nanoseconds is
+
+```
+0.1041666667 0.3125 0.5208333333 0.7291666667 0.9375 1.1458333333 1.3541666667 1.5625 1.7708333333 1.9791666667 2.1875 2.3958333333
+```
+
 The driver keeps tables in memory until it is unloaded. Reloading it measures all channels again.
 To restore a saved table for the same channel, board and FPGA image:
 
@@ -163,8 +169,9 @@ To restore a saved table for the same channel, board and FPGA image:
 sudo tee "$table" < channel8.ns >/dev/null
 ```
 
-Supply one line of four decimal numbers separated by spaces or tabs, for example `0.276 0.866 1.548 2.209`.
-Each must have a digit before the point and one to ten digits after it. A leading `+` is optional.
+Supply one decimal number per bin on a single line, separated by spaces or tabs.
+The driver reads the bin count from the FPGA. A four-bin table from an earlier image will be rejected.
+Each number must have a digit before the point and one to ten digits after it. A leading `+` is optional.
 After rounding to the nearest multiple of 2⁻³² ns, the centres must be in nondecreasing order, at least 0.0 and less than 2.5 ns.
 Consecutive empty bins can give identical centres.
 Disable timestamping on that channel before replacing a table. Each event uses the table in effect when the driver processes it.
@@ -296,4 +303,4 @@ This happens only at shutdown and causes no other harm.
 - **No events are received on a channel.** Check that the input is connected and not held high.
   All inputs have internal pull-ups, and timestamp rising edges unless a program asks for falling edges or both.
 - **Kernel log messages about missed edges.** Edges are arriving faster than they can be read from the FIFO.
-  See [Timestamps and 625 ps resolution](how-it-works.md#timestamps-and-625-ps-resolution) for the rate limits.
+  See [Timestamp resolution](how-it-works.md#timestamp-resolution) for the rate limits.

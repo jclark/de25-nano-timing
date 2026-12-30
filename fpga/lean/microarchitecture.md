@@ -42,7 +42,7 @@ names are also the command-line arguments.
 | Model | RTL instance | Examples of Lean results |
 |---|---|---|
 | [Axi](TsSpec/Micro/Axi.lean) | `ts_axi_lite_regs`, 8-bit byte address, 32-bit data, arbitrary strobes | AW and W pairing, arbitration, stalled requests, response order, payload and reset. |
-| [Sampler](TsSpec/Micro/Sampler.lean) | `ts_fourphase` including `ts_decode`, one channel in group A | Six arbitrary periods of resolved samples give the expected edge, polarity, bin and tick for the second period, including borrow at wrap. |
+| [Sampler](TsSpec/Micro/Sampler.lean), `SamplerReduced` | `ts_multiphase`, one channel in group A with twelve or four phases respectively | Eight arbitrary periods of resolved samples give the expected edge, polarity, bin and tick for the second period, including borrow at wrap. |
 | [Capture](TsSpec/Micro/Capture.lean) | `ts_capture`, one channel with a 24-bit divider, four bins | Selection, held payload, miss on a busy slot, Gray difference modulo 16, disable acknowledgement and divider reset. |
 | [Ring](TsSpec/Micro/Ring.lean) | `ts_fifo`, two channels, two slots, four bins | After reset the pointer difference stays in range. `refinement` proves the full state update agrees with the list model for valid occupancy and mutually exclusive CLEAR and EVT. |
 | [Snapshot](TsSpec/Micro/Snapshot.lean) | `ts_snapshot`, 256-cycle timeout | For a drained handshake the third fast edge supplies both words. A held read stalls for at most 256 system edges without reset, even if the fast clock stops. Expiry returns zero and sets NOW_FAILED. |
@@ -157,8 +157,8 @@ NOW access. This inner theorem takes a matching clock acknowledgement
 as a premise. [Joined](TsSpec/Micro/Joined.lean) connects the request and
 return toggles to the reference controller and proves the premise from
 configuration through warm reset, including delayed first observations.
-Its two sampler instances feed the capture ports directly. `decoded`
-uses six periods of resolved samples and the pipeline alignment condition.
+Its two four-phase sampler instances feed the capture ports directly. `decoded`
+uses eight periods of resolved samples and the pipeline alignment condition.
 Pin resolution, phase ordering and PLL behaviour remain external.
 The background rules constrain safety. The progress obligations below
 also need clock and service assumptions.
@@ -326,7 +326,7 @@ bytes. `from_sample` traces each granted record back to a sample accepted
 since configuration. `bus` relates the projected update to every bus
 offset. Other control effects use the bus semantics directly. This proof
 starts at the sampler port and uses a running device with reset released.
-`production` instantiates 21 channels, 64 FIFO entries and four bins.
+`production` instantiates 21 channels, 64 FIFO entries and twelve bins.
 The RAM pointer proof and flattened RTL comparison retain the smaller
 dimensions in the table.
 

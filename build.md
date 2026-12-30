@@ -15,7 +15,7 @@ flowchart LR
 
 ### Prerequisites
 
-Use de25-nano-debian v0.4 or later for the FPGA build. The extension drives the two unused SPI inputs through the hooks introduced after v0.3.1.
+For the FPGA package, use de25-nano-debian with the `mkdeb-core` documentation hook (commit `cb2ce76` or later on main). Earlier versions omit `build-info.json`.
 You need a checkout of de25-nano-debian with Task B (U-Boot) built, along with everything needed for its Task F (the FPGA build).
 See `build.md` and `fpga/README.md` in de25-nano-debian for Quartus installation and licence requirements.
 The timing core must be compiled with the same Quartus version as the base HPS image; using the base build takes care of this.
@@ -79,7 +79,9 @@ You will still need to build U-Boot in that clone before the core build can fini
 The compile takes about 25 minutes.
 It stops with an error if timing is not met or if the design changes any SoC settings.
 Next, `fpga/test-fourphase/window6.sh` extracts the sampling instants of every header input from the timing model (taking a few minutes), and `fpga/check.py` checks the compile.
-For each header channel, `window6.py` checks that all four pin-to-sampler paths pass through the same calibration switch.
+For each header channel, `window6.py` checks that all pin-to-sampler paths pass through the same calibration switch.
+It checks that phase zero comes first and the final phase comes last before the next tick.
+The decoder counts samples, so the script sorts the interior instants before calculating bin widths.
 The `.deb` package is created only if no check fails:
 
 | Check | Failure condition |
@@ -96,7 +98,7 @@ The `.deb` package is created only if no check fails:
 | `gray` | Missing or failing post-fit 2.4 ns skew check across the 21 four-bit missed counters |
 | `notice`, `clock_result` | Missing or failing 5 ns skew check for pulse start relative to arm acknowledgement, or clock selection and failure relative to done |
 | `synchronizers` | A first stage is missing or duplicated, has no positive interstage slack, or lacks a worst-case MTBF estimate above a billion years at the Quartus default rates |
-| `spread` | (Warning only) A channel's four sampling instants spread over more than 450 ps at some timing corner |
+| `spread` | (Warning only) A channel's sampling instants deviate from their nominal positions by a range of more than 350 ps at some timing corner |
 
 `fpga/check.py` also prints per-clock setup and hold slack and Design Assistant rule counts for comparing builds.
 You can run it by itself on an existing build tree. For the crossing checks, run
@@ -111,7 +113,7 @@ Results go in `fpga/out/`:
 |---|---|
 | `fpga.rbf` | FPGA core image, about 2 MB |
 | `fpga.dtbo` | Device tree overlay (base overlay plus `fpga/overlay/mctc.dtso`) |
-| `window6.txt` | Sampling instants of each channel's four samplers across timing corners |
+| `window6.txt` | Sampling instants, bin widths and RMS quantisation error per header channel across timing corners |
 | `doc/build-info.json` | The version and image checksum, the pins of each channel, and Quartus's estimates of its delay and bin sizes |
 | `check.json` | Check results and metrics from `fpga/check.py` |
 | `de25-nano-core-timing_<version>_arm64.deb` | Debian package with the core image and overlay (see [install.md](install.md)) |
@@ -134,7 +136,7 @@ Bump it whenever a changed core image leaves the build machine.
 | `fpga/src/ts_axi_lite_regs.sv` | AXI4-Lite to the internal register port |
 | `fpga/src/ts.sv` | Register decode, counter and calibration input switch |
 | `fpga/src/agilex5/ts_ring_agilex5.sv` | Agilex 5 ring oscillator for bin calibration |
-| `fpga/src/ts_fourphase.sv`, `ts_decode.sv` | Four-phase sampling, channel grouping, sample alignment and latency-corrected tick and bin |
+| `fpga/src/ts_multiphase.sv` | Multiphase sampling, channel grouping, sample alignment and latency-corrected tick and bin |
 | `fpga/src/ts_capture.sv`, `ts_fifo.sv` | Held transfers, missed counts and queue |
 | `fpga/src/ts_snapshot.sv`, `ts_cal.sv`, `ts_perout.sv` | Snapshot, calibration and output handshakes |
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
@@ -186,7 +188,15 @@ fpga/sim/run-bins.sh
 ```
 
 This checks CHINFO, both edge directions, all bins and the histogram
-through the register bus with 1, 5, 8 and 128 bins. It compiles no sampler RTL.
+through the register bus with 1, 5, 8, 12 and 128 bins. It compiles no sampler RTL.
+
+To check the sampler alone at four, eight and twelve phases, run
+
+```
+fpga/sim/run-multiphase.sh
+```
+
+The bench drives random transitions on five channels across all three groups and checks every timestamp through counter wrap.
 
 To test the timestamper and periodic output (`ts.sv`):
 
@@ -197,7 +207,7 @@ fpga/sim/run-ts.sh
 This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each tick, bin and edge direction, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
 A burst of 2048 transitions one tick apart exercises multiple missed edges per system clock, byte wrap and a pending record held behind a full queue.
 The congestion test keeps all 21 channels competing for one free slot at a time and checks two complete rounds through the registers.
-The bin calibration test supplies edges in known, unequal proportions in the four bins, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
+The bin calibration test supplies edges in known, unequal proportions in all twelve bins, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
 The bench drives simulated edges directly on `cal_in` and checks `cal_run`. The routed ring needs a board to measure its frequency and phase distribution.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
 Before that, it checks that both edges of 1 us pulses are timestamped.
@@ -228,7 +238,7 @@ for job in axi decode event arbiter cal tsclk ts10m pout; do sby -f "$job.sby" |
   It allows arbitrary register stalls and host backpressure, assumes initial reset and a one-cycle registered reply after acceptance.
   Covers exercise both write orders, contention, reset and recovery. The `core` task uses the real two-channel core to reach a write during NOW_LO, reset during the stall and a stalled EVT reply with another record queued.
 - `decode.sby` proves the alignment of the production samplers and decoder against serial samples by induction.
-  It assumes ideal quarter-cycle clocks and independent resolved inputs on four channels split between both placement groups.
+  It assumes ideal clocks with twelve sampling instants per tick and independent resolved inputs on four channels split between the two header groups and the internal group.
   Once the pipeline fills, a window with at most one transition gives the correct hit, direction, tick and bin, including the borrow at counter wrap.
 - `event.sby` runs induction and cover tasks for each bin width from 1 to 16 bits.
   It checks selection, held data and misses for one undivided channel with arbitrary events and acknowledgements.
@@ -268,7 +278,7 @@ fpga/lean/check.sh
 This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain`) with no external packages.
 It fails on any error, warning or unfinished proof.
 
-- `TsSpec/Edge.lean` proves detection for rising transitions at least four sample intervals apart, and the one-period falling case. Its one-sample error bound needs six intervals between transitions.
+- `TsSpec/Edge.lean` proves detection for rising transitions at least one tick apart, and the one-period falling case. Its one-sample error bound needs one tick plus two sample intervals between transitions.
 - `TsSpec/Registers.lean` defines the [0.1 byte offsets](interface.md#access-and-discovery), checks the layout and proves the packed header round trip.
 - `TsSpec/Device.lean` and `TsSpec/Bus.lean` define the device description and the state seen by the driver. `Bus.read` and `Bus.write` take an offset and return a 32-bit word and the next state. Only EVT and NOW_LO reads and writes to the listed controls, including CLEAR, can change state. Each read of REFOK, REFINFO or REFFREQ can return an arbitrary word in this model.
 - `TsSpec/Channels.lean` relates ID, VERSION, FREQ, INFO and indexed CHINFO reads to the device constants. Event validity uses the advertised channel and bin counts. It proves IDLE behaviour, the disable acknowledgement, idle-only divider programming and the spacing of selected edges.
@@ -279,7 +289,7 @@ It fails on any error, warning or unfinished proof.
 - `TsSpec/Accounting.lean` proves that selected edges equal pending plus queued plus popped plus missed events for any sequence of actions. CLEAR starts a new interval with the held requests. This is a count invariant. Given space and a grant, continued service retrieves the held event after its predecessors. The byte difference gives an exact count with reliable transfer, fewer than 256 misses and no counter reset.
 - `TsSpec/Arbitration.lean` proves that with `n` channels a selected edge with a free holding slot enters the FIFO within `n` successful grants, including its own. The model assumes intact transfer to the system side, enough space over time and uninterrupted service. Other requests may change at every grant. The `held_head` theorem derives delivery of an already held request through bus reads using the FIFO depth from INFO.
 - `TsSpec/Timestamp.lean` combines the grant bound with FIFO order. Given continued exclusive reads it derives when the record reaches the head, even with later insertions. With good status and a representable time it proves exact reconstruction of calibrated Q32 time from the rounded time and residual. It also proves the residual range and continuity at a rate change.
-- `TsSpec/FourPhase.lean` connects the resolved edge to that theorem using the four-phase sampler, aligned counter history and inverted samples for a fall. The edge must pass any divider and have a free slot at capture.
+- `TsSpec/Multiphase.lean` connects the resolved edge to that theorem using the multiphase sampler, aligned counter history and inverted samples for a fall. The edge must pass any divider and have a free slot at capture.
 - `TsSpec/Window.lean` proves the frequency window for 10 MHz presence.
 - `TsSpec/Target.lean` proves nearest-tick rounding with a fractional anchor, monotonicity and separation of targets at least a tick apart.
 - `TsSpec/Progress.lean` defines the six operation deadlines and the grant bound. `TsSpec/Polling.lean` compares the device budgets with the driver timeouts.

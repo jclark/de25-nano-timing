@@ -1,7 +1,7 @@
 # Replacing the timestamp sampler
 
 [`ts`](fpga/src/ts.sv) owns the counter, calibration input switch,
-capture, registers and output. [`ts_fourphase`](fpga/src/ts_fourphase.sv)
+capture, registers and output. [`ts_multiphase`](fpga/src/ts_multiphase.sv)
 owns the input registers, phase alignment and decoder. The two are
 connected in [the board wiring](fpga/ext/logic.svh). Neither instantiates
 the other. A sampler may have its own clocks and placement parameters.
@@ -45,11 +45,25 @@ different counts per channel. The current driver accepts up to 128.
 The core has one histogram counter per bin, so resource use and timing
 can limit a build well before the field width does.
 
+The [board wiring](fpga/ext/logic.svh) sets `TS_BINS` to twelve.
+The sampler accepts multiples of four, using both edges of half as many clocks.
+The 90-degree clock also transfers samples into the counter domain.
+After four alignment stages and two window registers, the sampler compares
+successive final samples and selects the tick from six or seven clocks ago.
+Allow eight full periods from arbitrary state to have a complete previous and current window.
+See [timestamp resolution](how-it-works.md#timestamp-resolution) for pulse spacing and ambiguous samples.
+
+For another phase count, match `sampler_clocks` in [the PLL script](fpga/tcl/ts_base.tcl)
+and the explicit PLL ports in [connections.svh](fpga/ext/connections.svh).
+Review the clock names in the fitter constraints and the size of the placement regions.
+The timing report scripts read `TS_BINS` from the wiring.
+The proof and simulation configurations specify the counts they check independently.
+
 ## Trying a different sampler
 
 1. Model the sampler in Lean first. Prove the output alignment and tick
    correction, then implement the RTL and add its [module comparison](fpga/lean/microarchitecture.md).
-   The four-phase example is [Sampler.lean](fpga/lean/TsSpec/Micro/Sampler.lean).
+   The multiphase example is [Sampler.lean](fpga/lean/TsSpec/Micro/Sampler.lean).
    Define the minimum resolvable pulse and
    spacing, what ambiguous samples mean, and when the pipeline has filled.
    For a delay line, translate raw taps and any bubbles to ordered bins.
@@ -63,9 +77,9 @@ can limit a build well before the field width does.
    Preserve the shared input path from the calibration switch.
 3. Check the sampler against independent reference samples, including both
    polarities, tick boundaries, counter wrap and channel mapping.
-   [decode_fv.sv](fpga/formal/decode_fv.sv) does this for the four-phase
-   sampler with two placement groups. Its proof compiles no core RTL.
-   [FourPhase.lean](fpga/lean/TsSpec/FourPhase.lean) shows how a sampler
+   [decode_fv.sv](fpga/formal/decode_fv.sv) does this for the multiphase
+   sampler with two header groups and an internal group. Its proof compiles no core RTL.
+   [Multiphase.lean](fpga/lean/TsSpec/Multiphase.lean) shows how a sampler
    proof uses the common [captured_timestamp theorem](fpga/lean/TsSpec/Timestamp.lean).
 4. Check the integrated design at the chosen frequency, including simulation,
    a clean fit, timing, placement and calibration. Adapt the physical stimulus
@@ -83,7 +97,7 @@ sampler leaves their logic and assumptions intact.
 | `arbiter.sby` | Round-robin order and bounded waiting for a continuously pending request on the 21-channel FIFO |
 | `ts10m.sby` | Event handshakes, accounting and divider with arbitrary hits, plus snapshot and switch checks |
 | `cal.sby`, `pout.sby` | Calibration control and periodic output with arbitrary sampler events |
-| `fpga/sim/run-bins.sh` | Register discovery, both edge directions, tick and bin readout, and distinct histogram counts for 1, 5, 8 and 128 bins |
+| `fpga/sim/run-bins.sh` | Register discovery, both edge directions, tick and bin readout, and distinct histogram counts for 1, 5, 8, 12 and 128 bins |
 | Lean `Path.one_round` | Capture to FIFO with arbitrary four-bin hits and enough successful grants |
 | Lean `captured_timestamp` | A selected event with a free slot through arbitration, queuing and a healthy read to a representable calibrated timestamp, given reliable transfer and continued service |
 

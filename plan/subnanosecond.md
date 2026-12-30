@@ -1,6 +1,6 @@
 # Sub-nanosecond timing
 
-The [four-phase sampler](../sampler.md) has a nominal resolution of 625 ps.
+The [twelve-phase sampler](../sampler.md) has a nominal resolution of about 208 ps.
 Linux PTP events normally carry whole nanoseconds. An interface for the
 fraction is implemented in the kernel patch and the driver. What remains is
 to use it in an application. Narrower bins are a separate experiment.
@@ -35,25 +35,15 @@ and check the full path on a board.
 
 Keep the [sampler interface](../sampler.md) and use the same driver for
 each experiment. Compare the widest calibrated bin and the distribution
-of timestamp errors with the four-phase 400 MHz design. Check the fitted
+of timestamp errors with the twelve-phase 400 MHz design. Check the fitted
 sample order and timing at every corner.
 
-- **Eight phases at 400 MHz** give nominal 312.5 ps bins, from both edges
-  of four 400 MHz sampler clocks. The counter, snapshots, timestamp hub and
-  output grid all keep their 2.5 ns tick, and the driver needs no change.
-  This depends on [matching the sampler routes](../NOTES.md#matching-the-sampler-routes).
-  Check that timing closes over several fitter seeds and after unrelated
-  changes to the design. Twelve phases, 208 ps bins, are the limit of one PLL.
-- **Eight phases with 800 MHz clocks** were the earlier approach, on the
-  `eight-phase` branch and in [place800.sh](../fpga/test-fourphase/place800.sh).
-  They need two sampler clocks instead of four, but leave little timing
-  margin. The prototype used a
-  [different timestamp encoding](archive/external-timestamps.md#tick-and-bin-field-separation).
-- **Four phases at 500 MHz** give nominal 500 ps bins and a 2 ns tick.
-  The higher frequency affects the whole counter domain. Review the
-  counter and divider paths, retime sample alignment if necessary,
-  tighten the Gray counter timing constraint and check the matching
-  post-fit test. Verify hardware cross-timestamps at the higher rate.
+The six 400 MHz sampler clocks and the counter clock use all seven
+outputs of the PLL. [Matching the routes](../NOTES.md#matching-the-sampler-routes)
+makes twelve phases practical. Eight phases on two 800 MHz clocks
+remain an option if the number of clock outputs becomes a constraint.
+The earlier [800 MHz trial](../fpga/test-fourphase/place800.sh) left little
+timing margin and used a [different timestamp encoding](archive/external-timestamps.md#tick-and-bin-field-separation).
 
 ## A TDC in the FPGA design
 
@@ -67,6 +57,6 @@ make the tap delays uneven and complicate their ordering. See the
 [Agilex 5 discussion of carry lookahead](https://community.altera.com/discussions/fpga-device/how-to-achieve-independent-control-of-lut-outputs-in-agilex-5-fpgas/311035) and the
 [Agilex 9 discussion of tap delays](https://community.altera.com/discussions/fpga-device/carry-chain-tdc/351924).
 
-If an experiment combines a delay line with four-phase channels, revisit
+If an experiment combines a delay line with twelve-phase channels, revisit
 the core's shared `BINS` parameter. The [register interface](../interface.md#access-and-discovery)
 and driver already allow different bin counts on different channels.

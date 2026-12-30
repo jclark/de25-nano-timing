@@ -3,13 +3,13 @@
 This page explains why the design is the way it is, and records hardware findings that are not documented elsewhere.
 [how-it-works.md](how-it-works.md) describes the design itself.
 
-## Four-phase capture
+## Multiphase capture
 
 Without interpolation, the timestamp resolution is the 400 MHz clock period, 2.5 ns.
-Sampling each input on four phases of the clock reduces this to 625 ps.
-The main difficulty is keeping the four sampling instants equally spaced: an input reaches four flip-flops over four different routes, and each flip-flop receives its clock over its own route.
+The first design used four phases for 625 ps resolution. The current design uses twelve for about 208 ps.
+The main difficulty is keeping the sampling instants equally spaced. Both the input and the clock take different routes to each flip-flop.
 
-To compare variants, we used the centre of each sampler's setup and hold window for a rising edge at the pin, taken from Quartus's timing model (`fpga/test-fourphase/window6.sh`):
+To compare four-phase variants, we used the centre of each sampler's setup and hold window for a rising edge at the pin, taken from Quartus's timing model (`fpga/test-fourphase/window6.sh`):
 
 | Variant | Approach | Spread of the four instants in a channel (slow corner) |
 |---|---|---|
@@ -24,7 +24,7 @@ The experiments established four things:
 - The 0-degree sampler was late in the baseline because that clock also drove several hundred other registers.
   Giving the samplers dedicated clocks eliminated that skew.
 - A LAB (logic array block) accepts at most two clock signals, and rising and falling edges of one clock count as two.
-  A channel's four samplers therefore cannot sit in one LAB, so the input signal must branch to at least two LABs.
+  Even four samplers on a channel therefore cannot sit in one LAB, so the input signal must branch to at least two LABs.
 - With variant D, the clock reaches all samplers within about 60 ps.
   The remaining skew comes from the router's choice of paths into and inside each LAB.
   Placement alone bottoms out at roughly 100 to 175 ps. A skew constraint on the routes does better: see [Matching the sampler routes](#matching-the-sampler-routes).
@@ -36,9 +36,12 @@ A LAB takes at most 20 of these registers, ten channels on both edges of one clo
 The internal MAC PPS channel is a group of its own without a region. Its bins are uneven.
 
 Which channels end up worst changes with each compile's routing.
-In three compiles of the same source, one, three and four channels had a spread above 250 ps, and not the same channels each time.
 That is why [bin calibration](how-it-works.md#bin-calibration) measures bin widths on the board.
-The calibration switch must feed all four samples through one common output. If the fitter made a separate switch for each sample, the paths of the oscillator and of the signal could have different skews.
+A swap of two interior sampling instants leaves the count of samples at the old level unchanged.
+The last sample is special because it decides whether an edge occurred. Phase zero also anchors the delay in `build-info.json`.
+The build checks those two endpoints before sorting the interior instants to estimate the bins.
+
+The calibration switch must feed all samplers through one common output. If the fitter made a separate switch for each sample, the paths of the oscillator and of the signal could have different skews.
 The oscillator loop consists of a gated inverter and 62 delay cells, long enough to aim for several sampling periods per half cycle. The system clock limits how long it runs, independently of PLL lock.
 The timing constraints cut the loop at the gate. The build checks that synthesis retained every cell and introduced no other loop.
 
@@ -75,17 +78,19 @@ Better placement cannot help, because the clocks take most of the time.
 
 The design therefore also uses a clock at 90 degrees, which gives an edge every quarter period.
 With twelve phases the PLL has no output to spare, so this is the sampler clock at 90 degrees, the one exception to the rule that sampler clocks drive only samplers. The extra registers on it have not made its bins stand out in the timing model.
-Each sample goes to the last such edge within a period of its sampling, then back three quarters of a period at a time to the counter clock's rising edge, and waits there for the rest.
+The first transfer takes each sample to the last quarter edge within one period of sampling it.
+In the following period, phases 0–3 transfer at 0 degrees, 4–6 at 90, 7–9 at 180 and 10–11 at 270.
+Each later transfer takes three quarters of a period until it reaches the counter clock’s rising edge. Any remaining stages use whole periods.
 No hop between two clocks is shorter than 1.875 ns. The samples arrive four periods after the period began, which the tick correction takes into account.
 
 The fitter is also asked for 100 ps more setup margin at 400 MHz than the timing analyser needs. It stops working on a path that meets its target, so without this a passing build can have no margin.
 
 ### Temperature sensitivity of bin centres
 
-Across FPGA die temperatures of about 35–45 °C, the median peak-to-peak
+On the four-phase design, across FPGA die temperatures of about 35–45 °C, the median peak-to-peak
 change of a bin centre was about 2 ps. The largest was 6 ps. These figures
 compare averages of 16 bursts to reduce the scatter of individual measurements.
-The observed change is small compared with the nominal 625 ps bin width.
+The observed change was small compared with the nominal 625 ps bin width of that design.
 This is why the driver calibrates once at load and leaves any further bin
 calibration to the user.
 

@@ -32,7 +32,7 @@ If the first sample at the new level is sample `q` of period `p`, report
 Use the same rule for either edge and for the calibration histogram.
 This assumes ordered samples and a resolvable transition. Which transitions
 a sampler can resolve, including its response to an uncertain sample, is
-a property of that sampler. The [four-phase proof](../../fpga/lean/TsSpec/Edge.lean)
+a property of that sampler. The [edge proof](../../fpga/lean/TsSpec/Edge.lean)
 does not establish it for a different decoder.
 
 ### Delay-line TDC
@@ -164,7 +164,7 @@ the new snapshot within one counter epoch.
   service. Preserve channel order. Across channels allow any arbitration
   order, including a later edge first.
 
-The [Gray counters](../../how-it-works.md#timestamps-and-625-ps-resolution)
+The [Gray counters](../../how-it-works.md#timestamp-resolution)
 preserve multiple misses between system clock samples. A difference of 1
 in a wrapping byte could still mean 257 misses.
 
@@ -240,7 +240,7 @@ the final status check across insertions, reset and lock loss. The
 channel and bin limits and FIFO depth come from discovery. [Accounting](../../fpga/lean/TsSpec/Accounting.lean)
 models pending requests, grants, misses and reconfiguration.
 [Arbitration](../../fpga/lean/TsSpec/Arbitration.lean) proves the grant bound
-for any number of channels. The [timestamp theorem](../../fpga/lean/TsSpec/FourPhase.lean)
+for any number of channels. The [timestamp theorem](../../fpga/lean/TsSpec/Multiphase.lean)
 relates resolved samples to PHC time. For a selected edge with a free
 slot, it derives insertion and arrival at the head given an intact
 crossing and continued space and reads in the same service interval.
