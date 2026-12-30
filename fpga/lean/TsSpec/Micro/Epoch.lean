@@ -4,18 +4,18 @@ import TsSpec.Micro.Sampler
 
 namespace TsSpec.Micro
 
-/-- The four-phase decoder meets the sampler timing obligation after
+/-- The multiphase decoder meets the sampler timing obligation after
 pipeline fill, within an epoch containing no counter wrap. -/
-theorem Sampler.past (s : Sampler.State) (cnt : BitVec 64) (a x b c d f : BitVec 4)
-    (linear : cnt.toNat + 6 < 2^64) :
-    (Sampler.tick (Sampler.pipeline s cnt a x b c d f)).toNat ≤ (cnt + 6).toNat := by
-  have eq := congrArg Event.Event.tick (Sampler.alignment s cnt a x b c d f 0).2
+theorem Sampler.past (s : Sampler.State 12 4) (cnt : BitVec 64) (a x : Edge.Samples) (rest : Nat → Edge.Samples)
+    (linear : cnt.toNat + 8 < 2^64) :
+    (Sampler.tick (Sampler.pipeline s cnt a x rest)).toNat ≤ (cnt + 8).toNat := by
+  have eq := congrArg Event.Event.tick (Sampler.alignment s cnt a x rest 0).2
   simp only [Timestamp.decode] at eq
-  have bound : 6#64 ≤ cnt + 6 := by
-    change (6#64).toNat ≤ (cnt + 6).toNat
+  have bound : 8#64 ≤ cnt + 8 := by
+    change (8#64).toNat ≤ (cnt + 8).toNat
     simp [BitVec.toNat_add, Nat.mod_eq_of_lt linear]
   rw [eq]
-  split <;> change (_ : BitVec 64) ≤ cnt + 6 <;> bv_decide
+  split <;> change (_ : BitVec 64) ≤ cnt + 8 <;> bv_decide
 
 namespace Integrated
 

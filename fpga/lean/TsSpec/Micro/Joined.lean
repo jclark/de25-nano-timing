@@ -43,8 +43,8 @@ theorem link_step (r : Fabric.State) (c : Reference.State) (e : Edges)
 structure State where
   core : System.State
   ref : Reference.State
-  left : Sampler.State
-  right : Sampler.State
+  left : Sampler.State 4 2
+  right : Sampler.State 4 2
 
 structure Input where
   e : Edges
@@ -124,7 +124,7 @@ theorem preserves (s : State) (i : Input) (h : System.History)
     ⟨ack _ _ ok.1,master⟩⟩
 
 
-def sample (k : Nat) (s : Sampler.State) : Option Event.Event :=
+def sample (k : Nat) (s : Sampler.State 4 2) : Option Event.Event :=
   if Sampler.hit s then some ⟨⟨k,s.last,s.bin.toNat⟩,Sampler.tick s⟩ else none
 
 theorem ports (s : State) (i : Input) (k : Nat) (valid : k < 2) :
@@ -139,13 +139,13 @@ theorem ports (s : State) (i : Input) (k : Nat) (valid : k < 2) :
   simp only [Capture.sample, sample, eq.1, eq.2.1, eq.2.2.1, eq.2.2.2]
 
 theorem decoded (s : State) (i : Input) (k : Nat) (valid : k < 2)
-    (init : Sampler.State) (cnt : BitVec 64) (a x b c d f : BitVec 4)
-    (history : (if k = 0 then s.left else s.right) = Sampler.pipeline init cnt a x b c d f) :
+    (init : Sampler.State 4 2) (cnt : BitVec 64) (a x : Edge.Samples) (rest : Nat → Edge.Samples)
+    (history : (if k = 0 then s.left else s.right) = Sampler.pipeline init cnt a x rest) :
     Capture.sample k (System.captureIn (Integrated.shared s.core) (bus s i).p k) =
-      if x.getLsbD 3 != a.getLsbD 3 then some (Timestamp.decode k (a.getLsbD 3) (cnt+6)
-        (Sampler.quarter (bif a.getLsbD 3 then ~~~x else x))) else none := by
+      if x 3 != a 3 then some (Timestamp.decode 4 k (a 3) (cnt+8)
+        (Edge.countOld (a 3) x 3)) else none := by
   rw [ports s i k valid, history, sample]
-  have align := Sampler.alignment init cnt a x b c d f k
+  have align := Sampler.reduced init cnt a x rest k
   rw [align.1, align.2]
 
 /-- With the link established, the only bus protocol premise in

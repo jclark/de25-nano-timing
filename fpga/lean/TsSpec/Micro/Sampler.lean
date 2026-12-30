@@ -1,102 +1,143 @@
 import TsSpec.Micro.Clock
-import TsSpec.FourPhase
+import TsSpec.Multiphase
 
-/-! A single four-phase channel up to the capture port. The model
-separates sampler strobes from the two alignment clock edges. -/
+/-! One channel, with separate strobes for each sampling and alignment edge.
+Stage j of lane k clocks at quarter max(0, floor((k-1)/(n/4)) - j).
+This includes the final padding registers on the counter clock. -/
 namespace TsSpec.Micro.Sampler
 
 structure Clock where
-  q0 : Bool := false
-  q1 : Bool := false
-  q2 : Bool := false
-  q3 : Bool := false
-  align : Bool := false
-  quarter : Bool := false
+  sample : Nat → Bool
+  align : Bool
+  rise90 : Bool
+  fall : Bool
+  fall90 : Bool
 
-structure State where
-  a0 : Bool
-  a1 : Bool
-  a2 : Bool
-  a3 : Bool
-  p0 : Sync Bool
-  p1 : Sync Bool
-  p2 : Sync Bool
-  b3 : Bool
-  c3 : Bool
-  window : Sync (BitVec 4)
+def Clock.atQuarter (e : Clock) (q : Nat) :=
+  match q with
+  | 0 => e.align
+  | 1 => e.rise90
+  | 2 => e.fall
+  | _ => e.fall90
+
+structure State (n w : Nat) where
+  a : Nat → Bool
+  stage : Nat → Nat → Bool
+  v1 : Edge.Samples
+  v2 : Edge.Samples
   last : Bool
-  bin : BitVec 2
+  bin : BitVec w
   history : Nat → BitVec 64
-
-def initial (s : State) : Prop :=
-  s.a0 = false ∧ s.a1 = false ∧ s.a2 = false ∧ s.a3 = false ∧
-  s.p0.first = false ∧ s.p0.last = false ∧ s.p1.first = false ∧ s.p1.last = false ∧
-  s.p2.first = false ∧ s.p2.last = false ∧ s.b3 = false ∧ s.c3 = false ∧ s.last = false
 
 structure Input where
   sample : Bool
   counter : BitVec 64
 
-def hit (s : State) := s.window.last.getLsbD 3 != s.last
-def tick (s : State) := bif s.bin == 3 then s.history 4 else s.history 3
+variable {n w : Nat}
 
-def locate (x : BitVec 4) : BitVec 2 :=
-  let bit := fun k => (x.extractLsb' k 1).zeroExtend 2
-  3 - (bit 0 + bit 1 + bit 2 + bit 3)
+def cleared (s : State n w) : Nat → Prop
+  | 0 => s.last = false
+  | k+1 => cleared s k ∧ s.a k = false ∧ s.stage k 0 = false ∧
+    s.stage k 1 = false ∧ s.stage k 2 = false ∧ s.stage k 3 = false
 
-def step (s : State) (e : Clock) (i : Input) : State :=
-  let samples := BitVec.ofBool s.c3 ++ BitVec.ofBool s.p2.last ++
-    BitVec.ofBool s.p1.last ++ BitVec.ofBool s.p0.last
-  let falling := s.window.last.getLsbD 3
-  { a0 := bif e.q0 then i.sample else s.a0
-    a1 := bif e.q1 then i.sample else s.a1
-    a2 := bif e.q2 then i.sample else s.a2
-    a3 := bif e.q3 then i.sample else s.a3
-    p0 := if e.align then s.p0.push s.a0 else s.p0
-    p1 := if e.align then s.p1.push s.a1 else s.p1
-    p2 := if e.align then s.p2.push s.a2 else s.p2
-    b3 := bif e.quarter then s.a3 else s.b3
-    c3 := bif e.align then s.b3 else s.c3
-    window := if e.align then s.window.push samples else s.window
-    last := bif e.align then falling else s.last
-    bin := bif e.align then locate (bif falling then ~~~s.window.first else s.window.first) else s.bin
+def initial (s : State n w) := cleared s n
+
+def hit (s : State n w) := s.v2 (n-1) != s.last
+def tick (s : State n w) := bif s.bin == BitVec.ofNat w (n-1) then s.history 6 else s.history 5
+
+def count (old : Bool) (x : Edge.Samples) : Nat → BitVec w
+  | 0 => 0
+  | k+1 => count old x k + (bif x k == old then 1 else 0)
+
+def locate (n : Nat) (old : Bool) (x : Edge.Samples) : BitVec w :=
+  let q : BitVec w := count old x (n-1)
+  bif q == 0 then BitVec.ofNat w (n-1) else q-1
+
+def step (s : State n w) (e : Clock) (i : Input) : State n w :=
+  { a := fun k => bif e.sample k then i.sample else s.a k
+    stage := fun k j => bif e.atQuarter ((k-1)/(n/4)-j) then
+      (if j = 0 then s.a k else s.stage k (j-1)) else s.stage k j
+    v1 := fun k => bif e.align then s.stage k 3 else s.v1 k
+    v2 := fun k => bif e.align then s.v1 k else s.v2 k
+    last := bif e.align then s.v2 (n-1) else s.last
+    bin := bif e.align then locate n (s.v2 (n-1)) s.v1 else s.bin
     history := fun k => bif e.align then
       (if k = 0 then i.counter else s.history (k-1)) else s.history k }
 
-def period (s : State) (cnt : BitVec 64) (x : BitVec 4) :=
-  let a := step s {q0 := true, align := true} ⟨x.getLsbD 0, cnt⟩
-  let b := step a {q1 := true, quarter := true} ⟨x.getLsbD 1, cnt + 1⟩
-  let c := step b {q2 := true} ⟨x.getLsbD 2, cnt + 1⟩
-  step c {q3 := true} ⟨x.getLsbD 3, cnt + 1⟩
+def sweep (s : State n w) (cnt : BitVec 64) (x : Edge.Samples) : Nat → State n w
+  | 0 => s
+  | k+1 => step (sweep s cnt x k)
+      ⟨fun j => j == k, k == 0, k == n/4, k == n/2, k == 3*(n/4)⟩ ⟨x k, cnt⟩
 
-def pipeline (s : State) (cnt : BitVec 64) (a x b c d f : BitVec 4) :=
+def period (s : State n w) (cnt : BitVec 64) (x : Edge.Samples) := sweep s cnt x n
+
+/-- cnt is the counter just before a starts. Tick cnt+2 starts with x. -/
+def pipeline (s : State n w) (cnt : BitVec 64) (a x : Edge.Samples) (rest : Nat → Edge.Samples) :=
   let p := period (period s cnt a) (cnt+1) x
-  let q := period (period p (cnt+2) b) (cnt+3) c
-  period (period q (cnt+4) d) (cnt+5) f
+  let q := period (period p (cnt+2) (rest 0)) (cnt+3) (rest 1)
+  let r := period (period q (cnt+4) (rest 2)) (cnt+5) (rest 3)
+  period (period r (cnt+6) (rest 4)) (cnt+7) (rest 5)
 
-def quarter (x : BitVec 4) :=
-  Edge.quarter (x.getLsbD 0) (x.getLsbD 1) (x.getLsbD 2) (x.getLsbD 3)
+theorem count_eq (old : Bool) (x : Edge.Samples) (k : Nat) :
+    count old x k = BitVec.ofNat w (Edge.countOld old x k) := by
+  induction k with
+  | zero => rfl
+  | succ k ih =>
+    rw [count, Edge.countOld, ih, BitVec.ofNat_add]
+    cases x k == old <;> rfl
 
-theorem bin_index : ∀ x : BitVec 4, (locate x).toNat = (quarter x + 3) % 4 := by decide
+theorem bin_index (old : Bool) (x : Edge.Samples) (size : n ≤ 2^w) (pos : 0 < n) :
+    (locate n old x : BitVec w).toNat = Timestamp.binOf n (Edge.countOld old x (n-1)) := by
+  have h := Edge.bound old x (n-1)
+  unfold locate Timestamp.binOf
+  rw [count_eq]
+  generalize Edge.countOld old x (n-1) = q at *
+  have eq : (BitVec.ofNat w q).toNat = q := by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+  by_cases hz : q = 0
+  · subst q; simp [Nat.mod_eq_of_lt (show n-1 < 2^w by omega)]
+  · have nz : BitVec.ofNat w q ≠ 0 := by intro z; rw [z] at eq; simp at eq; omega
+    have one : (1 : BitVec w).toNat = 1 := by
+      change 1 % 2^w = 1
+      exact Nat.mod_eq_of_lt (by omega)
+    have le : (1 : BitVec w) ≤ BitVec.ofNat w q := by change (1 : BitVec w).toNat ≤ _; omega
+    dsimp only
+    rw [show (BitVec.ofNat w q == 0) = false from beq_eq_false_iff_ne.mpr nz, Bool.cond_false,
+        BitVec.toNat_sub_of_le le, one, eq]
+    split <;> simp_all
 
-private theorem join (x : BitVec 4) :
-    BitVec.ofBool (x.getLsbD 3) ++ BitVec.ofBool (x.getLsbD 2) ++
-    BitVec.ofBool (x.getLsbD 1) ++ BitVec.ofBool (x.getLsbD 0) = x := by bv_decide
-
-/-- Before the seventh rising edge, the previous and current windows
-are aligned. The other windows and initial state are arbitrary. -/
-theorem alignment (s : State) (cnt : BitVec 64) (a x b c d f : BitVec 4) (ch : Nat) :
-    let p := pipeline s cnt a x b c d f
-    let fall := a.getLsbD 3
-    hit p = (x.getLsbD 3 != fall) ∧
+def aligned (s : State n w) (cnt : BitVec 64) (a x : Edge.Samples)
+    (rest : Nat → Edge.Samples) (ch : Nat) :=
+  let p := pipeline s cnt a x rest
+  let fall := a (n-1)
+  hit p = (x (n-1) != fall) ∧
     (⟨⟨ch, p.last, p.bin.toNat⟩, tick p⟩ : Event.Event) =
-      Timestamp.decode ch fall (cnt+6) (quarter (bif fall then ~~~x else x)) := by
-  simp only [hit, tick, pipeline, period, step, Sync.push, Bool.cond_true,
-    Bool.cond_false, Bool.false_eq_true, ite_true, ite_false, join, Timestamp.decode]
-  generalize (bif a.getLsbD 3 then ~~~x else x) = v
-  rw [← bin_index]
-  have small (v : BitVec 2) : (v.toNat == 3) = (v == 3) := by revert v; decide
-  rw [small]
-  cases (locate v == 3) <;> simp <;> bv_decide
+      Timestamp.decode n ch fall (cnt+8) (Edge.countOld fall x (n-1))
+
+set_option maxRecDepth 4096
+set_option maxHeartbeats 4000000
+
+private theorem finish (s : State n w) (cnt : BitVec 64) (a x : Edge.Samples)
+    (rest : Nat → Edge.Samples) (ch : Nat) (size : n ≤ 2^w) (pos : 0 < n)
+    (data : let p := pipeline s cnt a x rest
+            p.v2 (n-1) = x (n-1) ∧ p.last = a (n-1) ∧ p.bin = locate n (a (n-1)) x ∧
+            p.history 6 = cnt+1 ∧ p.history 5 = cnt+2) :
+    aligned s cnt a x rest ch := by
+  obtain ⟨v,l,b,h6,h5⟩ := data
+  simp only [aligned, hit, tick, v, l, b, h6, h5, Timestamp.decode, ← bin_index _ _ size pos]
+  have test (z : BitVec w) : (z == BitVec.ofNat w (n-1)) = (z.toNat == n-1) := by
+    apply Bool.eq_iff_iff.mpr
+    simp [← BitVec.toNat_inj, Nat.mod_eq_of_lt (show n-1 < 2^w by omega)]
+  rw [test]
+  cases ((locate n (a (n-1)) x : BitVec w).toNat == n-1) <;> simp <;> bv_decide
+
+theorem alignment (s : State 12 4) (cnt : BitVec 64) (a x : Edge.Samples)
+    (rest : Nat → Edge.Samples) (ch : Nat) : aligned s cnt a x rest ch := by
+  apply finish _ _ _ _ _ _ (by decide) (by decide)
+  exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+theorem reduced (s : State 4 2) (cnt : BitVec 64) (a x : Edge.Samples)
+    (rest : Nat → Edge.Samples) (ch : Nat) : aligned s cnt a x rest ch := by
+  apply finish _ _ _ _ _ _ (by decide) (by decide)
+  exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 end TsSpec.Micro.Sampler
