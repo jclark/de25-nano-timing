@@ -65,9 +65,11 @@ The hardware and the driver are modelled in [Lean 4](https://lean-lang.org/), wi
 The SystemVerilog is compared with the model using [Yosys](https://yosyshq.net/yosys/), checked formally using [SymbiYosys](https://symbiyosys.readthedocs.io/) with the [Bitwuzla](https://bitwuzla.github.io/) solver, and simulated with [Verilator](https://www.veripool.org/verilator/).
 Parts of the C driver are checked with [CBMC](https://www.cprover.org/cbmc/), a bounded model checker for C.
 [build.md](build.md#comparing-implementations) explains how to run the checks and what each one covers.
+The [HPS assumptions](hps-assumptions.md) describe what the design and driver rely on from the SoC, with references to the hardware manual.
 
-The [`mctc-review`](.agents/skills/mctc-review/SKILL.md) skill for Codex and Claude Code supports manual review without running tests.
-It uses only this repository to trace a change through the affected code and proofs and find correctness problems the checks could miss.
+Two skills for Codex and Claude Code support manual review without running tests.
+[`mctc-review`](.agents/skills/mctc-review/SKILL.md) uses only this repository to trace a change through the affected code and proofs and find correctness problems the checks could miss.
+[`mctc-verification-review`](.agents/skills/mctc-verification-review/SKILL.md) reviews the whole verification process, including the change review, and ranks improvements.
 
 ## Documentation
 

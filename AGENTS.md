@@ -8,7 +8,7 @@ must approve (anything that writes the flash, shutting down or restarting the bo
 
 ## Correctness reviews
 
-The review is read-only and runs no tests, builds or proof tools.
+Both reviews are read-only and run no tests, builds or proof tools.
 
 - Use [`mctc-review`](.agents/skills/mctc-review/SKILL.md) for individual changes.
   Trace the affected paths through C, RTL and Lean for errors the automated
@@ -16,6 +16,9 @@ The review is read-only and runs no tests, builds or proof tools.
   date, including files outside the diff. Report missing updates even if
   the implementation is correct. Stay within this repository. Use the documented HPS
   assumptions and leave the base checkout and hardware manuals out of the review.
+- Use [`mctc-verification-review`](.agents/skills/mctc-verification-review/SKILL.md)
+  for an occasional review of the whole verification process, including
+  `mctc-review`. Identify gaps and rank improvements.
 
 ## Changing the repository
 
