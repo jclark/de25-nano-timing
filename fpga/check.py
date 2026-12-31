@@ -24,6 +24,7 @@ check failed. What is checked:
              --window6) every sampler is inside its region
   gray       (with --window6) missed-count crossing meets the skew bound at each corner
   fifo       (with --window6) every held event bit arrives before the earliest FIFO write
+  now        (with --window6) both snapshot words arrive before NOW_LO can complete
   notice, clock_result (with --window6) periodic and reference result skew
   synchronizers (with --window6) first-stage slack and per-chain MTBF estimates
   spread     (with --window6) the sampling instants of each channel within SPREAD_WARN ps
@@ -182,6 +183,23 @@ def settling(report):
         raise ValueError('missing synchronizer ' + min(expected - slack.keys()))
     return slack
 
+def held_paths(text):
+    for line in text.splitlines():
+        kind, src, dst, relation, slack = line.split('\t')
+        if not re.fullmatch(r'-?\d+\.\d{3}', slack):
+            raise ValueError('invalid path slack: ' + line)
+        if float(relation) != {'setup': PERIOD, 'hold': 0}.get(kind):
+            raise ValueError('unexpected timing relationship: ' + line)
+        yield kind, src, dst, float(slack)
+
+def held_margin(setup, hold):
+    # Setup slack assumes a PERIOD gap between unrelated clocks. Remove
+    # it. The zero-relationship hold slack bounds the earliest system
+    # edge that can see the toggle. Data is used two system edges later.
+    # Allow 1 ps per printed slack.
+    margin = 2 * 10.0 + hold[0] + setup[0] - PERIOD - 0.002
+    return dict(margin_ns=round(margin, 3), setup=setup, hold=hold)
+
 def fifo_margin(text):
     """Minimum time left at the first possible FIFO write, in ns."""
     capture = 'u_ts|u_raw|u_capture|'
@@ -192,37 +210,50 @@ def fifo_margin(text):
     pending = {(src, dest) for src in bits for dest in ('ram', 'bypass')}
     pending.update((f'req_f[{ch}]', capture + f'req_m1[{ch}]') for ch in range(21))
     worst = {}
-    for line in text.splitlines():
-        kind, src, dst, relation, slack = line.split('\t')
-        if not src.startswith(capture) or not re.fullmatch(r'-?\d+\.\d{3}', slack):
-            raise ValueError('invalid FIFO path: ' + line)
+    for kind, src, dst, slack in held_paths(text):
+        if not src.startswith(capture):
+            raise ValueError('invalid FIFO source: ' + src)
         # A fitter duplicate can drive the first request stage.
         name = src[len(capture):].removesuffix('~DUPLICATE')
-        if kind == 'setup' and dst.startswith(fifo) and float(relation) == PERIOD:
+        if kind == 'setup' and dst.startswith(fifo):
             if '_bypass[' in dst:
                 dest = 'bypass'
             elif '|ram_block' in dst:
                 dest = 'ram'
             else:
                 raise ValueError('unknown FIFO destination: ' + dst)
-        elif kind == 'hold' and dst.startswith(capture + 'req_m1[') and float(relation) == 0:
+        elif kind == 'hold' and dst.startswith(capture + 'req_m1['):
             dest = dst
         else:
-            raise ValueError('unexpected FIFO timing relationship: ' + line)
+            raise ValueError('unexpected FIFO destination: ' + dst)
         if (name, dest) not in pending:
-            raise ValueError('unexpected or duplicate FIFO path: ' + line)
+            raise ValueError(f'unexpected or duplicate FIFO path: {src} to {dst}')
         pending.remove((name, dest))
-        if kind not in worst or float(slack) < worst[kind][0]:
-            worst[kind] = (float(slack), src, dst)
+        if kind not in worst or slack < worst[kind][0]:
+            worst[kind] = (slack, src, dst)
     if pending:
         raise ValueError('missing FIFO path %s to %s' % min(pending))
+    return held_margin(worst['setup'], worst['hold'])
 
-    # Setup slack assumes a PERIOD gap between unrelated clocks. Remove
-    # it. The zero-relationship hold slack bounds the earliest system
-    # edge that can observe req_f. The FIFO writes two system edges later.
-    # Take the worst of each independently and allow 1 ps per printed slack.
-    margin = 2 * 10.0 + worst['hold'][0] + worst['setup'][0] - PERIOD - 0.002
-    return dict(margin_ns=round(margin, 3), setup=worst['setup'], hold=worst['hold'])
+def now_margins(text):
+    """NOW_LO returns the low bits and latches the high bits on the same edge."""
+    raw = 'u_ts|u_raw|'
+    snap = raw + 'u_snapshot|'
+    pending = {('hold', snap + 'snap_ack_f', snap + 'snap_ack_m1'): 'ack'}
+    for i in range(32):
+        pending['setup', snap + f'now_f[{i}]', raw + f'avs_readdata[{i}]'] = 'lo'
+        pending['setup', snap + f'now_f[{i+32}]', snap + f'now_s[{i}]'] = 'hi'
+    worst = {}
+    for kind, src, dst, slack in held_paths(text):
+        word = pending.pop((kind, src, dst), None)
+        if word is None:
+            raise ValueError(f'unexpected or duplicate NOW path: {src} to {dst}')
+        if word not in worst or slack < worst[word][0]:
+            worst[word] = (slack, src, dst)
+    if pending:
+        _, src, dst = min(pending)
+        raise ValueError(f'missing NOW path: {src} to {dst}')
+    return {word: held_margin(worst[word], worst['ack']) for word in ('lo', 'hi')}
 
 def crossings(design, w6):
     parts = re.split(r'^Gray corner (\S+)$', w6, flags=re.M)
@@ -256,6 +287,17 @@ def crossings(design, w6):
     else:
         margin, corner = min((v['margin_ns'], c) for c, v in margins.items())
         check('fifo', margin > 0, f'worst margin {margin:.3f} ns at {corner}, 21 channels')
+    now = data['now_timing'] = {}
+    for corner in corners:
+        try:
+            now[corner] = now_margins(read(os.path.join(design, 'rptw6', corner + '_now.tsv')))
+        except (ValueError, OSError) as e:
+            check('now', False, f'{corner}: {e}')
+            break
+    else:
+        worst = {w: min((v[w]['margin_ns'], c) for c, v in now.items()) for w in ('lo', 'hi')}
+        check('now', all(m > 0 for m, _ in worst.values()),
+              ', '.join(f'NOW_{w.upper()} {m:.3f} ns at {c}' for w, (m, c) in worst.items()))
     try:
         hops = {c: settling(read(os.path.join(design, 'rptw6', c + '_chains.rpt'))) for c in corners}
     except (ValueError, OSError) as e:

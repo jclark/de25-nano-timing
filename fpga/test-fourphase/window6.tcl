@@ -36,8 +36,12 @@ set clk [get_clocks {u_baseline_top|ts_pll|altera_iopll_inst_outclk0}]
 set payload [get_registers {*u_ts|u_raw|u_capture|ts_f* *u_ts|u_raw|u_capture|edg_f*}]
 set request [get_registers {*u_ts|u_raw|u_capture|req_f*}]
 set first [get_registers {*u_ts|u_raw|u_capture|req_m1*}]
+# NOW launches both halves of the counter with the acknowledgement.
+set snapshot [get_registers {*u_ts|u_raw|u_snapshot|now_f*}]
+set ack [get_registers {*u_ts|u_raw|u_snapshot|snap_ack_f*}]
+set ack_first [get_registers {*u_ts|u_raw|u_snapshot|snap_ack_m1*}]
 set sys [get_clocks {*u_sys_pll|iopll_0_outclk0}]
-proc fifo_paths {out kind src dst launch latch} {
+proc held_paths {out kind src dst launch latch} {
   # One worst path per pair, without the default report length limit.
   set paths [get_timing_paths -$kind -false_path -from $src -to $dst -pairs_only -npaths 0]
   foreach_in_collection p $paths {
@@ -46,7 +50,7 @@ proc fifo_paths {out kind src dst launch latch} {
     if {[get_clock_info -name [get_path_info -from_clock $p]] ne $launch ||
         [get_clock_info -name [get_path_info -to_clock $p]] ne $latch ||
         [get_path_info -from_clock_is_inverted $p] || [get_path_info -to_clock_is_inverted $p]} {
-      error "unexpected FIFO crossing clocks from $from to $to"
+      error "unexpected crossing clocks from $from to $to"
     }
     puts $out [join [list $kind $from $to [get_path_info -clock_relationship $p] \
         [get_path_info -slack $p]] "\t"]
@@ -87,10 +91,12 @@ foreach_in_collection oc [get_available_operating_conditions] {
     set latch [get_clock_info -name $c]
     if {[get_clock_info -period $c] != 10.0} { error "expected a 100 MHz system clock" }
   }
-  set fifo [open "rptw6/${name}_fifo.tsv" w]
-  fifo_paths $fifo setup $payload $sys $launch $latch
-  fifo_paths $fifo hold $request $first $launch $latch
-  close $fifo
+  foreach {group bits toggle stage} [list fifo $payload $request $first now $snapshot $ack $ack_first] {
+    set out [open "rptw6/${name}_${group}.tsv" w]
+    held_paths $out setup $bits $sys $launch $latch
+    held_paths $out hold $toggle $stage $launch $latch
+    close $out
+  }
   foreach c $chans {
     lassign $c ch p g i
     set reg [format {u_sampler|g_%s.u_cap_%s|r[%%d][%d]} $g $g $i]

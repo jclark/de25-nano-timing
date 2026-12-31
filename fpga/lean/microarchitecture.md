@@ -290,6 +290,16 @@ register's timing requirement. Taking their minima independently
 allows the earliest request and latest data to come from different
 channels. The last term allows 1 ps per reported slack for rounding.
 
+The [counter snapshot](../src/ts_snapshot.sv) launches all 64 bits of
+`now_f` with `snap_ack_f`. If system edge one sees the acknowledgement at
+`snap_ack_m1`, edge two copies it to `snap_ack_s`. Edge three can first
+complete a successful NOW_LO read. On that edge the
+[bus reply register](../src/ts_raw.sv) takes the low 32 bits and
+`now_s` saves the high 32 bits for NOW_HI. The post-fit check uses
+the same margin calculation for each word, with its own worst setup
+slack and the common hold slack from `snap_ack_f` to `snap_ack_m1`.
+It checks the source and destination of every bit at every corner.
+
 Quartus excludes automatically identified chains from its design MTBF.
 The script marks the first stages for analysis in memory and discards
 these assignments on close. [check.py](../check.py) checks every expected
