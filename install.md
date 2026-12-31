@@ -186,6 +186,7 @@ A software timeout can leave a command running. Wait for the port to become idle
 The module starts with zero [skew](how-it-works.md#skew-calibration) on every channel.
 You can set a value that you have measured. Set it again after each driver reload or reboot,
 and measure again after installing a different FPGA image.
+The [skew calibration program](calibrate/README.md) guides you through the measurement and saves the values in a file.
 
 Each `channelN/skew` holds a signed decimal number of nanoseconds, with
 one to ten digits after the point. A positive value means the input reports

@@ -1,0 +1,77 @@
+"""The calibration file: writing it, reading it and applying it."""
+
+import errno
+import socket
+import sys
+import time
+
+from . import CalError
+from .layout import input_name
+from .ptp import SYSFS, read_build
+
+
+def render(results, board, now):
+    lines = [
+        "# Skew of the MCTC's timestamp inputs, in nanoseconds, for rising edges.",
+        "# Positive: the input reports an edge later than the reference does.",
+        "# Apply on the same board with the same FPGA image: sudo ./skew.py load FILE",
+        "# Measured %s on %s" % (time.strftime("%Y-%m-%d %H:%M:%S %z", now),
+                                 socket.gethostname()),
+    ]
+    if results["repeat"]:
+        lines.append("# The reference changed by %+.1f ps between the first and last "
+                     "measurement." % results["repeat"]["change"])
+    if board.dry_run:
+        lines += ["# DRY RUN: these numbers are invented.", "dry-run yes"]
+    lines += ["core-version " + board.build["version"],
+              "fpga-sha256 " + board.build["fpga_sha256"],
+              "reference channel%d" % results["reference"]]
+    for row in results["channels"]:
+        if "skew" in row:
+            lines.append("channel%d %.4f  # %s" % (
+                row["channel"], row["skew"] / 1000, input_name(row["channel"])))
+    return "\n".join(lines) + "\n"
+
+
+def parse(text):
+    head, skew = {}, {}
+    for n, line in enumerate(text.splitlines(), 1):
+        words = line.split("#")[0].split()
+        if not words:
+            continue
+        if len(words) != 2:
+            raise CalError("line %d: expected a name and a value" % n)
+        key, value = words
+        if key.startswith("channel") and key[7:].isdecimal():
+            whole, dot, frac = value.lstrip("+-").partition(".")
+            if (len(value) - len(value.lstrip("+-")) > 1 or not dot or
+                    not whole.isdecimal() or not frac.isdecimal() or len(frac) > 10):
+                raise CalError("line %d: bad skew %s" % (n, value))
+            skew[int(key[7:])] = value
+        else:
+            head[key] = value
+    if not skew:
+        raise CalError("no channels in the file")
+    return head, skew
+
+
+def load(args):
+    with open(args.file) as f:
+        head, skew = parse(f.read())
+    if "dry-run" in head:
+        raise CalError("this file is from a dry run and its numbers are invented")
+    if not args.force and head.get("fpga-sha256") != read_build()["fpga_sha256"]:
+        raise CalError("the file is for another FPGA image (core %s). Calibrate again, or "
+                       "use --force." % head.get("core-version", "unknown"))
+    failed = False
+    for ch, value in sorted(skew.items()):
+        try:
+            with open("%s/channel%d/skew" % (SYSFS, ch), "w") as f:
+                f.write(value + "\n")
+            print("channel%d %s" % (ch, value))
+        except OSError as e:
+            failed = True
+            hint = " (a program is using the channel)" if e.errno == errno.EBUSY else ""
+            print("channel%d: %s%s" % (ch, e.strerror, hint), file=sys.stderr)
+    if failed:
+        raise CalError("some channels were not set")

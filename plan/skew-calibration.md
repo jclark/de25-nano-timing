@@ -25,6 +25,8 @@ Two possible ways to deliver a common edge are worth comparing.
   reference input. Repeat the reference measurement at the end to check for
   drift. The MCTC's own periodic output is on JP2 pin 6.
 
+The [calibration program](../calibrate/README.md) carries out the second method.
+
 Use a source that drifts in phase relative to the counter. Check that the
 edges cover the whole tick. Include any external circuitry whose delay
 the correction should cover. Compare rising and falling edges separately.

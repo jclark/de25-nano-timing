@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Input skew calibration</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Input skew calibration</h1>
+  <span id="host"></span>
+  <button id="stop" class="quiet" hidden>Stop</button>
+</header>
+<div id="offline" class="banner bad" role="alert" hidden>No answer from the board. Check that skew.py is still running.</div>
+<div id="dry" class="banner" hidden>
+  <span><b>Dry run.</b> There is no real board or jumper. Click or tap a pin on either drawing to connect the pretend jumper there. Try a wrong one too.</span>
+  <button id="unplug" class="quiet">Unplug it from the input</button>
+</div>
+<div id="error" class="banner bad" role="alert" hidden></div>
+<main>
+  <section id="panel" aria-label="Instructions">
+    <div id="instructions"></div>
+    <div id="closeup"></div>
+    <div id="status" aria-live="polite"></div>
+    <div id="actions"></div>
+  </section>
+  <section id="view" aria-label="Board">
+    <div id="turn">
+      <button id="ccw" aria-label="Turn the drawing a quarter turn anticlockwise">↺ Turn left</button>
+      <button id="cw" aria-label="Turn the drawing a quarter turn clockwise">Turn right ↻</button>
+      <span>Match the way your board is facing.</span>
+    </div>
+    <div id="board"></div>
+    <ul id="key">
+      <li><i class="k-jumper"></i>jumper</li><li><i class="k-move"></i>next move</li><li><i class="k-input"></i>timestamp input</li>
+      <li><i class="k-power"></i>5 V or 3.3 V: keep the jumper off</li><li><i class="k-gnd"></i>GND</li>
+      <li><i class="k-other"></i>other pin</li>
+    </ul>
+  </section>
+  <section id="results" hidden></section>
+</main>
+<script src="board.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
