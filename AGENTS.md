@@ -6,6 +6,17 @@ then `build.md`. The base's `AGENTS.md` applies to everything done with the base
 and to anything done on a board: read it too, in particular what only the person can do or
 must approve (anything that writes the flash, shutting down or restarting the board).
 
+## Correctness reviews
+
+The review is read-only and runs no tests, builds or proof tools.
+
+- Use [`mctc-review`](.agents/skills/mctc-review/SKILL.md) for individual changes.
+  Trace the affected paths through C, RTL and Lean for errors the automated
+  checks could miss. Check that all affected verification code is up to
+  date, including files outside the diff. Report missing updates even if
+  the implementation is correct. Stay within this repository. Use the documented HPS
+  assumptions and leave the base checkout and hardware manuals out of the review.
+
 ## Changing the repository
 
 - For changes that depend on the Agilex 5 HPS, consult the

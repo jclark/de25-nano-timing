@@ -66,6 +66,9 @@ The SystemVerilog is compared with the model using [Yosys](https://yosyshq.net/y
 Parts of the C driver are checked with [CBMC](https://www.cprover.org/cbmc/), a bounded model checker for C.
 [build.md](build.md#comparing-implementations) explains how to run the checks and what each one covers.
 
+The [`mctc-review`](.agents/skills/mctc-review/SKILL.md) skill for Codex and Claude Code supports manual review without running tests.
+It uses only this repository to trace a change through the affected code and proofs and find correctness problems the checks could miss.
+
 ## Documentation
 
 - [install.md](install.md): installing and using the clock.
