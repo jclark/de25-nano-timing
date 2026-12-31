@@ -346,9 +346,14 @@ The driver uses the hub of the second MAC (`EMAC1`), which is not used for Ether
 The base design routes `EMAC1` to the FPGA and ties it off, which makes the SoC expose the hub's fabric counter input.
 The driver never touches `EMAC0` (the board's Ethernet port) or the Ethernet PHC.
 To take a cross-timestamp, the driver toggles `EMAC1`'s general-purpose output to trigger the hub and reads the two captured values through `EMAC1`'s MDIO registers.
-It checks that each captured value lies between readings taken just before and just after the trigger, and returns the pair through `PTP_SYS_OFFSET_PRECISE`.
+It checks each captured value against readings taken just before and just after the trigger.
+The driver reads each counter's four words from high to low. If the [hub updates a snapshot](hps-assumptions.md#cross-timestamps) during readout, the last word contains the new low 16 bits.
+Those bits identify at most one value in a range spanning fewer than 65,536 ticks.
+Both cross-timestamp operations can return `-EAGAIN` if a delay stretches either bracket to 65,536 ticks or more (about 164 µs at 400 MHz).
+
+`PTP_SYS_OFFSET_PRECISE` returns the pair using the PHC mapping.
 If the PHC mapping changes during capture, the driver retries up to twice, then returns `-EAGAIN`.
-`PTP_SYS_OFFSET_PRECISE_CYCLES` returns the same pair with the counter in cycles, which no mapping change affects, so it never retries.
+`PTP_SYS_OFFSET_PRECISE_CYCLES` returns the same pair with the counter in cycles, so a mapping change requires no retry.
 One call takes about 0.4 ms, almost all of it spent on MDIO reads.
 
 When the counter runs on reference 0, the MCTC counter and the SoC system counter run from the same onboard 50 MHz oscillator, so their difference stays constant and successive cross-timestamps agree to a count or two.

@@ -81,19 +81,33 @@ static int mctc_hub_mdio_read(struct mctc_hub *hub, unsigned int reg)
 			 readl(hub->base + XGMAC_MDIO_DATA));
 }
 
-/* Read a 64-bit capture: four 16-bit registers, lowest bits first. */
+/* Agilex 5 HPS TRM 5.1.7.15, steps 5 and 6. Read the low word last. */
 static int mctc_hub_read64(struct mctc_hub *hub, unsigned int first, u64 *val)
 {
 	int i, ret;
 
 	*val = 0;
-	for (i = 0; i < 4; i++) {
+	for (i = 3; i >= 0; i--) {
 		ret = mctc_hub_mdio_read(hub, first + i);
 		if (ret < 0)
 			return ret;
 		*val |= (u64)ret << (16 * i);
 	}
 
+	return 0;
+}
+
+/*
+ * A previous snapshot predates the bracket. If a new snapshot becomes
+ * visible part way through the reads, the low 16 bits are already new.
+ * Only one value in a bracket shorter than 2^16 ticks can have those bits.
+ */
+static int mctc_hub_validate(u64 before, u64 value, u64 after)
+{
+	if (value < before || value > after)
+		return -EIO;
+	if (after - before >= BIT(16))
+		return -EAGAIN;
 	return 0;
 }
 
@@ -126,7 +140,11 @@ static int mctc_hub_capture(struct mctc_capture *op, struct mctc *mctc,
 		return -EIO;
 	sys0 = arch_timer_read_counter();
 
-	/* The rising edge of GPO0 triggers the capture. */
+	/*
+	 * GPO0 triggers both counters. AUXTSTRIG reports the MAC's own
+	 * snapshot FIFO, unused here. Allow time for sampling in the two
+	 * clock domains. MDIO publication can lag behind sampling.
+	 */
 	mctc_hub_gpo0(hub, true);
 	udelay(1);
 
@@ -148,18 +166,15 @@ static int mctc_hub_capture(struct mctc_capture *op, struct mctc *mctc,
 		return ret;
 	}
 
-	/*
-	 * Each capture must lie between readings of its own counter taken
-	 * before and after the trigger; otherwise the hub did not capture on
-	 * this trigger.
-	 */
-	if (sys_cap < sys0 || sys_cap > sys1 ||
-	    mctc_cap < mctc0 || mctc_cap > mctc1) {
+	ret = mctc_hub_validate(sys0, sys_cap, sys1);
+	if (!ret)
+		ret = mctc_hub_validate(mctc0, mctc_cap, mctc1);
+	if (ret == -EIO)
 		dev_err_ratelimited(hub->dev,
 				    "SMTG hub: capture outside its bracket: system counter %llu not in [%llu, %llu] or MCTC %llu not in [%llu, %llu]\n",
 				    sys_cap, sys0, sys1, mctc_cap, mctc0, mctc1);
-		return -EIO;
-	}
+	if (ret)
+		return ret;
 
 	pair->tick = mctc_cap;
 	pair->system = (struct system_counterval_t) {

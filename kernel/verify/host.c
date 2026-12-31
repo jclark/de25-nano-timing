@@ -19,7 +19,7 @@ static s64 active[32][128], staged[128];
 static unsigned command;
 static unsigned step, inject, ncleanup, irq, group, mapped, posted, reads, writes;
 static unsigned diagnostics, events, pops, arms, attempts, changes, mdio, fail_mdio;
-static unsigned mac_bytes;
+static unsigned mac_bytes, sys_delay, tick_delay;
 static unsigned stuck, refuse_now, idle_delay;
 static unsigned burst, interleave, stale, nohub, mac_enabled, wrong_div, reject_arm, nominal;
 static u64 tick, sys, captured, system_cap, trigger, target, width;
@@ -343,14 +343,24 @@ void writel(u32 v, void *p)
 			trigger++;
 			captured = tick;
 			system_cap = sys;
+			if (stale == 5) {
+				tick += 65536;
+				captured = tick;
+			}
 		} else if (off == 0x204) {
 			unsigned address = mac[0x200/4];
 			assert((address >> 16) == 21 && v == 0x5b0000);
 			unsigned n = (address & 31) - 12;
-			assert(n == mdio++ % 8);
+			static const unsigned order[] = { 15, 14, 13, 12, 19, 18, 17, 16 };
+			assert(mac[0x27c/4] & 65536);
+			assert((address & 31) == order[mdio++ % 8]);
 			u64 value = n < 4 ? system_cap : captured;
 			if (stale == 1 && n < 4) value = 0;
 			if (stale == 2 && n >= 4) value = U64_MAX;
+			/* A bank switches from the previous tick before its last read. */
+			if (stale == 3 && n < 4 && n != 0) value--;
+			if (stale == 4 && n >= 4 && n != 4) value--;
+			if (stale == 5 && n >= 4 && n != 4) value -= 65537;
 			v = (value >> (16*(n % 4))) & 65535;
 			if (mdio == fail_mdio) v = BIT(22);
 		}
@@ -458,6 +468,8 @@ u64 arch_timer_read_counter(void) { return ++sys; }
 void udelay(unsigned n)
 {
 	assert(n == 1 && !locked);
+	sys += sys_delay;
+	tick += tick_delay;
 	if (changes) {
 		changes--;
 		assert(!driver->info.adjtime(&driver->info, 10));
@@ -485,6 +497,7 @@ static void init(unsigned nch, unsigned depth, unsigned b, unsigned caps)
 	reset.asserted = 0;
 	step = inject = reads = writes = diagnostics = events = pops = arms = 0;
 	trigger = attempts = changes = mdio = fail_mdio = 0;
+	sys_delay = tick_delay = 0;
 	stuck = refuse_now = idle_delay = 0;
 	burst = interleave = stale = nohub = mac_enabled = wrong_div = reject_arm = nominal = 0;
 	clock = -1;
@@ -855,42 +868,71 @@ static void cycles(void)
 	assert(i->gettimex64(i, &ts, &sts) == -EIO && !reads);
 	unwind();
 }
-static void cross(void)
-{
 #ifdef CONFIG_ARM_ARCH_TIMER
+static void check_cross(bool cycles, int expected, unsigned count)
+{
+	struct ptp_clock_info *info = &driver->info;
+	struct system_device_crosststamp cts = { .clock_id = 2 };
+	nominal = cycles;
+	int ret = cycles ? info->getcrosscycles(info, &cts) : info->getcrosststamp(info, &cts);
+	assert(ret == expected && !locked);
+	assert(attempts == count && trigger == count);
+	assert(mdio == (fail_mdio ? fail_mdio : 8*count) && !(mac[0x27c/4] & 65536));
+}
+
+static void cross_cases(bool cycles)
+{
 	for (unsigned mode = 0; mode < 6; mode++) {
 		init(2, 4, 1, 0);
 		assert(!probe());
 		changes = mode <= 3 ? mode : 0;
 		stale = mode >= 4 ? mode-3 : 0;
-		nominal = 1;
-		struct system_device_crosststamp cts = { .clock_id = 2 };
-		int ret = driver->info.getcrosscycles(&driver->info, &cts);
-		assert(ret == (stale ? -EIO : 0));
-		assert(attempts == 1 && trigger == 1 && mdio == 8 && !(mac[0x27c/4] & 65536));
+		int expected = stale ? -EIO : !cycles && changes == 3 ? -EAGAIN : 0;
+		check_cross(cycles, expected, cycles ? 1 : min(changes+1, 3U));
 		unwind();
 	}
-	for (unsigned mode = 0; mode < 6; mode++) {
+	/* The normal timer and NOW reads each advance by one. */
+	for (unsigned bank = 0; bank < 2; bank++) {
+		for (unsigned span = 65535; span <= 65536; span++) {
+			init(2, 4, 1, 0);
+			assert(!probe());
+			if (bank) tick_delay = span - 1;
+			else sys_delay = span - 1;
+			check_cross(cycles, span == 65535 ? 0 : -EAGAIN, 1);
+			unwind();
+		}
 		init(2, 4, 1, 0);
 		assert(!probe());
-		changes = mode <= 3 ? mode : 0;
-		stale = mode >= 4 ? mode-3 : 0;
-		struct system_device_crosststamp cts = { .clock_id = 2 };
-		int ret = driver->info.getcrosststamp(&driver->info, &cts);
-		assert(ret == (stale ? -EIO : mode == 3 ? -EAGAIN : 0));
-		assert(attempts == (mode >= 4 ? 1 : min(mode+1, 3U)) && attempts == trigger);
-		assert(mdio == 8*trigger && !(mac[0x27c/4] & 65536));
+		stale = 3 + bank;
+		tick |= 65535;
+		sys |= 65535;
+		check_cross(cycles, -EIO, 1);
 		unwind();
 	}
+	/* With a long pause before the trigger, the previous high words
+	 * and the new low word can reconstruct the lower bound exactly.
+	 */
+	init(2, 4, 1, 0);
+	assert(!probe());
+	stale = 5;
+	tick = 0x100000010ULL;
+	check_cross(cycles, -EAGAIN, 1);
+	unwind();
 	for (unsigned n = 1; n <= 8; n++) {
 		init(1, 1, 1, 0);
 		assert(!probe());
 		fail_mdio = n;
-		struct system_device_crosststamp cts = {};
-		assert(driver->info.getcrosststamp(&driver->info, &cts) == -ETIMEDOUT);
-		assert(mdio == n && !(mac[0x27c/4] & 65536));
+		check_cross(cycles, -ETIMEDOUT, 1);
 		unwind();
 	}
+}
+#endif
+
+static void cross(void)
+{
+#ifdef CONFIG_ARM_ARCH_TIMER
+	cross_cases(false);
+	cross_cases(true);
 	init(1, 1, 1, 0);
 	mac_bytes--;
 	assert(probe() == -EINVAL);

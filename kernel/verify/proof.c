@@ -422,7 +422,8 @@ void mdio(void)
 	__CPROVER_assume(divider < 8 && (first == 12 || first == 16));
 	hub.mdio_cr = divider;
 	sleep_end = 20;
-	for (unsigned k = 0; k < 4; k++) {
+	for (unsigned n = 0; n < 4; n++) {
+		unsigned k = 3 - n;
 		rd(0x204, 0);
 		expect(0x200, (21U << 16) | (first+k), true);
 		expect(0x204, (divider << 19) | 0x430000, true);
@@ -431,6 +432,15 @@ void mdio(void)
 	}
 	assert(!mctc_hub_read64(&hub, first, &out));
 	assert(out == capture && pos == length);
+
+	u64 lo, hi, sample;
+	int rc = mctc_hub_validate(lo, out, hi);
+	assert(rc == (lo > out || out > hi ? -EIO :
+		      hi - lo > 65535 ? -EAGAIN : 0));
+	/* Even arbitrary high words cannot disguise a different sample. */
+	if (!rc && lo <= sample && sample - lo < 65536 &&
+	    (out & 65535) == (sample & 65535))
+		assert(out == sample);
 }
 #endif
 
@@ -549,18 +559,28 @@ void discovery(void)
 	}
 }
 
-static unsigned attempts, snapshots, conversions, race, failures;
+static unsigned attempts, snapshots, conversions, race;
+static int capture_rc[3];
 static u64 sample;
+
+static int capture_result(void)
+{
+	int rc;
+	__CPROVER_assume(rc == 0 || rc == -ETIMEDOUT || rc == -EAGAIN || rc == -EIO);
+	return rc;
+}
+
 static int capture(struct mctc_capture *op, struct mctc *m, struct mctc_pair *pair)
 {
 	assert(!locked && attempts < 3 && snapshots == attempts+1);
+	int rc = capture_rc[attempts];
 	unsigned bit = 1U << attempts++;
 	if (race & bit) {
 		m->generation++;
 		m->anchor_ns++;
 	}
-	if (failures & bit)
-		return -ETIMEDOUT;
+	if (rc)
+		return rc;
 	pair->tick = sample + attempts;
 	pair->system = (struct system_counterval_t){ .cycles = sample - attempts, .cs_id = CSID_ARM_ARCH_COUNTER };
 	return 0;
@@ -580,7 +600,7 @@ int get_device_system_crosststamp(int (*fn)(ktime_t *, struct system_counterval_
 }
 void cross(void)
 {
-	unsigned changes, timeouts;
+	unsigned changes;
 	u64 tick, generation;
 	struct mctc_capture backend = { .read = capture };
 	struct mctc m = { .base = base, .capture = &backend, .generation = generation,
@@ -589,13 +609,13 @@ void cross(void)
 	__CPROVER_assume(tick >= 3 && tick < KTIME_MAX - 6);
 	sample = tick;
 	race = changes;
-	failures = timeouts;
 	int rc = -EAGAIN;
 	unsigned n;
 	for (n = 1; n <= 3; n++) {
 		unsigned bit = 1U << (n-1);
-		if (timeouts & bit) {
-			rc = -ETIMEDOUT;
+		capture_rc[n-1] = capture_result();
+		if (capture_rc[n-1]) {
+			rc = capture_rc[n-1];
 			break;
 		}
 		rd(12, 1);
@@ -605,8 +625,9 @@ void cross(void)
 		}
 	}
 	int result = mctc_getcrosststamp(&m.info, &cts);
-	if (result == -EAGAIN) release(&m.lock); /* cleanup on return */
-	assert(!locked && pos == length && attempts == min(n, 3U));
+	/* Only retry exhaustion returns -EAGAIN inside the scoped guard. */
+	if (n > 3) release(&m.lock);
+	assert(!locked && pos == length && attempts == min(n, 3U) && snapshots == attempts);
 	assert(result == rc && conversions == !rc);
 	if (!rc) {
 		assert(cts.device == tick + n + (n-1));
@@ -618,7 +639,7 @@ void cross(void)
  * during it. A STATUS failure gives EIO. */
 void crosscycles(void)
 {
-	unsigned changes, timeouts;
+	unsigned changes;
 	u32 status;
 	u64 tick, generation, mult, anchor, ns, base_mult = PERIOD_400MHZ;
 	struct mctc_capture backend = { .read = capture };
@@ -630,17 +651,18 @@ void crosscycles(void)
 	u64 want = cycles_400mhz(tick + 1);
 	sample = tick;
 	race = changes;
-	failures = timeouts;
-	int rc = -ETIMEDOUT;
-	if (!(timeouts & 1)) {
+	capture_rc[0] = capture_result();
+	int rc = capture_rc[0];
+	if (!rc) {
 		rd(12, status);
 		rc = good(status) ? 0 : -EIO;
 		if (rc)
 			masks(false, 0, 0);
 	}
 	int result = mctc_getcrosscycles(&m.info, &cts);
-	if (result == -EIO) release(&m.lock); /* cleanup on return */
-	assert(!locked && pos == length && attempts == 1);
+	/* Only a STATUS failure returns -EIO inside the scoped guard. */
+	if (!capture_rc[0] && !good(status)) release(&m.lock);
+	assert(!locked && pos == length && attempts == 1 && snapshots == 1);
 	assert(result == rc && conversions == !rc);
 	if (!rc) {
 		assert(cts.device == want);

@@ -2,7 +2,7 @@ import TsSpec.Service
 
 /-! One hub mutex encloses the low-high-low GPIO sequence and both
 MDIO transfers. Each MCTC snapshot uses a separate spinlock acquisition.
-The hardware contract supplies one frozen pair per rising edge. -/
+One edge samples both counters. MDIO publication may lag independently. -/
 namespace TsSpec.Driver.Hub
 open Bus Timestamp
 
@@ -32,29 +32,80 @@ theorem request (reg : BitVec 5) (divider : BitVec 3) :
 abbrev Words := Nat → Option (BitVec 16)
 
 def read64 (w : Words) (base : Nat) : Option Ticks := do
-  let a ← w base
-  let b ← w (base+1)
-  let c ← w (base+2)
   let d ← w (base+3)
+  let c ← w (base+2)
+  let b ← w (base+1)
+  let a ← w base
   return d ++ c ++ b ++ a
 
-def Frozen (w : Words) (base : Nat) (tick : Ticks) :=
-  ∀ i, i < 4 → ∀ v, w (base+i) = some v → v = tick.extractLsb' (16*i) 16
+/-- Each bank switches once from an earlier snapshot to this sample.
+The last freshWords reads see the new value, possibly none or all.
+Only a mixed read with a narrow bracket needs a sampling bound. -/
+structure Publication (w : Words) (base : Nat) (lo sample hi : Ticks) where
+  old : Ticks
+  stale : old < lo
+  freshWords : Nat
+  prompt : 0 < freshWords → freshWords < 4 → hi.toNat - lo.toNat < 65536 →
+    lo.toNat ≤ sample.toNat ∧ sample.toNat < lo.toNat + 65536
+  words : ∀ i, i < 4 → ∀ v, w (base+i) = some v →
+    v = (if i < freshWords then sample else old).extractLsb' (16*i) 16
 
-theorem assembled {w base tick got} (f : Frozen w base tick) (h : read64 w base = some got) :
-    got = tick := by
+def accepted (lo x hi : Ticks) : Prop :=
+  lo ≤ x ∧ x ≤ hi ∧ hi.toNat - lo.toNat < 65536
+
+instance (lo x hi : Ticks) : Decidable (accepted lo x hi) := by
+  unfold accepted
+  infer_instance
+
+private theorem unique_low {lo x y hi : Ticks} (ok : accepted lo x hi)
+    (ys : lo.toNat ≤ y.toNat ∧ y.toNat < lo.toNat + 65536)
+    (low : x.extractLsb' 0 16 = y.extractLsb' 0 16) :
+    x = y := by
+  have rem := congrArg BitVec.toNat low
+  simp at rem
+  obtain ⟨l,r,width⟩ := ok
+  obtain ⟨l',r'⟩ := ys
+  change lo.toNat ≤ x.toNat at l
+  change x.toNat ≤ hi.toNat at r
+  apply BitVec.eq_of_toNat_eq
+  omega
+
+/-- Once the low word is fresh, the narrow bracket uniquely determines
+all upper bits even if the hardware returned old high words. -/
+theorem assembled {w base lo sample hi got} (p : Publication w base lo sample hi)
+    (h : read64 w base = some got) (ok : accepted lo got hi) : got = sample := by
   simp only [read64,bind,Option.bind_eq_some_iff, pure,Option.some.injEq] at h
-  obtain ⟨a,ha,b,hb,c,hc,d,hd,rfl⟩ := h
-  rw [f 0 (by decide) a ha, f 1 (by decide) b hb, f 2 (by decide) c hc, f 3 (by decide) d hd]
-  bv_decide
+  obtain ⟨d,hd,c,hc,b,hb,a,ha,rfl⟩ := h
+  by_cases complete : 4 ≤ p.freshWords
+  · rw [p.words 0 (by decide) a ha, p.words 1 (by decide) b hb,
+        p.words 2 (by decide) c hc, p.words 3 (by decide) d hd,
+        ite_eq_left (show 0 < p.freshWords by omega), ite_eq_left (show 1 < p.freshWords by omega),
+        ite_eq_left (show 2 < p.freshWords by omega), ite_eq_left (show 3 < p.freshWords by omega)]
+    bv_decide
+  by_cases fresh : 0 < p.freshWords
+  · have low : (d ++ c ++ b ++ a).extractLsb' 0 16 = sample.extractLsb' 0 16 := by
+      rw [p.words 0 (by decide) a ha, ite_eq_left fresh]
+      bv_decide
+    exact unique_low ok (p.prompt fresh (by omega) ok.2.2) low
+  · have same : d ++ c ++ b ++ a = p.old := by
+      rw [p.words 0 (by decide) a ha, p.words 1 (by decide) b hb,
+          p.words 2 (by decide) c hc, p.words 3 (by decide) d hd]
+      simp only [show p.freshWords = 0 by omega, Nat.not_lt_zero, ite_false]
+      bv_decide
+    have stale := p.stale
+    have bound := ok.1
+    rw [same] at bound
+    change lo.toNat ≤ p.old.toNat at bound
+    change p.old.toNat < lo.toNat at stale
+    omega
 
 structure Burst where
   before : Pair
   latch : Pair
   after : Pair
   data : Words
-  system : Frozen data 0x0c latch.system
-  device : Frozen data 0x10 latch.device
+  system : Publication data 0x0c before.system latch.system after.system
+  device : Publication data 0x10 before.device latch.device after.device
 
 abbrev between (a x b : Pair) :=
   a.system ≤ x.system ∧ x.system ≤ b.system ∧ a.device ≤ x.device ∧ x.device ≤ b.device
@@ -62,16 +113,20 @@ abbrev between (a x b : Pair) :=
 def capture (b : Burst) : Option Pair := do
   let sys ← read64 b.data 0x0c
   let dev ← read64 b.data 0x10
-  let x := Pair.mk sys dev
-  if decide (between b.before x b.after) then some x else none
+  if accepted b.before.system sys b.after.system ∧ accepted b.before.device dev b.after.device
+  then some ⟨sys,dev⟩ else none
 
 theorem captured {b x} (h : capture b = some x) :
     x = b.latch ∧ between b.before x b.after := by
   simp only [capture,bind,Option.bind_eq_some_iff] at h
   obtain ⟨sys,hs,dev,hd,h⟩ := h
-  rw [assembled b.system hs,assembled b.device hd] at h
-  split at h <;> simp_all
-  subst x; exact ⟨rfl,by assumption⟩
+  split at h
+  · rename_i ok
+    obtain ⟨rfl⟩ := Option.some.inj h
+    have es := assembled b.system hs ok.1
+    have ed := assembled b.device hd ok.2
+    exact ⟨by rw [es,ed], ok.1.1, ok.1.2.1, ok.2.1, ok.2.2.1⟩
+  · contradiction
 
 structure Attempt where
   start : PHC
