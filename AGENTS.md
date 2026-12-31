@@ -8,6 +8,9 @@ must approve (anything that writes the flash, shutting down or restarting the bo
 
 ## Changing the repository
 
+- For changes that depend on the Agilex 5 HPS, consult the
+  [HPS assumptions](hps-assumptions.md). Keep them and their references
+  to the technical reference manual up to date as dependencies change.
 - For new hardware behaviour, implement the Lean model and its properties
   first. Derive the SystemVerilog from that design, then check the RTL
   against the model. Keep sampler-specific details behind the sampler interface.
