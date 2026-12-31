@@ -288,7 +288,8 @@ module tb_ts #(parameter int PHASES = 12);
     // Put a known, unequal number of edges in each interval between
     // successive sampling clocks. An edge after the last phase belongs to
     // the final bin even though its first high sample is phase 0 of the next period.
-    localparam logic [7:0] A_CAL = 8'h98, A_BIN = 8'h9c, A_COUNT = 8'ha0;
+    localparam logic [7:0] A_CHSEL = 8'h8c, A_CAL = 8'h98, A_BIN = 8'h9c, A_COUNT = 8'ha0,
+        A_CAL_LO = 8'ha4, A_CAL_HI = 8'ha8;
     task automatic burst(int ch, int n);
         logic [31:0] d;
         int want;
@@ -344,6 +345,68 @@ module tb_ts #(parameter int PHASES = 12);
         wr(A_CAL, 2048 + ch);
         rd(A_CAL, d); if (d != 1024 + ch) fail("default command");
         $display("calibration: channel %0d, %0d rising edges", ch, PHASES*(PHASES+1)/2*n);
+    endtask
+
+    // Choose Q16 fractions a quarter and three quarters into each bin.
+    // At 400 MHz, one Q16 step is 2.5 * 2^16 units of Q32 ns.
+    function automatic logic [15:0] test_fraction(int ch, int k);
+        return 16'((k * 65536 + (ch == 4 ? 16384 : 49152)) / PHASES);
+    endfunction
+    function automatic logic [63:0] test_center(int ch, int k);
+        return 64'd163840 * test_fraction(ch, k);
+    endfunction
+
+    // Channels 4 and 20 differ only in address bit 4. Make these the first
+    // replacements on both so they use the same bank. A truncated address
+    // would then let the second table overwrite the first.
+    task automatic calibration_tables();
+        logic [31:0] d, lo, hi;
+        logic [63:0] center;
+        for (int ch = 4; ch <= 20; ch += 16) begin
+            wr(A_CHSEL, ch);
+            for (int k = 0; k < PHASES; k++) begin
+                center = test_center(ch, k);
+                wr(A_BIN, k);
+                wr(A_CAL_LO, center[31:0]);
+                wr(A_CAL_HI, center[63:32]);
+            end
+            wr(A_CAL, 32'h1000 | ch);
+            repeat (100 * PHASES) begin
+                rd(A_CAL, d);
+                if (!d[9]) break;
+            end
+            if (d != 32'h400 + ch) fail($sformatf("ch%0d REPLACE: CAL %h", ch, d));
+        end
+        for (int ch = 4; ch <= 20; ch += 16) begin
+            wr(A_CHSEL, ch);
+            for (int k = 0; k < PHASES; k++) begin
+                wr(A_BIN, k);
+                rd(A_CAL_LO, lo); rd(A_CAL_HI, hi);
+                if ({hi, lo} != test_center(ch, k))
+                    fail($sformatf("ch%0d bin %0d: center %h expected %h", ch, k, {hi, lo}, test_center(ch, k)));
+            end
+        end
+        wr(A_ENABLE, (1 << 4) | (1 << 20));
+        repeat (12) @(posedge clk_s);
+        for (int k = 0; k < PHASES; k++) begin
+            for (int ch = 4; ch <= 20; ch += 16) begin
+                @(posedge clk_f);
+                #((2*k+1)*TF2/PHASES);
+                tin[ch] = 1; #100_000;
+                tin[ch] = 0;
+                rd(A_EVT, d);
+                if (d != {8'h80, 8'(ch), test_fraction(ch, k)})
+                    fail($sformatf("ch%0d bin %0d: EVT %h expected fraction %h", ch, k, d, test_fraction(ch, k)));
+            end
+        end
+        wr(A_ENABLE, 0);
+        repeat (20) @(posedge clk_s);
+        rd(A_EVT, d); if (d != 0) fail("extra event after calibrated edges");
+        for (int ch = 4; ch <= 20; ch += 16) begin
+            wr(A_CAL, 32'h800 | ch);
+            rd(A_CAL, d); if (d != 32'h400 + ch) fail($sformatf("ch%0d DEFAULT: CAL %h", ch, d));
+        end
+        $display("calibration: checked readback and EVT fractions in all %0d bins on channels 4 and 20", PHASES);
     endtask
 
     // Fill with channel 20, leaving the cursor at 0. Then keep every
@@ -444,7 +507,7 @@ module tb_ts #(parameter int PHASES = 12);
         rd(8'h84, d); if (d != ALL) fail("IDLE");
         rd(8'h88, d); if (d != 0) fail("UNCERTAIN");
         for (int i = 0; i < 32; i++) begin
-            wr(8'h8c, i);
+            wr(A_CHSEL, i);
             rd(8'h90, d); if (d != (i < NCH ? 32'h10000 + PHASES : 0)) fail("CHINFO");
         end
         wr(8'h9c, 65535);
@@ -462,6 +525,7 @@ module tb_ts #(parameter int PHASES = 12);
         rd(A_CAL, d); if (d != 32'h0) fail("invalid CAL start");
         congestion();
         back_to_back();
+        calibration_tables();
         burst(8, 200);
         burst(20, 125);
         // ENABLE by bytes: byte 1 only, then the rest.

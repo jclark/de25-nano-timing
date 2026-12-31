@@ -212,6 +212,7 @@ fpga/sim/run-ts.sh
 This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each tick, bin and edge direction, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
 A burst of 2048 transitions one tick apart exercises multiple missed edges per system clock, byte wrap and a pending record held behind a full queue.
 The congestion test keeps all 21 channels competing for one free slot at a time and checks two complete rounds through the registers.
+With different calibration tables active on channels 4 and 20, the bench checks the readback and the EVT fraction for every bin on both channels.
 The bin calibration test supplies edges in known, unequal proportions in all twelve bins, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
 The bench drives simulated edges directly on `cal_in` and checks `cal_run`. The routed ring needs a board to measure its frequency and phase distribution.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
