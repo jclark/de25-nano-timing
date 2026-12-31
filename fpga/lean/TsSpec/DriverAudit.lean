@@ -1,3 +1,4 @@
+import TsSpec.Micro.Late
 import TsSpec.Micro.Readback
 import TsSpec.Micro.Divide
 import TsSpec.CalPort
@@ -19,7 +20,9 @@ run_cmd do
     ``TsSpec.Micro.Divide.quotient,
     ``TsSpec.CalPort.decimal_exact, ``TsSpec.CalPort.exact_readback, ``TsSpec.CalPort.atomic, ``TsSpec.CalPort.independent,
     ``Manual.publish, ``TsSpec.CalPort.rejected, ``TsSpec.CalPort.refused_values, ``TsSpec.CalPort.automatic, ``TsSpec.CalPort.public_event,
-    ``TsSpec.Micro.Public.eventWord_eq, ``TsSpec.Micro.Public.eventWord_rows, ``Probe.setup, ``Calibrated.nominal,
+    ``TsSpec.Micro.Public.eventWord_eq, ``Probe.setup, ``Calibrated.nominal,
+    ``Late.timeout, ``Late.Returned.wait, ``Late.Returned.blocked, ``Late.command, ``Late.Completion.result,
+    ``Late.Completion.readback, ``Late.Completion.retry, ``TsSpec.Micro.Public.eventWord_rows,
     ``Record.observed, ``Record.convert, ``Delivery.Reported.public_event,
     ``Delivery.capture_to_notification, ``Delivery.board_delivery, ``Examples.Delivery.edge,
     ``Startup.restored, ``Startup.busy_refuses, ``Startup.Attempt.continues, ``Startup.Attempts.sound,
@@ -27,7 +30,7 @@ run_cmd do
     ``Enable.authorized, ``Enable.success_masks, ``Enable.other, ``Enable.errors,
     ``History.publish, ``History.boundary, ``Halt.off, ``Lock.Execution.visible, ``Lock.Execution.published,
     ``Memory.missing_readback, ``Memory.Load.after_store, ``Memory.after_readback,
-    ``Examples.two_cpus, ``Examples.interleaved, ``Examples.readout, ``Examples.lost_enable,
+    ``Examples.late_readback, ``Examples.two_cpus, ``Examples.interleaved, ``Examples.readout, ``Examples.lost_enable,
     ``Hub.three_attempts, ``Output.Program.landed, ``interrupt, ``gettime_ok,
     ``getcycles_ok, ``readNow_invalid, ``getcycles_gettime, ``Session.cycles, ``cycles_mono, ``cycles_fit,
     ``Hub.crossCycles_valid, ``Hub.crossCycles_changed]
@@ -35,3 +38,12 @@ run_cmd do
     for ax in ← collectAxioms decl do
       unless [`propext, `Classical.choice, `Quot.sound].contains ax do
         throwError "{decl} depends on {ax}"
+  -- The clocked proofs use native bit-vector certificates. Connecting
+  -- them to the session must introduce no additional axioms.
+  let mut clocked := #[`propext, `Classical.choice, `Quot.sound]
+  for decl in [``TsSpec.Micro.Public.transaction, ``TsSpec.Micro.Public.counts,
+      ``TsSpec.Micro.Public.read] do
+    clocked := clocked ++ (← collectAxioms decl)
+  for ax in ← collectAxioms ``TsSpec.Micro.Public.late do
+    unless clocked.contains ax do
+      throwError "Public.late introduces {ax}"

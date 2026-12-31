@@ -99,6 +99,31 @@ def canLeave (b : Boundary) (x : Life) :=
   (b.job ≠ none → 0 < x.users .bins) ∧
   (b.life.stage = .clock → Stage.clock.level ≤ x.stage.level)
 
+/-- A START completes after its owner has returned. Only the logical
+bank changes. The FPGA never writes a protected driver field. -/
+structure Publication (d : Device) (period : Nat) (b : Boundary) (t : State)
+    (k : Nat) (xs : List Nat) : Prop where
+  gap : During d b.hw t
+  clean : t.resetSeen = false
+  busy : b.hw.cal.busy
+  channel : b.hw.cal.channel = k
+  bound : k < d.channels
+  free : (b.ram.reserved ||| b.ram.enabled).getLsbD k = false
+  idle : t.cal.busy = false
+  done : t.cal.done
+  fits : (histogram t.cal (d.bins k)).sum < 524288
+  row : Setup.binCenters period (histogram t.cal (d.bins k)) = some xs
+
+theorem Publication.valid {k xs t} (x : Publication d period b t k xs) (pos : 0 < period) :
+    TableOK d k period xs := by
+  have eq : pollCal t d k period false = .finish .success (some xs) := by
+    simp only [pollCal,Setup.finished,(cal_flags ..).1,(cal_flags ..).2.1,(cal_flags ..).2.2,
+      x.idle,x.done,x.gap.stable.channel x.clean,x.channel,x.fits,x.row]
+    simp
+  have ok := poll_ok (s := t) (d := d) (k := k) pos false
+  rw [eq] at ok
+  exact ok.2
+
 inductive Session (d : Device) (period : Nat) (p : PHC) : Boundary → Prop where
   | probe {s t : State} (clear : Probe.Clear d s t) (tables : Nat → List Nat)
       (init : Tables d period (Probe.initial tables)) :
@@ -119,6 +144,10 @@ inductive Session (d : Device) (period : Nat) (p : PHC) : Boundary → Prop wher
   | outside {b : Boundary} {t j} (prev : Session d period p b)
       (op : Lock.Outside d period b.hw b.job t j) :
       Session d period p {b with hw := t,job := j}
+  | publish {b : Boundary} {t k xs} (prev : Session d period p b)
+      (released : b.job = none) (pos : 0 < period) (op : Publication d period b t k xs) :
+      Session d period p {b with hw := t, ram := {b.ram with
+        tables := fun j => if j = k then xs else b.ram.tables j}}
   | halt {b : Boundary} {t} (prev : Session d period p b)
       (live : Stage.mapped.level ≤ b.life.stage.level) (stopped : b.life.users .work = 0)
       (stop : Halt d b.ram b.hw t) :
@@ -157,6 +186,9 @@ theorem Session.invariant (x : Session d period p b) : Invariant d period p b :=
     refine ⟨.next ih.history (op.step _),ih.clock,ih.resources,ih.gate,?_⟩
     intro busy
     exact ih.sleeping (op.job busy)
+  | publish _ _ pos op ih =>
+    exact ⟨(ih.history.next (.hardware op.gap)).next
+      (.manual op.bound (op.valid pos) op.free),ih.clock,ih.resources,ih.gate,ih.sleeping⟩
   | halt _ _ stopped stop ih =>
     exact ⟨.next ih.history (.shutdown stop),.service ih.clock _,
       .next ih.resources (.shutdown stopped),by simp [Shared.quiet,ready],ih.sleeping⟩
@@ -192,7 +224,7 @@ theorem Session.offline (x : Session d period p b)
     have same := (op.project prev.invariant.history prev.invariant.clock).2.2.1
     rw [same] at low
     exact ((Nat.not_le_of_lt low) (prev.invariant.resources.live _ entered).2.1).elim
-  | enableIRQ _ _ _ _ ih | outside _ _ ih => exact ih low
+  | enableIRQ _ _ _ _ ih | outside _ _ ih | publish _ _ _ _ ih => exact ih low
   | unregister | halt => rfl
 
 theorem Session.removed (x : Session d period p b) (pos : 0 < period)

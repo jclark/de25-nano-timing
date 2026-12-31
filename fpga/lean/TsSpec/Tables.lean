@@ -67,6 +67,7 @@ theorem Session.tables (h : Session d period p b) (pos : 0 < period) : Tables d 
   induction h with
   | probe _ _ init => exact init
   | callback prev _ op ih => exact op.tables prev.invariant.history pos ih
+  | publish _ _ _ op ih => exact ih.write _ (op.valid pos)
   | enableIRQ _ _ _ _ ih | linux _ _ _ _ ih | unregister _ _ _ _ _ ih | outside _ _ ih | halt _ _ _ _ ih => exact ih
 
 theorem equal_valid (bins : Nat) (wide : bins < period) :

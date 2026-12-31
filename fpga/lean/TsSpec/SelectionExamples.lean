@@ -1,4 +1,4 @@
-import TsSpec.Session
+import TsSpec.Late
 
 /-! Witnesses on one channel. The actual bus masks the write while a
 timed-out calibration is still running. All acceptance gaps can be empty. -/
@@ -106,10 +106,11 @@ theorem completion : During dev busy completed := by
 def running := use (use {stage := .sysfs} .bins 1) .ptp 1
 def live (p : PHC) : Boundary := ⟨initial,cold,none,p,running⟩
 
-theorem published (p : PHC) : Session dev 100 p (live p) := by
+theorem published_at (p : PHC) (period : Nat) (wide : 25 < period) :
+    Session dev period p (live p) := by
   have clear : Probe.Clear dev initial initial := ⟨_,.stop _,⟨rfl,rfl⟩,by decide,.stop _,rfl⟩
-  have x := Session.probe (period := 100) (p := p) clear (fun _ => [25])
-    (by intro k _; simp [Probe.initial,TableOK,dev])
+  have x := Session.probe (period := period) (p := p) clear (fun _ => [25])
+    (by intro k _; simp [Probe.initial,TableOK,dev,wide])
   have a := Session.linux x (.acquire .clock rfl rfl rfl) rfl (by simp [canLeave,boot,mapped,Stage.level])
   have b := Session.linux a (.acquire .line rfl rfl rfl) rfl (by simp [canLeave,Boundary.clock,boot,Stage.level])
   have c := Session.linux b (.acquire .ready rfl rfl rfl) rfl (by simp [canLeave,Boundary.clock,boot,Stage.level])
@@ -120,11 +121,15 @@ theorem published (p : PHC) : Session dev 100 p (live p) := by
   exact Session.linux f (.enter .ptp (by simp [admitted,Live,Boundary.clock,boot,Client.source,Stage.level,use]))
     rfl (by simp [canLeave,Boundary.clock,boot,Stage.level,use])
 
+theorem published (p : PHC) : Session dev 100 p (live p) := published_at p 100 (by decide)
+
+def calibrated := commit (cold.hold 0) 0 (some [50])
+
 /-- A sysfs caller sleeps while PTP tries the same channel. It fails
 both during the reservation and after the timeout. Completion then
 allows a fresh enable. All these prefixes share one execution. -/
 theorem interleaved (p : PHC) :
-    Session dev 100 p ⟨result completed,armed,none,p,running⟩ := by
+    Session dev 100 p ⟨result completed,{armed with tables := calibrated.tables},none,p,running⟩ := by
   have a := Session.callback (published p) (c := .bins) Nat.zero_lt_one (.beginCal timeout.1)
   have race : Enable dev (cold.hold 0) 0 request busy busy (cold.hold 0) .busy :=
     .noWrite (.stop _) rfl (by simp)
@@ -135,10 +140,50 @@ theorem interleaved (p : PHC) :
   have e := Session.callback c (c := .bins) Nat.zero_lt_one
     (.finish (k := 0) (r := .timeout) (cs := none) rfl timeout.2.2)
   have f := Session.callback e (c := .ptp) Nat.zero_lt_one (.extts (by decide) retry.1)
-  have g := Session.outside f (.gap completion)
-  exact Session.callback g (c := .ptp) Nat.zero_lt_one (.extts (by decide) retry.2.1)
+  have g : Session dev 100 p ⟨completed,calibrated,none,p,running⟩ :=
+    f.publish rfl (by decide) (k := 0) (xs := [50])
+      ⟨completion,rfl,rfl,rfl,by decide,by simp [cold],rfl,rfl,by decide,rfl⟩
+  have op : Enable dev calibrated 0 request completed (result completed)
+      {armed with tables := calibrated.tables} .install :=
+    .success (.stop _) rfl (install completed rfl rfl rfl rfl calibrated.tables)
+  exact Session.callback g (c := .ptp) Nat.zero_lt_one (.extts (by decide) op)
 
-def calibrated := commit (cold.hold 0) 0 (some [50])
+def failed := ({finish with counts := none} : Background).advance false busy
+
+theorem failed_completion : During dev busy failed := by
+  let fail := {finish with counts := none}
+  have ok : fail.Legal dev busy (fun _ => {}) := by
+    constructor <;> try decide
+    all_goals simp [fail,finish,Source.Sound,busy,initial,dev,write,controls,update]
+  exact .next fail _ ok (.stop _)
+
+/-- The same timeout at 100 MHz can lead to either a new 5 ns centre
+or the original 25 Q32 units. While BUSY, neither can be read. -/
+theorem late_readback :
+    let p := Probe.phc dev.freq 0 0
+    let b := Late.returned (live p) busy (cold.hold 0)
+    ∃ s, Late.Returned dev s 0 b ∧ Late.showCenter dev b 0 0 = none ∧
+      Late.Completion dev s 0 b completed (some [4096]) true ∧
+      Late.Completion dev s 0 b failed none true ∧
+      Late.showCenter dev (Late.settled dev s 0 b completed (some [4096]) true) 0 0 =
+        some 21474836480 ∧
+      Late.showCenter dev (Late.settled dev s 0 b failed none true) 0 0 = some 25 := by
+  let p := Probe.phc dev.freq 0 0
+  let b := Late.returned (live p) busy (cold.hold 0)
+  have h : Calibrated dev (live p) := ⟨0,0,published_at p _ (by decide)⟩
+  obtain ⟨_,_,_,_,s,_,owner⟩ := Late.timeout h Nat.zero_lt_one timeout.1
+    (.stop _) rfl (.stop _) rfl rfl rfl rfl
+  have success : Late.Completion dev s 0 b completed (some [4096]) true :=
+    ⟨owner,completion,rfl,rfl,by rw [(Late.command owner.accepted ..).2.2.1]; rfl,fun _ => rfl⟩
+  have fail : Late.Completion dev s 0 b failed none true :=
+    ⟨owner,failed_completion,rfl,rfl,by rw [(Late.command owner.accepted ..).2.2.1]; rfl,
+      fun no => by contradiction⟩
+  obtain ⟨skip,w,yes,high⟩ := success.readback 0 0 (by decide) (by decide)
+  obtain ⟨_,v,no,low⟩ := fail.readback 0 0 (by decide) (by decide)
+  refine ⟨s,owner,skip,success,fail,yes.trans ?_,no.trans ?_⟩
+  · rw [show Late.choice dev 0 (some [4096]) true = some [21474836480] by decide] at high
+    exact congrArg some (BitVec.eq_of_toNat_eq (Option.some.inj high.symm))
+  · exact congrArg some (BitVec.eq_of_toNat_eq (Option.some.inj low.symm))
 
 /-- An enable after hardware publication still sees the reservation
 until software finishes its status check. -/

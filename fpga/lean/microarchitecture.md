@@ -327,6 +327,15 @@ and the histogram frozen by the raw engine. The result covers DONE,
 channel, cleared staging masks and both active rows. [Public.counts](TsSpec/Micro/Interface.lean)
 checks the visible counts. A failed command leaves both rows intact.
 
+[`Public.late`](TsSpec/Micro/Late.lean) splits the busy interval at a
+driver timeout. Given agreement on the two rows at START, it derives
+agreement at timeout, on the last busy edge and on return to idle.
+The transaction and visible count proofs supply the command outcome
+and four frozen counts for the [driver trace](driver.md#late-completion).
+An accepted EVT on the last busy edge reads the old row. An EVT on
+the next edge reads the resulting row. Each read uses the public
+invariant and the FIFO of its own pre-edge state.
+
 [Engine.Work](TsSpec/Micro/Sequence.lean) tracks the prefix sum, both
 uses of the divider and the validated entries in the private bank.
 It allows arbitrary intervening accesses. Each busy system edge either

@@ -5,7 +5,9 @@ model and proofs independently of a C compiler, kernel tree or board.
 [DriverAudit](TsSpec/DriverAudit.lean) also checks the dependencies of
 the main results. It permits only `propext`, `Classical.choice` and
 `Quot.sound`. Other bit-vector results in the project can depend on
-Lean's native certificate checker.
+Lean's native certificate checker. A separate audit checks that the
+clocked late completion proof adds no axioms to those of the existing
+transaction, count and read proofs.
 
 The model describes the algorithm at the level of shared memory,
 register accesses and callbacks. Its observable results include return
@@ -138,6 +140,8 @@ and signed residual.
 `Shared.tables` represents the pre-edge active FPGA banks at the pop.
 [`Public.read_evt`](TsSpec/Micro/Readback.lean) relates the registered
 EVT word to that view given agreement on the banks.
+[Late completion](#late-completion) derives this agreement across an
+automatic calibration that outlives its owner.
 The [C checks](../../kernel/verify/README.md) exercise both kernel layouts.
 
 The guarantee starts at a selected hit with a free slot and ordered
@@ -159,13 +163,55 @@ The centre is 3.75 ns plus 25 units of 2⁻³² ns. EVT reads
 at 134 ns. The fractional layout preserves the −0.25 ns residual
 (−2³⁰ Q32 units). The whole-nanosecond layout returns zero residual.
 
+## Late completion
+
+[`Late.timeout`](TsSpec/Late.lean) starts with the posted START and
+CAL readback in an admitted sysfs call. It locates the accepted write,
+follows the expired BUSY poll and allows a further delay before the
+healthy final STATUS check. If BUSY persists, the caller returns timeout
+and releases its reservation. `Returned.wait` allows further background
+steps. `Returned.blocked` proves that an otherwise eligible enable still
+returns BUSY on that channel and the device ignores new START writes.
+The readback guard applies to every channel.
+
+`Late.Completion` relates the first reset-free return to idle to the
+command at acceptance. Its inputs include hardware availability and
+the measured histogram. DONE and the successful counts must match that
+command. `Completion.result` proves that the resulting session uses
+the computed centres on success and keeps every old row on failure.
+The other channels and signed skews survive either outcome. The
+`Session.publish` transition updates only the logical FPGA view.
+No driver field holds a copy of the centres.
+
+`Completion.readback` reconstructs any indexed centre from both words
+while the calibration mutex excludes a new command. The index and
+channel are supplied directly. Formatting and final STATUS are separate.
+`Completion.retry` carries the bank through an enable and into the public
+report proof. A changed candidate excludes a stale row even on retry.
+
+[`Public.late`](TsSpec/Micro/Late.lean) uses the two-channel, four-bin
+clocked model. It needs agreement on the initial banks at START, a busy
+prefix through timeout, and matching CAL observations at completion.
+It derives the histogram, DONE outcome, both final banks and the EVT
+word on either side of publication. The bus and clocked traces share
+the command and CAL observations. Their other registers and the timing
+of Linux calls are independent.
+
+The general `Session.outside` gap can omit a bank change. Use the
+`Late.Completion` trace and its fixed endpoint `Late.settled` to reason
+about which bank is active. The driver trace allows autonomous steps
+between the call, poll, release and completion. It covers a healthy
+timeout with the engine still busy on return, before a new command
+or reset. It does not compose arbitrary intervening callbacks, a
+completion inside a callback, or a timeout on DEFAULT or REPLACE.
+
 ## Contracts and proof boundaries
 
 | Operation | Lean result | Boundary |
 |---|---|---|
 | Discovery, reference and initialization | [Discovery](TsSpec/Discovery.lean) checks header, dimensions, names and automatic calibration flags. [Tables](TsSpec/Tables.lean) derives initial centres from frequency and bin counts. [Setup](TsSpec/Setup.lean) proves switch outcomes and divider readback. [Startup](TsSpec/Startup.lean) proves that restoring all defaults before the first calibration gives every channel a valid array, and that a timeout, busy engine or bad histogram does not stop the probe. | Discovery and clock setup precede the session. At CLEAR acceptance both masks must be off and the CAL channel must fit five bits. A healthy readback starts the session. |
 | Enable and disable | [Selection](TsSpec/Selection.lean) derives permission from the observed CAL through background steps, the idle poll and NOW. [Results](TsSpec/Results.lean) proves authorization even on a cache hit, the requested hardware bits on success, preservation of other channels and error effects. | Linux supplies a valid channel. The legacy default is rising. STATUS and CAL can observe different states. IDLE timeout leaves the channel off. |
-| Calibration and manual tables | [Reservation](TsSpec/Reservation.lean), [Interleave](TsSpec/Interleave.lean) and [Histogram](TsSpec/Histogram.lean) prove exclusion and preservation across sleeping operations. `History.publish` connects a changed table to that channel's complete histogram and final health check. `Session.tables` and `Tables.read` bound every lookup. | One command owner. `Manual.publish` projects a successful DEFAULT or REPLACE to its bank change. The logical view models successful service boundaries. A timeout or loss of device access can leave the hardware outcome unknown. `CalPort.decimal_exact` proves the decimal round trip. Host tests check the parser. |
+| Calibration and manual tables | [Reservation](TsSpec/Reservation.lean), [Interleave](TsSpec/Interleave.lean) and [Histogram](TsSpec/Histogram.lean) prove exclusion and preservation across sleeping operations. `History.publish` connects a changed table to that channel's complete histogram and final health check. `Session.tables` and `Tables.read` bound every lookup. | One command owner. `Manual.publish` projects a successful DEFAULT or REPLACE to its bank change. The [late completion proof](#late-completion) covers a timed-out START after software releases its reservation. `CalPort.decimal_exact` proves the decimal round trip. Host tests check the parser. |
 | IRQ and missed counts | [Service](TsSpec/Service.lean) proves the drain bound, origin of delivered records and timestamp representation. [Interleave](TsSpec/Interleave.lean) updates selected baseline bytes. [Missed](TsSpec/Missed.lean) relates modulo counts to actual losses. | FIFO contents must satisfy the advertised dimensions. Drain models suppression after faults and permits discarded conversions. Exact missed counts need reliable transfer and fewer than 256 increments. Linux event queue delivery is external. |
 | PHC reads and changes | `gettime_ok` checks the tag, delay and time of a successful snapshot. [Adjust](TsSpec/Adjust.lean) proves shifts, rate continuity, settime and mapping stability across service. | Arithmetic uses mathematical Q32 values. Supply valid adjustment inputs, representable times, a positive nominal period and an epoch without tick wrap. |
 | Cycles | [Cycles](TsSpec/Cycles.lean) defines cycles as the tick at the nominal period, truncated to whole nanoseconds. `Session.cycles` proves that no adjustment from probe onwards changes them. `getcycles_ok` checks the tag, delay and value of a successful snapshot and `readNow_invalid` the error, for both reads, once the clock is invalid. `getcycles_gettime` gives the constant offset from the clock's time at the nominal rate. `cycles_fit` proves that, since the counter starts at zero, cycles fit in an s64 for 2^63 ns from configuration. `Hub.crossCycles_valid` and `Hub.crossCycles_changed` prove that one capture suffices without a generation test. | As for PHC reads and the cross-timestamp. The design has run for less than 2^63 ns, about 292 years. Linux's handling of a failed read under a virtual clock is external. |
@@ -189,6 +235,9 @@ poll on one CPU while a second holds the spinlock and attempts an
 enable. `lost_enable` omits the
 hardware BUSY test. The write is flushed and still has no effect. The
 cache then prevents the retry from repairing the hardware state.
-`interleaved` follows the guarded operation through timeout and retry.
+`interleaved` follows the guarded operation through timeout, publication
+and retry. `late_readback` takes the same timeout at 100 MHz through two
+possible completions. With 4096 edges in the single bin, the centre is
+5 ns. A failed burst preserves the original 25 units of 2⁻³² ns.
 `readout` exercises the opposite order, with an enable after BUSY has
 cleared and before software releases the channel.
