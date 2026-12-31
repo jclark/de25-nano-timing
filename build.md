@@ -96,6 +96,7 @@ The `.deb` package is created only if no check fails:
 | `ring` | Synthesis reports any combinational loop other than the 63 cells of the calibration oscillator, or fails to retain that loop |
 | `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
 | `gray` | Missing or failing post-fit 2.4 ns skew check across the 21 four-bit missed counters |
+| `fifo` | A request or event data path is missing, or the held timestamp, bin or edge direction has no positive setup margin at the earliest FIFO write |
 | `notice`, `clock_result` | Missing or failing 5 ns skew check for pulse start relative to arm acknowledgement, or clock selection and failure relative to done |
 | `synchronizers` | A first stage is missing or duplicated, has no positive interstage slack, or lacks a worst-case MTBF estimate above a billion years at the Quartus default rates |
 | `spread` | (Warning only) A channel's sampling instants deviate from their nominal positions by a range of more than 350 ps at some timing corner |
@@ -104,7 +105,8 @@ The `.deb` package is created only if no check fails:
 You can run it by itself on an existing build tree. For the crossing checks, run
 `window6.sh` first and pass its output to `check.py --window6`. Keep the matching
 `rptw6/` directory with the design. The JSON includes the first-stage slack
-of every expected synchronizer at every corner. See the
+of every expected synchronizer and the FIFO margin with its limiting paths
+at every corner. See the
 [clock crossing assumptions](fpga/lean/microarchitecture.md#clock-crossings).
 
 Results go in `fpga/out/`:

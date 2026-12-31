@@ -266,6 +266,30 @@ other delays. These checks measure relative arrival times. The assumption
 that a stable input cannot defer twice also depends on metastability
 resolving before the second stage samples it.
 
+For each accepted hit, [capture](../src/ts_capture.sv) launches the tick,
+bin and edge direction together with the request toggle. If system edge
+one sees the request at `req_m1`, edge two copies it to `req_s`. The
+[FIFO](../src/ts_fifo.sv) can first write the data on edge three, 20 ns
+after edge one. A stall only increases this interval. The handshake
+holds the source registers until the acknowledgement returns.
+
+The clocks have no fixed phase relationship. The post-fit check asks
+Quartus for the routed paths excluded from ordinary timing analysis.
+At each corner it takes the worst setup slack S across all 69 bits of
+each of the 21 channels, through the input selector to both the FIFO
+RAM and its bypass registers. Subtracting the reported 2.5 ns setup
+relationship removes the assumed spacing of the clock edges. The worst
+hold slack H from `req_f` to `req_m1`, reported for coincident edges,
+bounds how early edge one can see the new request. An earlier edge
+would still capture the old value. A negative H allows the first
+observation to precede the nominal launch edge.
+
+The required margin is `20 ns + H + S − 2.5 ns − 0.002 ns > 0`.
+Both slacks include clock routing, uncertainty and the receiving
+register's timing requirement. Taking their minima independently
+allows the earliest request and latest data to come from different
+channels. The last term allows 1 ps per reported slack for rounding.
+
 Quartus excludes automatically identified chains from its design MTBF.
 The script marks the first stages for analysis in memory and discards
 these assignments on close. [check.py](../check.py) checks every expected

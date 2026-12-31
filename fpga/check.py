@@ -23,6 +23,7 @@ check failed. What is checked:
   regions    the samplers' placement regions in assignments.qsf are the fitter's, and (with
              --window6) every sampler is inside its region
   gray       (with --window6) missed-count crossing meets the skew bound at each corner
+  fifo       (with --window6) every held event bit arrives before the earliest FIFO write
   notice, clock_result (with --window6) periodic and reference result skew
   synchronizers (with --window6) first-stage slack and per-chain MTBF estimates
   spread     (with --window6) the sampling instants of each channel within SPREAD_WARN ps
@@ -181,6 +182,48 @@ def settling(report):
         raise ValueError('missing synchronizer ' + min(expected - slack.keys()))
     return slack
 
+def fifo_margin(text):
+    """Minimum time left at the first possible FIFO write, in ns."""
+    capture = 'u_ts|u_raw|u_capture|'
+    fifo = 'u_ts|u_raw|u_fifo|fifo_mem'
+    width = 64 + (PHASES - 1).bit_length()
+    bits = {f'ts_f[{ch}][{i}]' for ch in range(21) for i in range(width)}
+    bits.update(f'edg_f[{ch}]' for ch in range(21))
+    pending = {(src, dest) for src in bits for dest in ('ram', 'bypass')}
+    pending.update((f'req_f[{ch}]', capture + f'req_m1[{ch}]') for ch in range(21))
+    worst = {}
+    for line in text.splitlines():
+        kind, src, dst, relation, slack = line.split('\t')
+        if not src.startswith(capture) or not re.fullmatch(r'-?\d+\.\d{3}', slack):
+            raise ValueError('invalid FIFO path: ' + line)
+        # A fitter duplicate can drive the first request stage.
+        name = src[len(capture):].removesuffix('~DUPLICATE')
+        if kind == 'setup' and dst.startswith(fifo) and float(relation) == PERIOD:
+            if '_bypass[' in dst:
+                dest = 'bypass'
+            elif '|ram_block' in dst:
+                dest = 'ram'
+            else:
+                raise ValueError('unknown FIFO destination: ' + dst)
+        elif kind == 'hold' and dst.startswith(capture + 'req_m1[') and float(relation) == 0:
+            dest = dst
+        else:
+            raise ValueError('unexpected FIFO timing relationship: ' + line)
+        if (name, dest) not in pending:
+            raise ValueError('unexpected or duplicate FIFO path: ' + line)
+        pending.remove((name, dest))
+        if kind not in worst or float(slack) < worst[kind][0]:
+            worst[kind] = (float(slack), src, dst)
+    if pending:
+        raise ValueError('missing FIFO path %s to %s' % min(pending))
+
+    # Setup slack assumes a PERIOD gap between unrelated clocks. Remove
+    # it. The zero-relationship hold slack bounds the earliest system
+    # edge that can observe req_f. The FIFO writes two system edges later.
+    # Take the worst of each independently and allow 1 ps per printed slack.
+    margin = 2 * 10.0 + worst['hold'][0] + worst['setup'][0] - PERIOD - 0.002
+    return dict(margin_ns=round(margin, 3), setup=worst['setup'], hold=worst['hold'])
+
 def crossings(design, w6):
     parts = re.split(r'^Gray corner (\S+)$', w6, flags=re.M)
     corners = dict(zip(parts[1::2], parts[2::2]))
@@ -203,6 +246,16 @@ def crossings(design, w6):
         check(name, slack.keys() == reports and min(slack.values()) >= 0,
               'worst slack %.3f ns, %d corners' % (min(slack.values()), len(slack))
               if slack.keys() == reports else 'missing or duplicate skew report')
+    margins = data['fifo_timing'] = {}
+    for corner in corners:
+        try:
+            margins[corner] = fifo_margin(read(os.path.join(design, 'rptw6', corner + '_fifo.tsv')))
+        except (ValueError, OSError) as e:
+            check('fifo', False, f'{corner}: {e}')
+            break
+    else:
+        margin, corner = min((v['margin_ns'], c) for c, v in margins.items())
+        check('fifo', margin > 0, f'worst margin {margin:.3f} ns at {corner}, 21 channels')
     try:
         hops = {c: settling(read(os.path.join(design, 'rptw6', c + '_chains.rpt'))) for c in corners}
     except (ValueError, OSError) as e:

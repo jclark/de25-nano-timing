@@ -31,6 +31,27 @@ if {[get_collection_size $fire] < 2 || [get_collection_size $notice] != 2 ||
 set_max_skew -from $fire -to $notice 5.000
 set_max_skew -from $result -to $status 5.000
 set clk [get_clocks {u_baseline_top|ts_pll|altera_iopll_inst_outclk0}]
+# The payload and its request launch together. Include the FIFO input
+# mux and every registered destination, including the RAM bypass.
+set payload [get_registers {*u_ts|u_raw|u_capture|ts_f* *u_ts|u_raw|u_capture|edg_f*}]
+set request [get_registers {*u_ts|u_raw|u_capture|req_f*}]
+set first [get_registers {*u_ts|u_raw|u_capture|req_m1*}]
+set sys [get_clocks {*u_sys_pll|iopll_0_outclk0}]
+proc fifo_paths {out kind src dst launch latch} {
+  # One worst path per pair, without the default report length limit.
+  set paths [get_timing_paths -$kind -false_path -from $src -to $dst -pairs_only -npaths 0]
+  foreach_in_collection p $paths {
+    set from [get_node_info -name [get_path_info -from $p]]
+    set to [get_node_info -name [get_path_info -to $p]]
+    if {[get_clock_info -name [get_path_info -from_clock $p]] ne $launch ||
+        [get_clock_info -name [get_path_info -to_clock $p]] ne $latch ||
+        [get_path_info -from_clock_is_inverted $p] || [get_path_info -to_clock_is_inverted $p]} {
+      error "unexpected FIFO crossing clocks from $from to $to"
+    }
+    puts $out [join [list $kind $from $to [get_path_info -clock_relationship $p] \
+        [get_path_info -slack $p]] "\t"]
+  }
+}
 # {channel pin sampler-group position-in-group}: channels 0-15 and the 10 MHz inputs, 16-19
 set chans {
   {0 jp1_14_ptp_trig a 0} {1 jp1_ts[0] a 1} {2 jp1_ts[1] a 2} {3 jp1_ts[2] a 3} {4 jp1_ts[3] a 4}
@@ -58,6 +79,18 @@ foreach_in_collection oc [get_available_operating_conditions] {
   puts $models [join $row "\t"]
   report_metastability -nchains 1000 -file "rptw6/${name}_chains.rpt"
   report_max_skew -detail summary -stdout
+  if {[get_collection_size $clk] != 1 || [get_collection_size $sys] != 1} {
+    error "expected one counter clock and one system clock"
+  }
+  foreach_in_collection c $clk { set launch [get_clock_info -name $c] }
+  foreach_in_collection c $sys {
+    set latch [get_clock_info -name $c]
+    if {[get_clock_info -period $c] != 10.0} { error "expected a 100 MHz system clock" }
+  }
+  set fifo [open "rptw6/${name}_fifo.tsv" w]
+  fifo_paths $fifo setup $payload $sys $launch $latch
+  fifo_paths $fifo hold $request $first $launch $latch
+  close $fifo
   foreach c $chans {
     lassign $c ch p g i
     set reg [format {u_sampler|g_%s.u_cap_%s|r[%%d][%d]} $g $g $i]
