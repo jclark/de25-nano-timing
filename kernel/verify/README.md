@@ -77,6 +77,16 @@ action and mapping between C and bus state are handwritten. Other CBMC
 jobs use handwritten contracts. The proofs do not establish equivalence
 of the entire C program to Lean or quantify over the Linux scheduler.
 
+The host exercises [late completion](../../fpga/lean/driver.md#late-completion)
+with two channels and two bins. After a START timeout it checks that BUSY
+still blocks enable and skew changes on the selected channel, readback on
+both channels and a competing command. The simulated device finishes the
+pending command with either 4096 or 2048 edges. The test checks both rows
+and skews, retries enable and supplies an EVT fraction from the active
+row. At 4 ns per tick and −1.375 ns skew, the next event must be 4.875 ns
+after its tick on success or 3.125 ns on failure. Both layouts check the
+rounded time and the fractional layout also checks the signed residual.
+
 ### Choosing the checker
 
 The same change to a scratch copy weakens the BUSY test only on channel

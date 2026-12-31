@@ -397,6 +397,13 @@ static bool complete(unsigned ch)
 	return true;
 }
 
+static void finish_cal(void)
+{
+	unsigned ch = REG(0x98) & 31;
+	assert(REG(0x98) & 512);
+	REG(0x98) = (complete(ch) ? 1024 : 0) | ch;
+}
+
 u32 readl(void *p)
 {
 	assert(mapped);
@@ -435,20 +442,20 @@ u32 readl(void *p)
 	case 0x98:
 		if (!locked && (REG(off) & 512)) {
 			unsigned ch = REG(off) & 31;
-			if (stuck && command == 256) return REG(off);
 			if (interleave) {
 				assert(driver->calibrating == BIT(ch));
 				struct device_attribute *skew = &driver->channels[ch].skew_attr;
 				assert(skew->store(&pdev.dev, skew, "0.0", 3) == -EBUSY);
-				if (interleave == 1) return REG(off);
-				REG(off) = 1024 | ch;
+			}
+			if (stuck && command == 256) return REG(off);
+			finish_cal();
+			if (interleave) {
 				assert(edge(ch, 2, 1) == -EBUSY);
 				assert(edge(ch ^ 1, 2, 1) == 0);
 				assert(mctc_apply(driver, ch ^ 1, false, MCTC_CAL_START) == -EBUSY);
 				agree();
 				assert(driver->cal_lock.held); /* shutdown waits here */
 			}
-			REG(off) = (complete(ch) ? 1024 : 0) | ch;
 		}
 		break;
 	case 0xa4: case 0xa8:
@@ -730,15 +737,6 @@ static void tables(void)
 	assert(a->store(&pdev.dev, a, "calibrate", 9) == -EIO && !active[0][0]);
 	hist[0] = 4096;
 	interleave = 1;
-	assert(a->store(&pdev.dev, a, "calibrate", 9) == -ETIMEDOUT);
-	assert(!driver->calibrating && edge(0, 2, 1) == -EBUSY);
-	agree();
-	REG(0x98) = 1024;
-	assert(!edge(0, 2, 1));
-	assert(skew->store(&pdev.dev, skew, "0.0", 3) == -EBUSY);
-	agree();
-	assert(!edge(0, 2, 0));
-	interleave = 2;
 	assert(a->store(&pdev.dev, a, "calibrate", 9) == 9 && active[0][0] == 1LL << 31);
 	assert(c->skew_q32 == -(11LL << 29) && !c[1].skew_q32);
 	assert(!edge(1, 2, 0));
@@ -747,6 +745,69 @@ static void tables(void)
 	mctc_driver.shutdown(&pdev);
 	assert(a->store(&pdev.dev, a, "default", 7) == -EIO);
 	assert(active[0][0] == 1LL << 30 && !driver->ready && !driver->enabled);
+	unwind();
+}
+
+static void late_completion(bool success)
+{
+	init(2, 6, 2, 7);
+	REG(8) = 250000000; /* 4 ns ticks */
+	assert(!probe());
+	struct mctc_channel *c = driver->channels;
+	struct device_attribute *a = &c[1].attr, *other = &c[0].attr;
+	struct device_attribute *skew = &c[1].skew_attr, *ref = &c[0].skew_attr;
+	char page[4096];
+	assert(a->store(&pdev.dev, a, "0.5 1.75", 8) == 8);
+	assert(skew->store(&pdev.dev, skew, "-1.375", 6) == 6);
+	assert(ref->store(&pdev.dev, ref, "0.25", 4) == 4);
+
+	/* Same proportions, just enough or too few edges to publish. */
+	hist[0] = success ? 3072 : 1536;
+	hist[1] = success ? 1024 : 512;
+	stuck = interleave = 1;
+	assert(a->store(&pdev.dev, a, "calibrate", 9) == -ETIMEDOUT);
+	interleave = 0;
+	assert(!driver->calibrating && !driver->cal_lock.held);
+	assert(command == 256 && REG(0x98) == (512 | 1));
+	unsigned before = writes;
+	assert(edge(1, 2, 1) == -EBUSY);
+	assert(skew->store(&pdev.dev, skew, "0.0", 3) == -EBUSY);
+	assert(a->show(&pdev.dev, a, page) == -EBUSY);
+	assert(other->show(&pdev.dev, other, page) == -EBUSY);
+	assert(other->store(&pdev.dev, other, "calibrate", 9) == -EBUSY);
+	assert(writes == before && !driver->enabled);
+	assert(active[1][0] == 1LL << 31 && active[1][1] == 7LL << 30);
+	agree();
+
+	stuck = 0;
+	finish_cal();
+	assert(REG(0x98) == (success ? 1025 : 1));
+	const char *row = success ? "1.5 3.5\n" : "0.5 1.75\n";
+	assert(a->show(&pdev.dev, a, page) == (int)strlen(row) && !strcmp(page, row));
+	assert(other->show(&pdev.dev, other, page) == 8 && !strcmp(page, "1.0 3.0\n"));
+	assert(c[1].skew_q32 == -(11LL << 29) && c[0].skew_q32 == 1LL << 30);
+	assert(!edge(1, 2, 1));
+	assert(skew->store(&pdev.dev, skew, "0.0", 3) == -EBUSY);
+	agree();
+
+	/* Bin 1 one tick after enable, two ticks after probe. Both centres
+	 * are exact Q16 fractions of 4 ns. Subtracting -1.375 ns gives
+	 * 4.875 ns on success and 3.125 ns on failure, relative to the tick.
+	 */
+	tick++;
+	REG(0x28) = 0x80010000 | (active[1][1] >> 18);
+	REG(0x2c) = tick;
+	REG(0x30) = tick >> 32;
+	pops = 0;
+	burst = 1;
+	assert(mctc_irq(12, driver) == IRQ_HANDLED);
+	assert(events == 1 && last.index == 1);
+	assert(last.timestamp == (success ? 1000000013 : 1000000011));
+#ifdef FRACTIONAL
+	assert(last.timestamp_frac == (success ? -1 : 1) * (1 << 29));
+#endif
+	assert(!edge(1, 2, 0));
+	agree();
 	unwind();
 }
 
@@ -949,6 +1010,8 @@ int main(void)
 	lifetime();
 	discovery();
 	tables();
+	late_completion(true);
+	late_completion(false);
 	service();
 	output();
 	cycles();
