@@ -46,7 +46,7 @@ names are also the command-line arguments.
 | [Capture](TsSpec/Micro/Capture.lean) | `ts_capture`, one channel with a 24-bit divider, four bins | Selection, held payload, miss on a busy slot, Gray difference modulo 16, disable acknowledgement and divider reset. |
 | [Ring](TsSpec/Micro/Ring.lean) | `ts_fifo`, two channels, two slots, four bins | After reset the pointer difference stays in range. `refinement` proves the full state update agrees with the list model for valid occupancy and mutually exclusive CLEAR and EVT. |
 | [Snapshot](TsSpec/Micro/Snapshot.lean) | `ts_snapshot`, 256-cycle timeout | For a drained handshake the third fast edge supplies both words. A held read stalls for at most 256 system edges without reset, even if the fast clock stops. Expiry returns zero and sets NOW_FAILED. |
-| [Calibration](TsSpec/Micro/Calibration.lean) | `ts_cal`, two channels, four 19-bit counters | START sets the mask. BUSY drops within 65,577 system edges after acceptance. A successful finish publishes the frozen counts through `Bus.finishCal`. |
+| [Calibration](TsSpec/Micro/Calibration.lean) | `ts_cal`, two channels, four 19-bit counters | START sets the mask. The raw measurement engine clears its busy flag within 65,577 system edges after acceptance. A successful finish publishes the frozen counts through `Bus.finishCal`. |
 | [Periodic](TsSpec/Micro/Periodic.lean) | `ts_perout`, output enabled | Pipelined 64-bit comparison, status word, a reported start racing with clearing PEND, and cancellation. |
 | [Reference](TsSpec/Micro/Reference.lean) | `tsclk`, four references, production counters | A missing reference is rejected. An active switch completes within 1,048,644 rising 50 MHz edges without reset, including at most one fallback. This excludes startup, request transfer and return to the bus. Lock may change arbitrarily. |
 | [Port](TsSpec/Micro/Port.lean) | `ts`, two channels and four bins | Raw event to fraction, command decode, status and channel reservation. |
@@ -191,10 +191,16 @@ deadline or bound every waiting prefix through its next service edge.
 `Job.no_overrun` rules out a still-waiting prefix beyond that limit.
 
 In the [clocked bounds](TsSpec/Micro/Progress.lean), `Progress.visible`
-matches all six hardware conditions to the register tests. The bounds
-assume an uninterrupted operation, a held stalled read, system edges
-at most 10 ns apart and
-reference edges at most 20 ns apart, including the first edge. Disable
+matches the six completion conditions to the raw register tests.
+After a successful raw measurement, the public CAL register stays busy
+through centre calculation and validation. In the two-channel, four-bin
+model with reset released, [`Public.terminates`](TsSpec/Micro/Transaction.lean)
+bounds the time to completion by [`remaining`](TsSpec/Micro/Composition.lean)
+plus one system edge. The initial value of `remaining` is at most 140,000.
+
+The bounds assume an uninterrupted operation, a held stalled read,
+system edges at most 10 ns apart and reference edges at most 20 ns
+apart, including the first edge. Disable
 and cancel also require a running counter at four fast edges per system
 period, with controls held steady.
 
@@ -203,7 +209,7 @@ period, with controls held steady.
 | NOW_LO | 10 µs | At most 256 stalled system edges plus AR capture, one preceding write, read acceptance and reply capture. `Axi.deadline` allows 260 clocks (2.6 µs), excluding host backpressure |
 | Disable | 100 µs | IDLE and divider reset within 11 system periods |
 | Cancel | 100 µs | Idle within 11 system periods |
-| Calibration | 100 ms | At most 65,577 busy system edges plus observation |
+| Calibration | 100 ms | At most 140,001 system edges for the full command in the reduced model, plus observation |
 | Measurement | 100 ms | Two reset-release edges and two 524,288-edge reference windows, then up to three system edges |
 | Switch | 100 ms | Up to four reference edges for dispatch, 1,048,644 for the active controller including fallback and five system edges for publication |
 
@@ -211,8 +217,8 @@ The reference results are separate dispatch, controller and return
 proofs. They assume a ready controller for a new switch, a drained
 handshake and stable commands and results. Completion can report failure.
 The probe that additionally requires LOCKED needs a working clock source.
-[Polling](TsSpec/Polling.lean) checks that all nine driver timeouts
-leave at least 100 µs beyond the device budgets, even allowing measurement
+[Polling](TsSpec/Polling.lean) checks that all ten polling timeouts in
+`mctc_main.c` leave at least 100 µs beyond the device budgets, even allowing measurement
 and switching in sequence. `poll_safe` requires bus and scheduling
 overhead to fit in the remaining margin.
 

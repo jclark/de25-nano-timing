@@ -137,7 +137,8 @@ complete one-channel example. It starts at CLEAR, registers the IRQ,
 writes CTRL with a STATUS readback and enables rising edges at tick 12.
 Two fast edges propagate the mask. A hit at tick 13 crosses into the FIFO
 on the third system edge. Both PTP layouts report channel 0 at 130 ns.
-The fractional layout also reports 25 units of 2⁻³² ns.
+The table entry of 25 units of 2⁻³² ns rounds to zero in the 16-bit
+event phase, so the fractional layout reports a zero residual.
 
 ## Contracts and proof boundaries
 
