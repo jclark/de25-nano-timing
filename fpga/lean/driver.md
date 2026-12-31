@@ -88,9 +88,19 @@ A history is not a cycle-accurate schedule of the Linux kernel.
 
 ## Event delivery
 
-Start with [`Delivery.capture_to_notification`](TsSpec/Delivery.lean).
-It follows one accepted sample through the clocked array and the
-driver's IRQ service in a session that began at probe.
+[`Delivery.capture_to_notification`](TsSpec/Delivery.lean) follows one
+accepted sample through the clocked array and the driver's IRQ service.
+Apply `Reported.public_event` to its result in a `Calibrated` session
+to obtain the public data words and the notification they produce.
+The same step applies to `board_delivery`.
+
+[`Probe.setup`](TsSpec/PublicEvent.lean) initializes the equal-bin
+tables, PHC multiplier and nominal period from the FREQ accepted by
+discovery. The anchor tick and system time are inputs. The general
+`Session` allows independent periods and clocks. `Calibrated` chooses
+the period and initial PHC from the same device frequency.
+`Calibrated.nominal` uses `Across.nominal` to carry this equality through
+arbitrary adjustments, including changes to the multiplier.
 
 1. [`Micro.Array.deliver`](TsSpec/Micro/Delivery.lean) follows the
    request toggle and holding slot across arbitrary fast and system
@@ -100,8 +110,7 @@ driver's IRQ service in a session that began at probe.
    released, given the array's empty signal.
 2. The session invariant connects the settled hardware enables to the
    protected software masks. A sample at or after the channel cutoff
-   passes the driver's selection test. The FPGA resolves the bin against the active
-   table and returns a Q16 fraction at the accepted pop.
+   passes the driver's selection test.
 3. A healthy `Pass` reads EVT, LO, HI and STATUS for each pop. More
    records may arrive between any two reads. The result locates the
    notification after exactly the older FIFO entries that survive
@@ -117,10 +126,18 @@ service. Other edges can still make progress. `board_delivery` uses
 23 such edges for 21 channels and constructs a service pass for the
 64-entry FIFO when arrivals cease during the drain.
 
-`Shared.tables` represents the active FPGA banks at service boundaries.
-`CalPort.event` produces the resolved edge. Only that edge and the
-signed skew reach `notify` under the current clock mapping.
-`convert.exact` gives the rounded timestamp and signed residual.
+`Pass.prefix` retains the reads of every predecessor and the target
+record. [`Record.observed`](TsSpec/PublicEvent.lean) relates the raw
+FIFO transaction to `CalPort.pop`. Both leave the same queue and latch.
+The public decoder takes the channel, direction and low 16 bits of EVT
+and the tick from HI and LO. `Record.convert` proves that applying the
+channel skew and current PHC mapping to that decoded edge agrees with
+the table-based conversion. `convert.exact` gives the rounded timestamp
+and signed residual.
+
+`Shared.tables` represents the pre-edge active FPGA banks at the pop.
+[`Public.read_evt`](TsSpec/Micro/Readback.lean) relates the registered
+EVT word to that view given agreement on the banks.
 The [C checks](../../kernel/verify/README.md) exercise both kernel layouts.
 
 The guarantee starts at a selected hit with a free slot and ordered
@@ -136,9 +153,11 @@ and the time until userspace runs are separate.
 complete one-channel example. It starts at CLEAR, registers the IRQ,
 writes CTRL with a STATUS readback and enables rising edges at tick 12.
 Two fast edges propagate the mask. A hit at tick 13 crosses into the FIFO
-on the third system edge. Both PTP layouts report channel 0 at 130 ns.
-The table entry of 25 units of 2⁻³² ns rounds to zero in the 16-bit
-event phase, so the fractional layout reports a zero residual.
+on the third system edge. At 100 MHz this tick starts at 130 ns.
+The centre is 3.75 ns plus 25 units of 2⁻³² ns. EVT reads
+`0x80006000`, a phase of 3/8 tick. Both layouts report channel 0
+at 134 ns. The fractional layout preserves the −0.25 ns residual
+(−2³⁰ Q32 units). The whole-nanosecond layout returns zero residual.
 
 ## Contracts and proof boundaries
 

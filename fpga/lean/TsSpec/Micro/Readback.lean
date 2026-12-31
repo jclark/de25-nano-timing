@@ -163,4 +163,36 @@ theorem read (s : State) (src : Integrated.Sources) (h : System.History) (i : In
     simp only [Bus.read,ite_true,← Ring.output,System.view,Integrated.shared]
     exact pop s i f inv.2 (sel.trans evt)
 
+/-- The driver projection can carry its own skew and private staging.
+Only the pre-edge active banks affect the word returned by EVT. -/
+theorem eventWord_rows (s : State) (h : System.History) (port : CalPort.State)
+    (banks : ∀ j, j < 2 → port.active j = (config s).active j) :
+    eventWord s = (CalPort.pop System.device (bus s h) port).1 := by
+  have queue : (bus s h).queue = Ring.view s.raw.fifo := rfl
+  unfold CalPort.pop
+  rw [queue]
+  cases empty : Ring.empty s.raw.fifo
+  · simp only [eventWord,Ring.view,empty,Bool.false_eq_true,ite_false]
+    have row : port.active (Ring.decode (Ring.head s.raw.fifo)).header.channel =
+        (config s).active (Ring.decode (Ring.head s.raw.fifo)).header.channel :=
+      banks _ ((Ring.head s.raw.fifo).extractLsb' 67 1).isLt
+    cases Ring.level s.raw.fifo == 1 <;>
+      simp only [CalPort.event,Timestamp.pop,ite_true,Bool.false_eq_true,ite_false,row] <;> rfl
+  · simp only [eventWord,Ring.view,empty,ite_true]
+    change 0 = pack (Event.evt (Ring.view s.raw.fifo)).1
+    simp [Ring.view,empty,Event.evt,pack]
+
+theorem eventWord_eq (s : State) (h : System.History) (port : CalPort.State)
+    (banks : port.active = (config s).active) :
+    eventWord s = (CalPort.pop System.device (bus s h) port).1 :=
+  eventWord_rows s h port (fun j _ => congrFun banks j)
+
+theorem read_evt (s : State) (src : Integrated.Sources) (h : System.History) (i : Input) (f : Bool)
+    (inv : Invariant s src) (run : i.resetN) (rd : i.a.wr = false) (active : i.active)
+    (ready : System.accepted (Integrated.shared s.raw) i.a) (evt : i.a.sel EVT)
+    (r : Input) (port : CalPort.State) (banks : port.active = (config s).active) :
+    result (step s ⟨f,true⟩ i) r = (CalPort.pop System.device (bus s h) port).1 := by
+  rw [read s src h i f inv run rd active ready r,reply,ite_eq_left evt]
+  exact eventWord_eq s h port banks
+
 end TsSpec.Micro.Public

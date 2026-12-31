@@ -22,7 +22,8 @@ def result (s : State) := masks dev (seen s) armed.cfg
 def install (s : State) (off : masks dev s (cold.off 0).cfg = s)
     (idle : (read dev s IDLE).1.getLsbD 0) (ok : readStatus dev (seen s))
     (data : armed = cold.select 0 request (now dev s (seen s) response)
-      (missedWord dev s 0 {})) : Capture dev cold 0 request s (result s) armed where
+      (missedWord dev s 0 {})) (tables := cold.tables) :
+    Capture dev {cold with tables} 0 request s (result s) {armed with tables} where
   idle := s
   offState := s
   missed := s
@@ -41,7 +42,7 @@ def install (s : State) (off : masks dev s (cold.off 0).cfg = s)
   snapshot := ⟨.stop _,.stop _⟩
   good := ok
   before := .stop _
-  update := data
+  update := congrArg (fun m : Shared => {m with tables}) data
   writes := Edges.immediate _ _ _
 
 /-- The same request succeeds on the idle device. -/

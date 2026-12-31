@@ -6,15 +6,17 @@ registration and an actual enable transaction on the one-channel device. -/
 namespace TsSpec.Driver.Examples.Delivery
 open Bus Registers Lifetime Micro.Array
 
-def period : Nat := 10 * 2^32
-def phc : PHC := ⟨⟨0,0,period,period⟩,0,false⟩
+def period := periodQ32 dev.freq
+def phc := Probe.phc dev.freq 0 0
+def tables := fun _ : Nat => [15 * 2^30 + 25]
+def armed := {Examples.armed with tables}
 def enabled := (write dev initial CTRL 1).2
 def boundary : Boundary := ⟨result enabled,armed,none,phc,{stage := .ready}⟩
 
 theorem configured : Session dev period phc boundary := by
   have clear : Probe.Clear dev initial initial := ⟨_,.stop _,⟨rfl,rfl⟩,by decide,.stop _,rfl⟩
-  have x := Session.probe (period := period) (p := phc) clear (fun _ => [25])
-    (by intro k _; simp [Probe.initial,TableOK,dev,period])
+  have x := Session.probe (period := period) (p := phc) clear tables
+    (by intro k _; simp [Probe.initial,TableOK,dev,period,tables,periodQ32])
   have a := x.linux (.acquire .clock rfl rfl rfl) rfl (by simp [canLeave,boot,mapped,Stage.level])
   have b := a.linux (.acquire .line rfl rfl rfl) rfl (by simp [canLeave,Boundary.clock,boot,Stage.level])
   have c := b.enableIRQ rfl rfl
@@ -24,8 +26,8 @@ theorem configured : Session dev period phc boundary := by
   have entered := ready.linux (.enter .ptp (by
     simp [admitted,Live,Boundary.clock,boot,Client.source,Stage.level])) rfl
     (by simp [canLeave,Boundary.clock,boot,Stage.level,use])
-  have op : Enable dev cold 0 Examples.request enabled (result enabled) armed .install :=
-    .success (.stop _) rfl (install enabled rfl rfl rfl rfl)
+  have op : Enable dev {cold with tables} 0 Examples.request enabled (result enabled) armed .install :=
+    .success (.stop _) rfl (install enabled rfl rfl rfl rfl tables)
   have done := entered.callback (c := .ptp) Nat.zero_lt_one (.extts (by decide) op)
   have leave := done.linux (.leave .ptp Nat.zero_lt_one) rfl
     (by simp [canLeave,Boundary.clock,boot,Stage.level,use])
@@ -120,13 +122,18 @@ theorem service :
   exact .pop record valid (.stop _) (.empty empty rfl)
 
 /-- The enable transaction observed tick 12. Tick 13 at 100 MHz is
-130 ns. The table entry of 25 Q32 units rounds to phase zero. -/
+130 ns. The centre rounds to 3/8 tick (3.75 ns) in EVT. The signed
+residual relative to 134 ns is -0.25 ns. -/
 theorem edge (frac : Bool) :
     Driver.Delivery.InterruptHigh (view queued.dev) ∧
     Session dev period phc {boundary with hw := popped} ∧
     Driver.Delivery.Reported dev boundary frac (view queued.dev) 1 [event] event ∧
+    Driver.Delivery.PublicReport dev boundary frac (view queued.dev) 1 [event] event ∧
+    (CalPort.pop dev (view queued.dev) armed.port).1 = 0x80006000 ∧
+    (observed dev armed (view queued.dev) popped popped).bind
+      (notifyEvent armed.skew phc.clock frac) = some ⟨0,134,if frac then -(2^30) else 0⟩ ∧
     [event].filterMap (convert armed phc.clock frac) =
-      [⟨0,130,0⟩] := by
+      [⟨0,134,if frac then -(2^30) else 0⟩] := by
   have live : admitted boundary.life .irq :=
     ⟨.inl (by decide),by intro eq; contradiction⟩
   have legal : capture.Legal settled := ⟨rfl,rfl,rfl,by intro edge; contradiction⟩
@@ -134,6 +141,8 @@ theorem edge (frac : Bool) :
     configured (by decide) (by decide) projection live rfl rfl ordered_capture legal
     (k := channel) rfl ⟨rfl,rfl⟩ (by decide) clocks (by decide) (by decide) rfl (.stop _)
     service rfl frac (by unfold Driver.Delivery.InRange; decide)
-  exact ⟨line,history,reported,by cases frac <;> rfl⟩
+  have setup : Calibrated dev boundary := ⟨0,0,configured⟩
+  exact ⟨line,history,reported,reported.public_event setup,rfl,
+    by cases frac <;> rfl,by cases frac <;> rfl⟩
 
 end TsSpec.Driver.Examples.Delivery

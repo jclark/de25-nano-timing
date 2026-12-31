@@ -1,4 +1,4 @@
-import TsSpec.Tables
+import TsSpec.PublicEvent
 import TsSpec.Micro.Fabric
 import TsSpec.Micro.Delivery
 
@@ -60,13 +60,25 @@ theorem remaining {l h u v : State} {r : Event.Event} (rec : Record d s l h u r)
     simp [Event.evt,queue]
   exact ⟨tail,by rw [eq,old]⟩
 
+/-- Actual reads preceding a given pop in the drain, including records
+discarded by selection and conversion. The last gap ends at EVT. -/
+inductive Before (d : Device) : State → List Event.Event → State → Prop where
+  | first (s : State) : Before d s [] s
+  | next {s l h u v p : State} {r prior}
+      (rec : Record d s l h u r) (gap : During d (read d u STATUS).2 v)
+      (rest : Before d v prior p) : Before d s (r :: prior) p
+
+def Popped (d : Device) (s : State) (prior : List Event.Event) (e : Event.Event) :=
+  ∃ p l h u, Before d s prior p ∧ Record d p l h u e ∧ ∀ r ∈ p.queue.fifo, d.valid r
+
 /-- Position is tracked even when two distinct arrivals have equal
 timestamps. Report filtering only removes older entries. -/
 theorem Pass.prefix (pass : Pass d m fuel s t count out) (clean : t.resetSeen = false)
     (prior : List Event.Event) (e : Event.Event) (after : List Event.Event)
     (queue : s.queue.fifo = prior ++ e :: after) (room : prior.length < fuel)
     (selected : report d m.cfg m.bad e) :
-    prior.length < count ∧ ∃ tail, out = prior.filter (report d m.cfg m.bad) ++ e :: tail := by
+    prior.length < count ∧ Popped d s prior e ∧
+    ∃ tail, out = prior.filter (report d m.cfg m.bad) ++ e :: tail := by
   induction pass generalizing prior after with
   | limit => omega
   | @empty n a valid none =>
@@ -85,14 +97,15 @@ theorem Pass.prefix (pass : Pass d m fuel s t count out) (clean : t.resetSeen = 
     | nil =>
       simp at queue
       obtain ⟨rfl,_⟩ := queue
-      exact ⟨by simp, out,by simp [selected]⟩
+      exact ⟨by simp,⟨a,l,h,u,.first _,rec,good⟩,out,by simp [selected]⟩
     | cons x more =>
       simp at queue room
       obtain ⟨rfl,rfl⟩ := queue
       obtain ⟨later,next⟩ := remaining rec gap (rest.clean clean) head
-      obtain ⟨lt,ys,eq⟩ := ih clean more (after ++ later)
+      obtain ⟨lt,⟨p,lo,hi,st,before,read,valid⟩,ys,eq⟩ := ih clean more (after ++ later)
         (by rw [next]; simp) room
-      exact ⟨by simp [lt],ys,by rw [eq]; split <;> simp_all⟩
+      exact ⟨by simp [lt],⟨p,lo,hi,st,.next rec gap before,read,valid⟩,
+        ys,by rw [eq]; split <;> simp_all⟩
 
 /-- Include Linux entry and return around this actual drain. -/
 theorem service {period : Nat} {phc : PHC} {b : Boundary}
@@ -193,8 +206,46 @@ def Reported (d : Device) (b : Boundary) (frac : Bool) (s : Bus.State)
     (count : Nat) (out : List Event.Event) (e : Event.Event) :=
   let send := convert b.ram b.phc.clock frac
   ∃ prior later tail, s.queue.fifo = prior ++ e :: later ∧ prior.length < count ∧
+    report d b.ram.cfg b.ram.bad e ∧ send e = some (notice b frac e) ∧
+    (∃ start, During d (read d s STATUS).2 start ∧ Popped d start prior e) ∧
     out.filterMap send = ((prior.filter (report d b.ram.cfg b.ram.bad)).filterMap send) ++
       notice b frac e :: tail
+
+/-- The same FIFO position in the public read sequence and the stream
+of notifications. Selection and conversion use only the decoded data. -/
+def PublicReport (d : Device) (b : Boundary) (frac : Bool) (s : State)
+    (count : Nat) (out : List Event.Event) (e : Event.Event) :=
+  let send := convert b.ram b.phc.clock frac
+  let period := periodQ32 d.freq
+  ∃ prior later tail start p l h u edge, ∃ center : Nat,
+    s.queue.fifo = prior ++ e :: later ∧ prior.length < count ∧
+    During d (read d s STATUS).2 start ∧ Before d start prior p ∧ Record d p l h u e ∧
+    (CalPort.pop d p b.ram.port).2.queue.latch = e.tick ∧
+    observed d b.ram p l h = some edge ∧
+    edge = CalPort.event b.ram.port period e ∧
+    centers b.ram e.header.channel e.header.bin = center ∧ center < period ∧
+    edge.phase = BitVec.ofNat 16 (Timestamp.encode period center) ∧
+    report d b.ram.cfg b.ram.bad ⟨⟨edge.channel,edge.falling,edge.phase.toNat⟩,edge.tick⟩ ∧
+    notifyEvent b.ram.skew b.phc.clock frac edge = some (notice b frac e) ∧
+    out.filterMap send = ((prior.filter (report d b.ram.cfg b.ram.bad)).filterMap send) ++
+      notice b frac e :: tail
+
+theorem Reported.public_event {b : Boundary} {frac : Bool} {e : Event.Event}
+    (sent : Reported d b frac s count out e) (history : Calibrated d b) :
+    PublicReport d b frac s count out e := by
+  obtain ⟨prior,later,tail,queue,lt,selected,converted,
+    ⟨start,gap,p,l,h,u,before,rec,valid⟩,reports⟩ := sent
+  obtain ⟨_,latch,word⟩ := rec.observed valid b.ram
+  have sent := (rec.convert valid history frac).trans converted
+  rw [word,Option.bind_some] at sent
+  obtain ⟨_,_,session⟩ := history
+  obtain ⟨xs,head,_⟩ := rec.head valid
+  obtain ⟨pos,fits⟩ := period_bounds d
+  obtain ⟨ch,center,idx,phase,bound,lookup,_⟩ :=
+    (session.tables pos).read e (valid e (by simp [head])) fits
+  rw [idx] at lookup
+  exact ⟨prior,later,tail,start,p,l,h,u,_,center,queue,lt,gap,before,rec,latch,word,rfl,
+    lookup,bound,phase,selected,sent,reports⟩
 
 /-- From a fast-clock capture to the PTP notification, including the
 calibration load, IRQ entry, MMIO drain, and return. Linux must schedule
@@ -234,9 +285,10 @@ theorem capture_to_notification {period n : Nat} {phc : PHC} {b : Boundary}
   obtain ⟨more,append⟩ := arrivals gap (pass.clean clean)
   change s.queue.fifo = z.dev.fifo.queue.fifo ++ more at append
   rw [eq,List.append_assoc,List.cons_append] at append
-  obtain ⟨popped,tail,reports⟩ := pass.prefix clean prior _ _ append
+  obtain ⟨popped,reads,tail,reports⟩ := pass.prefix clean prior _ _ append
     (by unfold drainLimit; omega) reportable
-  refine ⟨prior,later,tail.filterMap (convert b.ram b.phc.clock frac),eq,popped,?_⟩
+  refine ⟨prior,later,tail.filterMap (convert b.ram b.phc.clock frac),eq,popped,
+    reportable,converted frac range,⟨s,gap,reads⟩,?_⟩
   simp only [reports,List.filterMap_append,List.filterMap_cons,converted frac range]
 
 /-- A service witness for every valid queue, including empty and over

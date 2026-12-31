@@ -1,3 +1,4 @@
+import TsSpec.Micro.Readback
 import TsSpec.Micro.Divide
 import TsSpec.CalPort
 import TsSpec.DeliveryExample
@@ -18,6 +19,8 @@ run_cmd do
     ``TsSpec.Micro.Divide.quotient,
     ``TsSpec.CalPort.decimal_exact, ``TsSpec.CalPort.exact_readback, ``TsSpec.CalPort.atomic, ``TsSpec.CalPort.independent,
     ``Manual.publish, ``TsSpec.CalPort.rejected, ``TsSpec.CalPort.refused_values, ``TsSpec.CalPort.automatic, ``TsSpec.CalPort.public_event,
+    ``TsSpec.Micro.Public.eventWord_eq, ``TsSpec.Micro.Public.eventWord_rows, ``Probe.setup, ``Calibrated.nominal,
+    ``Record.observed, ``Record.convert, ``Delivery.Reported.public_event,
     ``Delivery.capture_to_notification, ``Delivery.board_delivery, ``Examples.Delivery.edge,
     ``Startup.restored, ``Startup.busy_refuses, ``Startup.Attempt.continues, ``Startup.Attempts.sound,
     ``initial_tables, ``Session.tables, ``Tables.read, ``Session.safe, ``Session.removed, ``Probe.start, ``Probe.channels, ``Probe.names, ``convert.exact, ``Lifetime.Prefix.live,

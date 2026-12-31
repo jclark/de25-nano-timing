@@ -133,7 +133,11 @@ can change the live histogram while leaving the table engine unchanged.
 [Public.read](TsSpec/Micro/Readback.lean) relates the registered word to
 the pre-edge state for every accepted read. An EVT pop concurrent with
 publication uses the old row, including when the final write and the
-lookup address the same bin.
+lookup address the same bin. For the two-channel model,
+`Public.read_evt` connects the registered response to `CalPort.pop`
+used in the [driver delivery proof](driver.md#event-delivery).
+The projections must agree on the pre-edge active arrays. Skew and
+private staging data do not affect the EVT word.
 
 Reads and IRQ use the old state. [Background.advance](TsSpec/Background.lean)
 then applies the concurrent hardware actions. An idle cycle or stalled
