@@ -6,9 +6,9 @@ to whole nanoseconds; a TDC would make that loss worse.
 
 The driver part needs the PTP core part, and a TDC is of use only once both are done.
 
-This comes after calibration ([calibration.md](calibration.md)). Four-phase capture works
-without calibration and only gains from it; a TDC's output means nothing without it,
-since nothing in the design sets its step. So the calibration is built and tried on
+This comes after [bin calibration](calibration.md#bin-calibration). Four-phase capture works
+without bin calibration and only gains from it; a TDC's output means nothing without it,
+since nothing in the design sets its step. So bin calibration is built and tried on
 four-phase capture first.
 
 ## Linux's PTP core
@@ -57,13 +57,12 @@ and what it gains:
   timing.
 - The sampling instants are as uneven as at 400 MHz (up to about 400 ps from their exact
   places), so the steps run from almost nothing to about 700 ps, where the 400 MHz
-  design's run from about 280 to 980 ps. Without calibration that is no gain. With the
+  design's run from about 280 to 980 ps. Without bin calibration that is no gain. With the
   instants known exactly, the rms error of a timestamp from the steps alone is 105 to
   120 ps on the median channel and 150 to 170 ps on the worst (90 ps if the steps were
   equal); the 400 MHz design's is about 200 ps and 210 ps (180 ps).
 
-So this comes after calibration, whose table then has eight values per channel, and it
-then about halves the error on most channels.
+With eight bin centres per channel, this should about halve the sampling error on most channels.
 
 The edge detector, its proofs (`Edge.lean`), `FREQ` and the driver's pipeline delay change
 with it.

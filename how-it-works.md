@@ -8,7 +8,7 @@ flowchart LR
   refs(["10 MHz reference:<br/>header pin or 50 MHz / 5"]) --> pll
   pll["PLL<br/>400 MHz"] --> s
   pll --> c["64-bit counter"]
-  ring["Gated ring oscillator"] -->|During calibration| s
+  ring["Gated ring oscillator"] -->|During bin calibration| s
   s --> bins["Step counts"]
   bins --> r
   s --> t["Per-channel<br/>timestamp"]
@@ -62,8 +62,8 @@ An edge that arrives in that time is counted as missed, so on a channel that tim
 
 Every timestamp is 16 to 17 units (10.0 to 10.6 ns) later than the edge's arrival at the samplers.
 The driver subtracts 17 to identify the last sampling instant before the edge.
-The low two bits **after** this subtraction select the step in the calibration table.
-For example, if the first high sample is at 0 degrees, the rising edge belongs to step 3 of the preceding period.
+The low two bits **after** this subtraction select the bin in the table of bin centres.
+For example, if the first high sample is at 0 degrees, the rising edge belongs to bin 3 of the preceding period.
 
 Each channel holds one timestamp until logic in the 100 MHz system clock domain moves it into the FIFO, which takes a few system clock cycles.
 An edge that arrives while its channel is still held, or while the FIFO is full, is counted as missed and not timestamped.
@@ -74,37 +74,45 @@ The inputs are meant for PPS signals and other slow signals: a few thousand edge
 
 From the timing model of one compile (not measured on a board):
 
-- Between channels, there are fixed offsets of up to about 0.9 ns, mostly from the different lengths of the routes from the pins to the samplers.
+- Skew between inputs can reach about 0.9 ns, mostly from the different lengths of the routes from the pins to the samplers.
 - Within a channel, the four sampling instants deviate from exact quarter-period spacing by 70 to 210 ps on most channels, and by about 350 ps on one channel.
-  This means the four 625 ps steps within a cycle are not equal in width.
+  The intervals between successive sampling instants are called bins. Their nominal width is 625 ps.
 - Both change with every compile of the design, and both scale with chip speed across temperature, voltage and chip-to-chip variation.
 
-The driver uses one table per channel to correct the unequal steps.
-It leaves the fixed offsets between channels unchanged.
-The table gives the centre of each step in whole picoseconds from the start of the 2500 ps period.
+### Bin calibration
+
+The driver uses one table per channel to correct for unequal bin widths.
+The table in `bin_centers/channelN` gives the centre of each bin in whole picoseconds from the start of the 2500 ps period.
 Once the counter clock has locked, the driver measures each channel in turn before registering the PTP clock.
-If a burst fails, the driver warns and keeps the centres of four equal steps (`313 938 1563 2188`) for that channel.
+If a burst fails, the driver warns and keeps the centres of four equal bins (`313 938 1563 2188`) for that channel.
 Loss of the counter clock still prevents registration.
 After that first pass the driver measures a channel only on request.
 
-[Requesting calibration](install.md#calibrating-an-input) switches a gated ring oscillator onto the selected channel just before its input branches to the four samplers.
+[Requesting bin calibration](install.md#bin-calibration) switches a gated ring oscillator onto the selected channel just before its input branches to the four samplers.
 Only a disabled channel can be selected.
 The oscillator feeds the same samplers as the input, including on channel 20 and on channels 16–19.
 The reference pins continue to feed the clock controller and PLL throughout.
 Other channels keep timestamping.
 
 The edges of the oscillator drift through the phases of the counter clock.
-Assuming that they sample all phases uniformly, the number of rising edges in each step is proportional to its width (code density).
+Assuming that they sample all phases uniformly, the number of rising edges in each bin is proportional to its width (code density).
 The FPGA counts them for 65536 system clocks (655.36 µs), before the channel divider, without using the event FIFO.
 It allows time for the samplers to settle at each change of input and stops the oscillator even if the counter clock stops.
-The driver rejects a failed burst, fewer than 4096 edges in total, an empty step or centres that cannot be represented in order.
+The driver rejects a failed burst, fewer than 4096 edges in total, an empty bin or centres that cannot be represented in order.
 A failure leaves the old table in place.
-For a step containing `n` of `N` edges, with `s` edges in all preceding steps, its centre is `2500 × (s + n/2) / N` ps, rounded once.
+For a bin containing `n` of `N` edges, with `s` edges in all preceding bins, its centre is `2500 × (s + n/2) / N` ps, rounded once.
 
 For both rising and falling events the driver replaces the nominal position within the period with this centre.
 It applies the clock's current rate to the whole interval, including the fraction, then rounds to the nearest nanosecond for Linux PTP.
 Counter snapshots, cross-timestamps and the periodic output are unchanged.
 The absolute accuracy and the change from cold start to operating temperature still need measurement.
+
+### Skew
+
+Skew is the difference between the times two inputs report for the same edge.
+The internal oscillator enters after the signal has travelled from the pin to the calibration switch.
+Bin calibration therefore cannot measure the skew caused by that part of the input path.
+The current driver leaves skew uncorrected. See [skew calibration](plan/calibration.md#skew-calibration).
 
 ## Clocking and 10 MHz references
 
@@ -183,13 +191,13 @@ Every access must be a single 32-bit read or write, because reading `EVT` pops a
 | `0x78` | `PEROUT_W_LO` | rw | Pulse width in timestamp units, bits `31:0`; same write rule |
 | `0x7C` | `PEROUT_W_HI` | rw | Pulse width, bits `63:32`; same write rule |
 | `0x80 + 4n` | `DIV[n]` | rw | Channel `n` divider for `0 ≤ n < 21`, `N - 1` (every Nth edge), 24 bits; writes ignored while enabled; `9999999` after reset; `0` on channels without a divider |
-| `0xD4` | `CAL` | rw | Write `[8]` START with channel in `[4:0]` (both low bytes enabled). Read `[4:0]` selected channel, `[9]` BUSY, `[10]` DONE, `[19:16]` steps per period (4) |
-| `0xD8 + 4k` | `CAL_COUNT[k]` | ro | Rising edges in step `k` (0–3) of the last completed burst, valid while DONE is set |
+| `0xD4` | `CAL` | rw | Write `[8]` START with channel in `[4:0]` (both low bytes enabled). Read `[4:0]` selected channel, `[9]` BUSY, `[10]` DONE, `[19:16]` bins per period (4) |
+| `0xD8 + 4k` | `CAL_COUNT[k]` | ro | Rising edges in bin `k` (0–3) of the last completed burst, valid while DONE is set |
 
 `CAL` accepts START only for an existing, disabled channel while idle, with the PLL locked and no clock switch in progress.
 An accepted start clears DONE and sets BUSY. The selected channel's rising and falling enables stay clear until BUSY clears.
 Completion sets DONE until the next accepted start or reset. A clock switch or lost lock during the burst clears BUSY without setting DONE.
-Calibration raises no interrupt.
+Bin calibration raises no interrupt.
 
 `PEROUT` (`0x6C`) bits:
 

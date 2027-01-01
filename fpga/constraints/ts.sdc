@@ -1,5 +1,5 @@
 # Timestamper (src/ts.sv) and its clock controller (src/tsclk.sv). Three clocks are unrelated:
-# the counter clock (400 MHz from the timestamper's PLL), the system clock (100 MHz) and the
+# the counter clock (500 MHz from the timestamper's PLL), the system clock (100 MHz) and the
 # controller's 50 MHz (ts_clk50). Every crossing between them is one of:
 # - a synchroniser: its first stage is cut by register name (as for the HDMI block);
 # - a value read some clocks after the toggle that announces it: cut toward the other clock

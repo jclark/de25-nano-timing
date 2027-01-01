@@ -94,7 +94,7 @@ fpga/sim/run-ts.sh
 ```
 
 This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each timestamp to the quarter period and which edge it is marked as, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
-The calibration test supplies edges in known, unequal proportions in the four steps, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
+The bin calibration test supplies edges in known, unequal proportions in the four bins, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
 It tests the digital logic with simulated oscillator edges. The routed ring needs a board to measure its frequency and phase distribution.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
 Before that, it checks that both edges of 1 us pulses are timestamped.
@@ -107,7 +107,7 @@ To test the clock controller (`tsclk.sv`) together with the timestamper:
 fpga/sim/run-clk.sh
 ```
 
-This tests the clock controller through the register bus as the driver uses it: 10 MHz presence detection, successful switches, failing switches (absent reference, off-frequency reference, chattering PLL lock, and reference 0 refusing to lock), loss of an active reference, `NOW_LO` timeouts, `CLEAR`, the channel dividers and a calibration interrupted by loss of lock.
+This tests the clock controller through the register bus as the driver uses it: 10 MHz presence detection, successful switches, failing switches (absent reference, off-frequency reference, chattering PLL lock, and reference 0 refusing to lock), loss of an active reference, `NOW_LO` timeouts, `CLEAR`, the channel dividers and a bin calibration interrupted by loss of lock.
 A stand-in PLL model locks only on a 10 MHz signal with the right period and duty cycle.
 
 ### Formal verification
@@ -118,7 +118,7 @@ The formal checks use SymbiYosys (`sby`) with the `slang` plugin and Bitwuzla fr
 cd fpga/formal && sby -f cal.sby && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
 ```
 
-- `cal.sby` proves by induction that a calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
+- `cal.sby` proves by induction that bin calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
   It uses the full burst length with two channels and allows any response from the counter side.
   Its covers include competing writes, counting while another channel is enabled, reset and loss of lock.
 - `tsclk.sby` proves clock controller properties by unbounded k-induction: the PLL reference mux changes only while the PLL is held in reset (with the required wait before and after), `ts_done` toggles once per request, a successful switch ends on the requested reference with a settled PLL lock, a failed switch stays on the previous reference or falls back to reference 0, the PLL input always matches the mux selection (with reference 0 from the divide-by-5 counter), and a steady input is reported not present.

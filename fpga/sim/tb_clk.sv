@@ -15,7 +15,7 @@
 //    0), reference 0 itself refusing (fails without a loop), a reference lost while in use
 //    (STATUS[3]; the clock stops; NOW_LO gives up with all ones and STATUS[7]; CLEAR clears
 //    it), calibration with the reference still in use and with its lock lost,
-//    DIV ignored while enabled, and every Nth edge timestamped (1600 units apart).
+//    DIV ignored while enabled, and every Nth edge timestamped (2000 units apart).
 `timescale 1ps/1ps
 
 module refgen #(parameter time OFS = 333) (output logic o);
@@ -54,7 +54,7 @@ endmodule
 
 module tb_clk;
     localparam int NCH = 3;               // 0: an ordinary input, 1: reference 1, 2: reference 2
-    localparam int TF2 = 1250;            // the counter clock: 400 MHz
+    localparam int TF2 = 1000;            // the counter clock: 500 MHz
     localparam int TS2 = 5000;            // the system clock: 100 MHz
     localparam int T50 = 10000;           // 50 MHz
     localparam int GL = 12;               // gate: 2^12 clocks
@@ -245,7 +245,7 @@ module tb_clk;
         wr(8'h84, 3);
         rd(8'h84, d); check(d == 9, $sformatf("DIV[1] ignored while enabled (%0d)", d));
 
-        // Every 10th edge of reference 1: 1 us = 1600 units apart.
+        // Every 10th edge of reference 1: 1 us = 2000 units apart.
         n = 0; prev = 0;
         while (n < 10) begin
             rd(8'h28, d);
@@ -253,11 +253,11 @@ module tb_clk;
                 rd(8'h2c, lo); rd(8'h30, hi);
                 t = {hi, lo};
                 if (d[7:0] != 1) begin errors++; $display("FAIL: event on channel %0d", d[7:0]); end
-                if (n > 0 && t - prev != 1600) begin errors++; $display("FAIL: divided timestamps %0d apart", t - prev); end
+                if (n > 0 && t - prev != 2000) begin errors++; $display("FAIL: divided timestamps %0d apart", t - prev); end
                 prev = t; n++;
             end
         end
-        check(1, "10 divided timestamps (failures above if not 1600 apart)");
+        check(1, "10 divided timestamps (failures above if not 2000 apart)");
         rd(8'h40, d); check(d[15:8] == 0, $sformatf("no missed edges on channel 1 (%h)", d));
 
         if (errors != 0) $fatal(1, "FAILED: %0d", errors);

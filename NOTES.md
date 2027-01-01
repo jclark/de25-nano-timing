@@ -34,7 +34,7 @@ The design uses variant D, placing each header's samplers in a reserved two-LAB 
 
 Which channels end up worst changes with each compile's routing.
 In three compiles of the same source, one, three and four channels had a spread above 250 ps, and not the same channels each time.
-That is why [calibration](how-it-works.md#accuracy-and-calibration) measures the steps on the board.
+That is why [bin calibration](how-it-works.md#bin-calibration) measures bin widths on the board.
 The calibration switch must feed all four samples through one common output. If the fitter made a separate switch for each sample, the paths of the oscillator and of the signal could have different skews.
 The oscillator loop consists of a gated inverter and 62 delay cells, long enough to aim for several sampling periods per half cycle. The system clock limits how long it runs, independently of PLL lock.
 The timing constraints cut the loop at the gate. The build checks that synthesis retained every cell and introduced no other loop.

@@ -193,6 +193,7 @@ module ts10m_fv (
     logic             en1_d = 1'b0, d1_off = 1'b0;   // d1_off: the divider changed meanwhile
     wire edge1 = dut.v2[1][3] && !dut.last_f[1];
     always_ff @(posedge clk_f) begin
+        D1_due: assert (dut.due_f[1] == (dut.pre_f[1] == '0));
         en1_d <= dut.en_f[1];
         if (dut.en_f[1] && !en1_d) begin n1 <= dut.div_s[1]; d1_off <= 1'b0; end
         else if (dut.div_s[1] != n1) d1_off <= 1'b1;

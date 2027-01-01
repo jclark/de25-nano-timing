@@ -2,7 +2,7 @@
 #  - passes up fabric_subsys's ts_csr (the timestamper's registers);
 #  - the timestamper's clocks: a PLL with a 10 MHz reference from the fabric (src/tsclk.sv's
 #    clock mux: the board's 50 MHz divided by 5, or a 10 MHz input on header pin 1 or 3), with
-#    four 400 MHz outputs: 0 the counter and the timestamper's fast-side logic (ts_clk); 1 the
+#    four 500 MHz outputs: 0 the counter and the timestamper's fast-side logic (ts_clk); 1 the
 #    same at 90 degrees, for one hop of the four-phase samples (ts_clk90); 2 and 3 the samplers
 #    only, at 0 and 90 degrees (ts_sclk0, ts_sclk90: nothing else on them, so that their trees
 #    reach the samplers alike; NOTES.md, "Four-phase capture", variant D). Its reset is
@@ -32,8 +32,8 @@ setp gui_reference_clock_frequency 10.0
 setp gui_operation_mode direct
 setp gui_use_locked true
 setp gui_number_of_clocks 4
-foreach {i ps} {0 0.0 1 625.0 2 0.0 3 625.0} {
-    setp gui_output_clock_frequency$i 400.0
+foreach {i ps} {0 0.0 1 500.0 2 0.0 3 500.0} {
+    setp gui_output_clock_frequency$i 500.0
     setp gui_ps_units$i ps
     setp gui_phase_shift$i $ps
 }

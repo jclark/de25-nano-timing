@@ -26,7 +26,7 @@ When you install a newer kernel, install the `jclark-mctc-modules` package built
 The two packages must match: core 0.10 or later goes with module 0.7 or later, and core 0.9 or earlier with module 0.6 or earlier.
 From core 0.10 the periodic output has an interrupt of its own instead of an internal channel, so a newer module does not use an older core's periodic output, and an older module does not run a newer core's correctly.
 Falling-edge timestamps need core 0.11 and module 0.8 together; with either one older, the channels timestamp rising edges only.
-Calibration needs core 0.13 and module 0.9 or later together.
+Bin calibration needs core 0.13 and module 0.9 or later together.
 Module 0.9 calibrates on request. From 0.10 the driver also calibrates once at load.
 
 After rebooting, check that everything came up:
@@ -127,17 +127,19 @@ grep . /sys/class/ptp/*/clock_name
 
 This lists `jclark MCTC` alongside the Ethernet PHC.
 
-### Calibrating an input
+### Bin calibration
 
-The driver calibrates each channel once when it loads, normally at boot.
+Each channel divides the 2500 ps counter period into four intervals called bins.
+The driver measures the bin widths and stores their centres once when it loads, normally at boot.
 It does not repeat the measurement on a timer or in response to temperature changes.
 For a particularly sensitive experiment, let the board warm up and recalibrate the inputs you plan to use before enabling them.
 
-Each of the 21 channels has a file under `calibration` on the MCTC platform device.
+Each of the 21 channels has a writable sysfs file under `bin_centers` on the MCTC platform device.
+Module 0.10.1 renames the directory from `calibration` to `bin_centers`. Scripts for modules 0.9 and 0.10 need only change the directory name.
 For example, to read the table for channel 8, calibrate that channel and save the new table:
 
 ```
-table=/sys/bus/platform/devices/20011000.mctc/calibration/channel8
+table=/sys/bus/platform/devices/20011000.mctc/bin_centers/channel8
 cat "$table"
 echo calibrate | sudo tee "$table" >/dev/null
 cat "$table" | tee channel8.ps
@@ -147,8 +149,9 @@ The channel must be idle for the burst. If it is timestamping either edge or ano
 No cable or signal is needed. The write waits for the burst to finish.
 Other inputs, including the source of the counter clock, keep working.
 
-The numbers are the centres of the four steps, in picoseconds from the start of the clock period.
-If the initial measurement fails for a channel, the driver logs a warning and uses `313 938 1563 2188` for that channel, corresponding to four equal steps.
+The file contains the four bin centres in picoseconds from the start of the counter period.
+These are the exact values used for timestamping, so saving and restoring the file preserves the correction.
+If the initial measurement fails for a channel, the driver logs a warning and uses `313 938 1563 2188` for that channel, corresponding to four equal bins.
 The driver keeps tables in memory until it is unloaded. Reloading it measures all channels again.
 To restore a saved table for the same channel, board and FPGA image:
 
@@ -159,7 +162,7 @@ sudo tee "$table" < channel8.ps >/dev/null
 Supply one line of four strictly increasing decimal integers from 0 through 2499 separated by spaces or tabs.
 A table can be replaced while the channel is in use. Each event uses the table in effect when the driver processes it.
 An invalid write or failed measurement leaves the table unchanged.
-[Calibration](how-it-works.md#accuracy-and-calibration) corrects the spacing within a period. Delays between channels remain.
+[Bin calibration](how-it-works.md#bin-calibration) corrects the spacing within a period. It leaves [skew between inputs](how-it-works.md#skew) unchanged.
 
 ### Reading timestamps
 

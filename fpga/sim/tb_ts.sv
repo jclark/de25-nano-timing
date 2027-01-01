@@ -22,7 +22,7 @@ module tb_ts;
     // Rising edges: channels 0 to 11 (and the idle ones); falling edges: 6 to 16.
     localparam logic [31:0] EN_M = 32'h001e_0fff, FL_M = 32'h0001_ffc0;
     localparam int MW = (NCH + 3) / 4;
-    localparam int TF2 = 1250;            // half period of the fast clock: 400 MHz
+    localparam int TF2 = 1000;            // half period of the fast clock: 500 MHz
     localparam int TS2 = 5019;            // half period of the system clock: about 99.6 MHz
 
     localparam int TQ = TF2 / 2;          // a quarter period
@@ -358,7 +358,7 @@ module tb_ts;
         rd(A_CTRL, d); if (d != 0) fail($sformatf("CTRL %h after reset", d));
         rd(A_ENABLE, d); if (d != 0) fail($sformatf("ENABLE %h after reset", d));
         rd(A_INTERNAL, d); if (d != 32'h0010_0000) fail($sformatf("INTERNAL %h", d));
-        rd(A_FREQ, d); if (d != 1_600_000_000) fail($sformatf("FREQ %0d", d));
+        rd(A_FREQ, d); if (d != 2_000_000_000) fail($sformatf("FREQ %0d", d));
         rd(A_STATUS, d); if (d[0] != 1 || d[15:8] != 0) fail($sformatf("STATUS %h", d));
         rd(A_CLEAR, d); if (d != 0) fail($sformatf("CLEAR reads %h", d));
         rd(A_FALLING, d); if (d != 0) fail($sformatf("FALLING %h after reset", d));
@@ -428,8 +428,26 @@ module tb_ts;
         repeat (200) begin drain(); #1_000_000; end
         // Stop the edges, let the last ones through, and read everything.
         stop_edges = 1;
-        #4_000_000;
+        #8_000_000;    // longer than the generators' longest sleep
         drain();
+        // check_event discovers a skipped edge at the next received edge.
+        // End each stream with an isolated pulse so even a missed final
+        // random edge gets checked against MISSED. Require both markers
+        // on a channel configured for both edges.
+        begin
+            int before_marker [NCH];
+            for (int i = 0; i <= 16; i++) before_marker[i] = received[i];
+            @(posedge clk_f);
+            #100;
+            for (int i = 0; i <= 16; i++) drive(i, 1);
+            #1_000_000;
+            for (int i = 0; i <= 16; i++) drive(i, 0);
+            #1_000_000;
+            drain();
+            for (int i = 0; i <= 16; i++)
+                if (received[i] - before_marker[i] != int'(EN_M[i]) + int'(FL_M[i]))
+                    fail($sformatf("ch%0d: missing final marker", i));
+        end
         read_missed(nmiss);
         for (int i = 0; i < NCH; i++) begin
             if (qsize(i) != 0) fail($sformatf("ch%0d: %0d edges never arrived", i, qsize(i)));
