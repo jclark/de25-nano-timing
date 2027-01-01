@@ -98,8 +98,10 @@ frequency of the counter clock.
 The [wiring check](equiv/axi.py) elaborates the production extension
 hooks with the Platform Designer subsystem and ring oscillator as black boxes.
 It checks individual nets between the subsystem, the adapter and the
-21-channel core, including clocks, reset and IRQ. It also checks both
-connections between the core and the oscillator.
+21-channel core, including clocks, reset and IRQ. It checks the oscillator,
+the counter and clock exported to the SMTG hub, all clock controller
+connections, the order of the four references and 21 timestamp inputs,
+and the periodic output on JP2. The check ends at the hook ports.
 
 [Memory.Load](TsSpec/Memory.lean) requires ordered same-device readback.
 The HPS can see B while the write is still in the peripheral bridge.

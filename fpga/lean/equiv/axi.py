@@ -110,10 +110,39 @@ endmodule
             raise ValueError(f'wrong sampler wiring at {port}')
     if len(sampler['bin']) != 21 * (phases-1).bit_length():
         raise ValueError('wrong sampler payload width')
+    def external(name):
+        return top['ports'][name]['bits']
+
+    def connect(label, bits, expected):
+        if bits != expected or not bits or any(not isinstance(b, int) for b in bits):
+            raise ValueError(f'wrong hook wiring at {label}')
+
+    connect('hub_cnt_clk', external('hub_cnt_clk'), ts['clk_f'])
+    connect('hub_cnt', external('hub_cnt'), ts['cnt_out'])
+    connect('jp2_6_pps', external('jp2_6_pps'), ts.get('pout'))
+    # Yosys lists bits least significant first, in channel order.
+    refs = [external(f'jp{header}_{pin}_10m')[0] for header in (1, 2) for pin in (1, 3)]
+    connect('tin', ts['tin'], external('jp1_14_ptp_trig') + external('jp1_ts') +
+            external('jp2_ts') + refs + external('jp1_6_ptp_pps'))
+    ctrl = pins('u_tsclk', 'tsclk')
+    connect('clk50', ctrl['clk50'], external('ts_clk50'))
+    connect('rst_n', ctrl['rst_n'], external('sys_clk_100_reset_n'))
+    connect('ref_in', ctrl['ref_in'], refs)
+    connect('ts_ref', ctrl['ts_ref'], bridge['ts_ref_clk'])
+    connect('ts_pll_rst', ctrl['ts_pll_rst'], bridge['ts_pll_reset_reset'])
+    connect('ts_locked', ctrl['ts_locked'], bridge['ts_pll_locked_export'])
+    connect('pll_locked', ts['pll_locked'], ctrl['ts_locked'])
+    for name in ('sel', 'req', 'done', 'cur', 'fail', 'lost'):
+        connect('clk_' + name, ts['clk_' + name], ctrl['ts_' + name])
+    connect('ref_valid', ts['ref_valid'], ctrl['ref_valid'])
+    connect('ref_ok', ts['ref_ok'][:4], ctrl['ref_ok'])
+    if ts['ref_ok'][4:] != ['0'] * 3:
+        raise ValueError('unused reference flags must be zero')
+
     ring = pins('u_ts_ring', 'ts_ring_agilex5')
     for port, signal in [('run', 'cal_run'), ('out', 'cal_in')]:
         bits = ring[port]
         if len(bits) != 1 or not isinstance(bits[0], int) or bits != ts[signal] or bits[0] in used:
             raise ValueError(f'wrong calibration source wiring at {port}')
         used.update(bits)
-    print('Hook: AXI, clock, reset, IRQ, sampler and calibration source wiring match', flush=True)
+    print('Hook: AXI, clocks, reset, IRQ, sampler, calibration, hub and pin wiring match', flush=True)
