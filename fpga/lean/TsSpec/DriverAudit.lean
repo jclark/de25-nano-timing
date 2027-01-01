@@ -32,6 +32,7 @@ run_cmd do
     ``Memory.missing_readback, ``Memory.Load.after_store, ``Memory.after_readback,
     ``Examples.late_readback, ``Examples.two_cpus, ``Examples.interleaved, ``Examples.readout, ``Examples.lost_enable,
     ``Hub.three_attempts, ``Output.Program.landed, ``interrupt, ``gettime_ok,
+    ``Session.snapshotFault, ``Session.irqFault, ``Call.afterFailure,
     ``getcycles_ok, ``readNow_invalid, ``getcycles_gettime, ``Session.cycles, ``cycles_mono, ``cycles_fit,
     ``Hub.crossCycles_valid, ``Hub.crossCycles_changed]
   for decl in checked do

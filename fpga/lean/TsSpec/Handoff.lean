@@ -105,6 +105,7 @@ inductive Locked (d : Device) (period : Nat) :
       (free : (m.reserved ||| m.enabled).getLsbD k = false) :
       Locked d period s m j s {m with tables := fun i => if i = k then xs else m.tables i} j
   | ready {s m j} (live : Bool) : Locked d period s m j s {m with ready := live} j
+  | fault {s t m j} (op : Stop d m s t) : Locked d period s m j t m.fail j
   | unregister {s t m j} (op : Stop d m s t) : Locked d period s m j t m.quiet j
   | shutdown {s t m j} (op : Halt d m s t) : Locked d period s m j t m.quiet j
   | service {s t : State} {m j} (rise : t.enable = s.enable) (fall : t.falling = s.falling)
@@ -122,6 +123,7 @@ theorem Locked.step {m n} (o : Locked d period s m j t n l) :
   | skew a x => exact .skew a x
   | manual b table free => exact .manual b table free
   | ready live => exact .ready _ live
+  | fault op => exact .fault op
   | unregister op => exact .unregister op
   | shutdown op => exact .shutdown op
   | service a b c e f => exact .service a b c e f

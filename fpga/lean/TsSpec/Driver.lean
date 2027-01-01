@@ -215,28 +215,28 @@ also turns off the masks on this path. Omitting those writes while bad
 only enlarges the set of records it might discard. Timestamp conversion
 can reject a good record for range reasons. -/
 inductive Drain (d : Device) (c : Config) :
-    Nat → Bool → State → State → Nat → List Event.Event → Prop where
-  | limit {bad s} : Drain d c 0 bad s s 0 []
+    Nat → Bool → State → State → Nat → List Event.Event → Bool → Prop where
+  | limit {bad s} : Drain d c 0 bad s s 0 [] bad
   | empty {n bad s} (none : unpack (read d s EVT).1 = none) :
-      Drain d c (n+1) bad s (read d s EVT).2 0 []
-  | fault {n bad s l h u v t count out}
+      Drain d c (n+1) bad s (read d s EVT).2 0 [] bad
+  | fault {n bad s l h u v t count out failed}
       (someHeader : (read d s EVT).1.getLsbD 31)
       (low : During d (read d s EVT).2 l)
       (high : During d (read d l EVT_LO).2 h)
       (check : During d (read d h EVT_HI).2 u)
       (err : readStatus d u = false) (gap : During d (read d u STATUS).2 v)
-      (rest : Drain d c n true v t count out) :
-      Drain d c (n+1) bad s t (count+1) out
-  | pop {n bad s l h u v t r count out} (converted : Bool)
+      (rest : Drain d c n true v t count out failed) :
+      Drain d c (n+1) bad s t (count+1) out failed
+  | pop {n bad s l h u v t r count out failed} (converted : Bool)
       (readOK : Record d s l h u r)
       (valid : ∀ e ∈ s.queue.fifo, d.valid e)
       (gap : During d (read d u STATUS).2 v)
-      (rest : Drain d c n bad v t count out) :
+      (rest : Drain d c n bad v t count out failed) :
       Drain d c (n+1) bad s t (count+1)
-        (if report d c bad r && converted then r :: out else out)
+        (if report d c bad r && converted then r :: out else out) failed
 
-theorem Drain.sound {c : Config} {n bad count out}
-    (run : Drain d c n bad s t count out) :
+theorem Drain.sound {c : Config} {n bad count out failed}
+    (run : Drain d c n bad s t count out failed) :
     count ≤ n ∧ out.length ≤ count ∧
     ∀ r ∈ out, report d c bad r ∧
       ∃ a b : State, ∃ xs, a.queue.fifo = r :: xs ∧ b.queue.latch = r.tick := by
@@ -247,7 +247,7 @@ theorem Drain.sound {c : Config} {n bad count out}
     intro r mem
     have ok := (ih.2.2 r mem).1
     simp [report] at ok
-  | @pop n bad a l h u v t r count out converted readOK valid _ _ ih =>
+  | @pop n bad a l h u v t r count out failed converted readOK valid _ _ ih =>
     obtain ⟨xs, head, latch⟩ := readOK.head valid
     split
     · rename_i sending
@@ -262,14 +262,18 @@ def drainLimit (depth : Nat) := min (2 * depth) 128
 
 /-- The pre-drain STATUS check also runs on an empty interrupt.
 Periodic output service is independent of the event latch. -/
+def irqResult (d : Device) (c : Config) (bad : Bool) (entry t : State)
+    (count : Nat) (out : List Event.Event) (failed : Bool) :=
+  ∃ start, During d (read d entry STATUS).2 start ∧
+    Drain d c (drainLimit d.depth) (bad || !readStatus d entry) start t count out failed
+
 def irq (d : Device) (c : Config) (bad : Bool) (entry t : State)
     (count : Nat) (out : List Event.Event) :=
-  ∃ start, During d (read d entry STATUS).2 start ∧
-    Drain d c (drainLimit d.depth) (bad || !readStatus d entry) start t count out
+  ∃ failed, irqResult d c bad entry t count out failed
 
 theorem irq_bound {c : Config} {count : Nat} {bad : Bool} {out : List Event.Event}
     (run : irq d c bad s t count out) : count ≤ 2 * d.depth ∧ count ≤ 128 := by
-  obtain ⟨_,_,drain⟩ := run
+  obtain ⟨_,_,_,drain⟩ := run
   have limit := drain.sound.1
   unfold drainLimit at limit
   omega
@@ -281,7 +285,7 @@ theorem irq_after_change {c c' : Config} {k count : Nat} {up down bad : Bool}
     count ≤ 2 * d.depth ∧ out.length ≤ count ∧
       ∀ r ∈ out, r.header.channel = k →
         (if r.header.falling then down else up) ∧ w.tick.toNat ≤ r.tick.toNat ∧ ¬w.old r := by
-  obtain ⟨_,_,drain⟩ := run
+  obtain ⟨_,_,_,drain⟩ := run
   obtain ⟨fuel, len, good⟩ := drain.sound
   refine ⟨Nat.le_trans fuel (Nat.min_le_left ..), len, ?_⟩
   intro r sent ch
@@ -297,14 +301,14 @@ theorem irq_off {c : Config} {k count : Nat} {bad : Bool} {out : List Event.Even
     (off : c.rise.getLsbD k = false ∧ c.fall.getLsbD k = false)
     (run : irq d c bad s t count out) :
     ∀ r ∈ out, r.header.channel ≠ k := by
-  obtain ⟨_,_,drain⟩ := run
+  obtain ⟨_,_,_,drain⟩ := run
   intro r mem eq
   have pass := (drain.sound.2.2 r mem).1
   simp [report, Accounting.deliver, Accounting.selected, Config.selection, eq, off.1, off.2] at pass
 
 theorem irq_bad {c : Config} {count : Nat} {bad : Bool} {out : List Event.Event}
     (fault : bad || !readStatus d s) (run : irq d c bad s t count out) : out = [] := by
-  obtain ⟨_,_,drain⟩ := run
+  obtain ⟨_,_,_,drain⟩ := run
   cases out with
   | nil => rfl
   | cons r xs =>

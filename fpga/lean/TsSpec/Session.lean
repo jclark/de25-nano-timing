@@ -45,10 +45,13 @@ inductive Call (d : Device) (period : Nat) (b : Boundary) : Client → Boundary 
   | missed {t} (bank : Nat) (valid : 4*bank < d.channels)
       (active : b.ram.enabled &&& (15#32 <<< (4*bank)) ≠ 0) (g : During d b.hw t) :
       Call d period b .irq {b with hw := t,ram := account d b.hw t b.ram bank}
-  | drain {t count out} (op : irq d b.ram.cfg b.ram.bad b.hw t count out) :
+  | drain {t count out} (op : irqResult d b.ram.cfg b.ram.bad b.hw t count out b.ram.bad) :
       Call d period b .irq {b with hw := t}
-  | snapshot {h t r} (x : Snapshot d b.hw h t r) :
+  | snapshot {h t r} (x : Snapshot d b.hw h t r) (fresh : b.ram.bad = false) (ok : readStatus d t) :
       Call d period b .ptp {b with hw := t}
+  | fault {c u v t} (fresh : b.ram.bad = false) (pre : Frame d b.hw u)
+      (err : readStatus d u = false) (stop : Stop d b.ram u v) (tail : Frame d v t) :
+      Call d period b c {b with hw := t, ram := b.ram.fail, phc := {b.phc with on := false}}
   | adjust {h t r} (x : Snapshot d b.hw h t r) (ok : readStatus d t)
       (good : b.ram.bad = false) (op : Adjustment) (first : Int) (armed : Bool) :
       Call d period b .ptp {b with hw := t, phc := changeClock b.phc op first (now d b.hw h r).toNat armed}
@@ -89,7 +92,9 @@ theorem Call.project (op : Call d period b c a) (h : History d period b.hw b.ram
   | drain x =>
     obtain ⟨_,g,drain⟩ := x
     exact ⟨drain.frame.history (.next h (.hardware g)),clock,rfl,rfl⟩
-  | snapshot x => exact ⟨x.frame.history h,clock,rfl,rfl⟩
+  | snapshot x _ _ => exact ⟨x.frame.history h,clock,rfl,rfl⟩
+  | fault _ pre _ stop tail =>
+    exact ⟨tail.history (.next (pre.history h) (.fault stop)),.service clock _,rfl,rfl⟩
   | adjust x _ _ _ _ _ => exact ⟨x.frame.history h,.adjust clock _ _ _ _,rfl,rfl⟩
   | output _ f _ _ => exact ⟨f.history h,.service clock _,rfl,rfl⟩
 
