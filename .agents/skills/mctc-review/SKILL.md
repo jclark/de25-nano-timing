@@ -17,7 +17,10 @@ HEAD and relevant untracked source files. On a clean tree use the latest commit
 (against its first parent for a merge). For a branch use the merge base with
 the requested base or local main. State the comparison. A named operation
 can be reviewed without a diff. Read both ends of each changed interaction,
-including unchanged callers and consumers. Stop at the affected behaviours.
+including unchanged callers and consumers. If a premise changes, trace
+each use of the old premise even when the change is confined to prose.
+For a branch or release range, check how the changes work together at
+the tip. Keep the review to the affected behaviours.
 
 ## Verification updates
 
@@ -81,12 +84,13 @@ Follow the applicable paths together for the same operation.
   instances in `fpga/lean/equiv/` and `fpga/formal/`. Look for a boundary
   case lost in a reduced instance or a stub in `kernel/verify/`.
 
-For example, after a calibration timeout, follow an immediate enable of
-the same channel. Software can release its reservation while hardware still
-masks writes. Can a cache hit or a successful write readback leave software
-reporting an enabled channel that the device ignores? Check the CAL guard,
-the actual mask update and the premises of the Lean enable result before
-calling this a defect.
+After a timeout or failure, follow the next user of each shared resource.
+Try another channel or callback as well as a retry. Check what remains
+busy, what can still complete and who can observe that completion.
+For example, a calibration timeout can release the software reservation
+while hardware still masks writes. Check both an immediate enable on that
+channel and the next channel's use of the same calibration engine during
+probe. Trace the actual mask or table change through to the caller's result.
 
 Use `hps-assumptions.md` for HPS behaviour and the contracts in
 `fpga/lean/driver.md` for Linux behaviour. Treat these as premises.
