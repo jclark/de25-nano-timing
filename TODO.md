@@ -2,11 +2,11 @@
 
 These checks need a board. See [PLAN.md](PLAN.md) for design work.
 Besides those below, test transmit and receive on each
-[additional UART](how-it-works.md#serial-ports).
+[additional UART](doc/how-it-works.md#serial-ports).
 
 ## Register interface
 
-- Exercise reset and recovery with the [current core and module](install.md#installation).
+- Exercise reset and recovery with the [current core and module](doc/install.md#installation).
   Verify that RESET invalidates the old time mapping, input selections
   and output. Reload the driver and check that the clock works again.
 
@@ -41,7 +41,7 @@ Besides those below, test transmit and receive on each
 
 ## Timestamp inputs and delays
 
-- Check [channel calibration](install.md#bin-calibration) with core 0.18
+- Check [channel calibration](doc/install.md#bin-calibration) with core 0.18
   and module 0.17. Save a table, restore defaults, reload the saved line
   and compare readback. Check that skew survives a burst and that a
   second channel continues reporting events.
@@ -49,7 +49,7 @@ Besides those below, test transmit and receive on each
   from JP2 pin 40 and JP1 pin 6 on the same image. Check both divider
   modes and repeat the ring measurement with the onboard reference.
 - Test both edge directions on channels 1–7 and 9–15.
-- Check the [bin widths](how-it-works.md#bin-calibration) independently
+- Check the [bin widths](doc/how-it-works.md#bin-calibration) independently
   with a PPS source whose phase drifts relative to the counter. Collect
   several thousand edges per input and compare the distribution across
   bins with the oscillator's distribution before rounding to nanoseconds.
@@ -61,7 +61,7 @@ Besides those below, test transmit and receive on each
 
 ## Periodic output
 
-Use [JP2 pin 6 and a timestamp input](wiring.md#measuring-outputs-against-inputs).
+Use [JP2 pin 6 and a timestamp input](board/de25-nano/doc/wiring.md#measuring-outputs-against-inputs).
 
 - Measure the combined delay through the output pin, jumper and input path.
 - Try periods between 1 ms and 1 s. Test the minimum pulse and gap of 100 ns.

@@ -9,7 +9,7 @@ Without interpolation, the timestamp resolution is the 400 MHz clock period, 2.5
 The first design used four phases for 625 ps resolution. The current design uses twelve for about 208 ps.
 The main difficulty is keeping the sampling instants equally spaced. Both the input and the clock take different routes to each flip-flop.
 
-To compare four-phase variants, we used the centre of each sampler's setup and hold window for a rising edge at the pin, taken from Quartus's timing model (`fpga/test-fourphase/window6.sh`):
+To compare four-phase variants, we used the centre of each sampler's setup and hold window for a rising edge at the pin, taken from Quartus's timing model (`board/de25-nano/test-fourphase/window6.sh`):
 
 | Variant | Approach | Spread of the four instants in a channel (slow corner) |
 |---|---|---|
@@ -120,7 +120,7 @@ Two things have not been measured yet: the hub's fixed delay between its two cap
 ## Header pins as 10 MHz PLL references
 
 Of the 72 signal pins on the two headers, four were identified as potential PLL reference inputs: pins 1 and 3 of each header.
-A standalone test compile (`fpga/test-refclk/`) drove a 10 MHz reference into pin 1 of each header and generated 400 MHz from it with timing met.
+A standalone test compile (`board/de25-nano/test-refclk/`) drove a 10 MHz reference into pin 1 of each header and generated 400 MHz from it with timing met.
 Pins 3 were not tested in that standalone compile.
 
 In the full design built on de25-nano-debian, all four pins are used as the 10 MHz inputs, routed to the counter PLL through a fabric clock multiplexer rather than directly (pin 3 has no direct path to any PLL, and JP1 pin 1 reaches only the base design's system PLL).
@@ -145,7 +145,7 @@ An edge-block PLL receives its reference right there.
 For a PLL in a middle block, Quartus routes the reference from the right edge across another block's I/O wiring into the middle block (a hop to which the timing model assigns zero delay), and the PLL never locks: not on a header pin, not on the onboard clock, not when released from reset immediately, and not when tried minutes after configuration.
 Quartus 26.3 emits no error or warning for this placement.
 
-Both fabric-fed PLLs are therefore pinned to edge sites (`fpga/assignments.qsf`, and in the base design), and `fpga/check.py` fails any build that places them elsewhere.
+Both fabric-fed PLLs are therefore pinned to edge sites (`board/de25-nano/assignments.qsf`, and in the base design), and `board/de25-nano/check.py` fails any build that places them elsewhere.
 A middle-block PLL should still work from a clock pin in its own bank, though this has not been tested.
 
 ## Periodic output

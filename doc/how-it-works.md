@@ -39,8 +39,8 @@ The clock's time is kept in software as a counter value, the time at that counte
 Setting or adjusting the clock changes only those three numbers and nothing in the FPGA, so timestamps from all channels always come from one undisturbed counter.
 
 The [0.3 register specification](interface.md) defines the hardware/software interface.
-[`ts.sv`](fpga/src/ts.sv) supplies the counter and switched inputs to
-[`ts_multiphase`](fpga/src/ts_multiphase.sv). The [sampler interface](sampler.md)
+[`ts.sv`](../fpga/src/ts.sv) supplies the counter and switched inputs to
+[`ts_multiphase`](../fpga/src/ts_multiphase.sv). The [sampler interface](sampler.md)
 returns a hit, direction, tick and bin per channel to capture and calibration.
 
 ## Timestamp resolution
@@ -62,7 +62,7 @@ If it is at phase 0 of tick 101, the edge is in bin 11 of tick 100.
 The sampler takes the counter value from six ticks earlier in the first case and seven in the second.
 The subtraction wraps modulo 2⁶⁴. Falling edges use the same numbering.
 
-[The edge proof](fpga/lean/TsSpec/Edge.lean) works in sample intervals.
+[The edge proof](../fpga/lean/TsSpec/Edge.lean) works in sample intervals.
 With transitions at least twelve intervals apart there is at most one change in a window.
 Each rising transition gives one hit in the correct bin. The window argument covers both directions.
 A sample taken just as the input changes may resolve either way.
@@ -128,7 +128,7 @@ Consecutive empty bins share that boundary. If a centre rounds to the end of the
 the FPGA uses the last representable value inside it, 2.5 ns minus 2⁻³² ns.
 Readback preserves these Q32 positions. Ten decimal places suffice to recover every value on writeback.
 
-On the 100 MHz system clock, [the table unit](fpga/src/ts_centers.sv)
+On the 100 MHz system clock, [the table unit](../fpga/src/ts_centers.sv)
 calculates the positions and their unsigned Q16 fractions with a shared
 divider. It writes a private bank, then switches the channel to that bank
 in one cycle. Reset and DEFAULT select the equal positions in ROM.
@@ -161,7 +161,7 @@ Quartus's timing models give an earliest and a latest delay for each input, whic
 they give only a rough idea of the skew between two inputs. They also exclude external
 circuitry, board traces and cables. An accurate correction has to be measured.
 
-The [calibration program](calibrate/README.md) sends the oscillator through a divider.
+The [calibration program](../calibrate/README.md) sends the oscillator through a divider.
 One register drives JP2 pin 40 and the internal input of channel 20.
 The jumper returns that edge to each input in turn. Subtracting the mean
 delay for a reference input cancels the delay through the output and jumper
@@ -181,7 +181,7 @@ divided by 65536 and subtracts the skew scaled by the current period
 divided by the nominal period. It rounds each signed contribution down
 in units of 2⁻³² ns. The signed offset can extend beyond either end of
 the tick. Only the final timestamp is rounded to whole nanoseconds.
-To find it, [measure the relative delays](plan/skew-calibration.md#measuring-skew)
+To find it, [measure the relative delays](../plan/skew-calibration.md#measuring-skew)
 using an edge common to the inputs.
 
 ## Clocking and 10 MHz references
@@ -303,7 +303,7 @@ Reading `EVT` until bit 31 is `0`, and clearing `PEND`, lowers the interrupt.
 The driver reads at most twice the FIFO depth per interrupt, capped at 128 records. Any remaining records keep the interrupt asserted.
 Because the bridge posts writes, read `STATUS` back before relying on a write having taken effect.
 
-The device tree node in `fpga/overlay/mctc.dtso` (with binding `kernel/binding/jclark,mctc.yaml`) is:
+The device tree node in `board/de25-nano/overlay/mctc.dtso` (with binding `kernel/binding/jclark,mctc.yaml`) is:
 
 ```
 mctc@20011000 {
@@ -347,7 +347,7 @@ The periodic output has the following limits and properties:
   The driver arms the next edge according to the output's state (`ARM` clear), which it checks on the output's interrupt and once per second on a timer, so the timer alone would keep the output going.
 - A start time in the past is not an error: the first pulse is the next future edge on the same period grid.
 - The output's edges are not timestamped inside the FPGA.
-  To see them on the same scale as the external inputs, connect JP2 pin 6 to an input (see [Measuring outputs against inputs](wiring.md#measuring-outputs-against-inputs)).
+  To see them on the same scale as the external inputs, connect JP2 pin 6 to an input (see [Measuring outputs against inputs](../board/de25-nano/doc/wiring.md#measuring-outputs-against-inputs)).
 - The output stays low while disabled, during a counter clock switch, and whenever the counter PLL is not locked.
 
 As a pulse starts, the counter domain latches `target + width` internally for the falling edge, so the driver can write the next target while the output is still high.
@@ -369,7 +369,7 @@ The base design routes `EMAC1` to the FPGA and ties it off, which makes the SoC 
 The driver never touches `EMAC0` (the board's Ethernet port) or the Ethernet PHC.
 To take a cross-timestamp, the driver toggles `EMAC1`'s general-purpose output to trigger the hub and reads the two captured values through `EMAC1`'s MDIO registers.
 It checks each captured value against readings taken just before and just after the trigger.
-The driver reads each counter's four words from high to low. If the [hub updates a snapshot](hps-assumptions.md#cross-timestamps) during readout, the last word contains the new low 16 bits.
+The driver reads each counter's four words from high to low. If the [hub updates a snapshot](../fpga/lean/altera/hps-assumptions.md#cross-timestamps) during readout, the last word contains the new low 16 bits.
 Those bits identify at most one value in a range spanning fewer than 65,536 ticks.
 Both cross-timestamp operations can return `-EAGAIN` if a delay stretches either bracket to 65,536 ticks or more (about 164 µs at 400 MHz).
 
@@ -388,7 +388,7 @@ The `jclark,smtg-mac` device tree property names the MAC to use.
 The driver takes that MAC's clocks and resets from its device tree node, and refuses to use a node that is enabled for Ethernet.
 Without this property, the MCTC clock still works but has no cross-timestamp support.
 
-The two captures share a trigger. The [hub interface](hps-assumptions.md#cross-timestamps) gives no bound on their relative delay.
+The two captures share a trigger. The [hub interface](../fpga/lean/altera/hps-assumptions.md#cross-timestamps) gives no bound on their relative delay.
 
 ## Linux driver
 

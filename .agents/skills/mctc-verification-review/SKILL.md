@@ -17,8 +17,8 @@ checks could miss it and why.
 
 ## Coverage
 
-Start from the promises to a clock user in `README.md`, `how-it-works.md`,
-`install.md`, `interface.md`, `sampler.md` and the binding. Include failure
+Start from the promises to a clock user in `README.md`, `doc/how-it-works.md`,
+`doc/install.md`, `doc/interface.md`, `doc/sampler.md` and the binding. Include failure
 and recovery. Build a compact map of claims to evidence across the project.
 Include sampling and event delivery, loss accounting, references and clock
 failure, calibration and skew, PHC and cycle arithmetic, cross-timestamps,
@@ -33,7 +33,7 @@ a claim has no owner. Use `PLAN.md`, `plan/` and `TODO.md` to distinguish
 planned work from evidence in place.
 
 Trace high-impact or weakly supported claims end to end. Include a path
-that appears well covered. Use the coverage descriptions in `build.md`,
+that appears well covered. Use the coverage descriptions in `doc/build.md`,
 `fpga/lean/{driver,microarchitecture}.md` and `kernel/verify/README.md`
 as indexes. Inspect actual definitions, jobs and entry points.
 
@@ -48,8 +48,8 @@ as indexes. Inspect actual definitions, jobs and entry points.
   Check which production dimensions, compile options and states survive.
   Look for a shared mistake in the implementation and its expected results.
 - **Platform and physical evidence.** Check the boundary between
-  `fpga/ext/`, Tcl, constraints, post-fit checks, board checks and
-  `hps-assumptions.md`. Identify new dependencies, outdated premises and
+  `board/de25-nano/ext/`, Tcl, constraints, post-fit checks, board checks and
+  `fpga/lean/altera/hps-assumptions.md`. Identify new dependencies, outdated premises and
   observations being treated as guarantees. Send precise manual questions
   to a separate TRM review. Keep vendor research outside this audit.
 - **Routine coverage.** Compare `AGENTS.md` and the documented commands

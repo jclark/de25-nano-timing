@@ -12,14 +12,14 @@ nominal 208 ps interval. Preserve the buffers through synthesis and control
 their placement. Check the fitted sampling instants at every corner and
 over several fitter seeds. Look for taps that change order or cross the
 tick boundary. If the order is stable, measure the resulting bin widths by
-[code density](../how-it-works.md#bin-calibration). Compare the widest bin
+[code density](../doc/how-it-works.md#bin-calibration). Compare the widest bin
 and the RMS quantisation error with those of an unmodified channel.
 
-Keep the [sampler interface](../sampler.md). Model the decoder in Lean
+Keep the [sampler interface](../doc/sampler.md). Model the decoder in Lean
 before implementing it. Resolve both directions and account for the
 reversed tap order, ambiguous samples and counter wrap. Test mixed channel
 types through calibration, capture and readout. The core currently has
-one `BINS` parameter. The [register interface](../interface.md#access-and-discovery)
+one `BINS` parameter. The [register interface](../doc/interface.md#access-and-discovery)
 allows different counts per channel and the driver accepts up to 128.
 
 For Agilex 5, use LUTs. Carry lookahead can make tap delays uneven and

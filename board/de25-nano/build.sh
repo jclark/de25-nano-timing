@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the timing core image and its package.
 #
-# Usage: fpga/build.sh
+# Usage: board/de25-nano/build.sh
 # Output: build/fpga/fpga.rbf                         the core image
 #         build/fpga/fpga.dtbo                        its device tree overlay
 #         build/fpga/window6.txt                      the sampling instants per channel
@@ -27,7 +27,8 @@
 # Start again from clean after a source change: rm -rf build/quartus
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-build=$(dirname "$here")/build out=$build/fpga
+root=$(cd "$here/../.." && pwd)
+build=$root/build out=$build/fpga core=$build/core
 fail() { echo "timing build.sh: $*" >&2; exit 1; }
 [ $# -eq 0 ] || { sed -n '2,26p' "$0"; exit 2; }
 BASE_REPO=${BASE_REPO:-https://github.com/jclark/de25-nano-debian}
@@ -42,7 +43,14 @@ fi
 [ -f "$BASE/out/u-boot/u-boot-spl-dtb.hex" ] || fail "no $BASE/out/u-boot/u-boot-spl-dtb.hex: run $BASE/u-boot/build.sh"
 
 export PYTHONDONTWRITEBYTECODE=1
-WORK=$build/quartus OUT=$out "$BASE/fpga/build.sh" "$here"
+# The base takes a derived design from one directory, with its RTL in src/.
+rm -rf "$core"
+mkdir -p "$core"
+for f in core.conf platform-designer.txt assignments.qsf ext tcl constraints overlay; do
+    cp -R "$here/$f" "$core/"
+done
+cp -R "$root/fpga/src" "$core/"
+WORK=$build/quartus OUT=$out "$BASE/fpga/build.sh" "$core"
 BASE=$BASE "$here/test-fourphase/window6.sh" > "$out/window6.txt"
 "$here/check.py" --window6 "$out/window6.txt" --json "$out/check.json" ||
     fail "the checks failed: see above, and $out/check.json"

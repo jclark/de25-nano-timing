@@ -36,8 +36,8 @@ dependencies. Follow the behaviour into unchanged files too.
   covers, parameters, stimulus, scoreboards and replay expectations.
 - In `kernel/verify/` and `kernel/test/`, check C contracts, shims, fault
   injection, arithmetic references, function inventories and variants.
-- For physical changes, check constraints, `fpga/check.py` and the timing
-  extraction scripts used by `fpga/build.sh`.
+- For physical changes, check constraints, `board/de25-nano/check.py` and the timing
+  extraction scripts used by `board/de25-nano/build.sh`.
 
 Follow imports, generators and runners to confirm the relevant checks are
 still selected and reach the changed path. For each affected check, verify
@@ -49,8 +49,8 @@ when the implementation is correct.
 ## Evidence
 
 For each affected behaviour, state privately what a caller or pin must observe,
-including failure. Start from the relevant contract in `interface.md`,
-`sampler.md`, `kernel/binding/` or the callback contract in `kernel/verify/README.md`. Derive the production behaviour
+including failure. Start from the relevant contract in `doc/interface.md`,
+`doc/sampler.md`, `kernel/binding/` or the callback contract in `kernel/verify/README.md`. Derive the production behaviour
 independently before using a model as an explanation.
 
 Use `fpga/lean/driver.md`, `fpga/lean/microarchitecture.md` and
@@ -80,7 +80,7 @@ Follow the applicable paths together for the same operation.
   state, follow lock release, IRQ, worker, timeout and teardown paths as
   relevant. For clocked logic, compare reset, simultaneous edges, stopped
   clocks and crossing assumptions with the actual wiring and constraints.
-  Check production parameters in `fpga/ext/logic.svh` against the specific
+  Check production parameters in `board/de25-nano/ext/logic.svh` against the specific
   instances in `fpga/lean/equiv/` and `fpga/formal/`. Look for a boundary
   case lost in a reduced instance or a stub in `kernel/verify/`.
 
@@ -92,7 +92,7 @@ while hardware still masks writes. Check both an immediate enable on that
 channel and the next channel's use of the same calibration engine during
 probe. Trace the actual mask or table change through to the caller's result.
 
-Use `hps-assumptions.md` for HPS behaviour and the contracts in
+Use `fpga/lean/altera/hps-assumptions.md` for HPS behaviour and the contracts in
 `fpga/lean/driver.md` for Linux behaviour. Treat these as premises.
 If the change needs a new or stronger external guarantee, state the
 missing premise and its effect, then continue the review locally.

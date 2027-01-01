@@ -7,7 +7,7 @@
 set -u
 Q=$HOME/altera/26.3/quartus/bin
 src=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-w=$src/../../build/trials/place17
+w=$src/../../../build/trials/place17
 rm -rf "$w"; mkdir -p "$w"; cd "$w"
 cp "$src/place17.sv" "$src/tic4p.sdc" .
 $HOME/altera/26.3/qsys/bin/ip-deploy --family="Agilex 5" --part=A5EB013BB23BE4SCS --component-name=altera_iopll \

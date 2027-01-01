@@ -8,7 +8,7 @@ The absolute delay shared by the inputs cancels.
 Compare the measured skew with the range of delays in the build's `build-info.json`.
 Check whether the timing model that best predicts the
 measured bin widths also predicts inter-channel delays. The oscillator
-used for [bin calibration](../how-it-works.md#bin-calibration) bypasses
+used for [bin calibration](../doc/how-it-works.md#bin-calibration) bypasses
 the path from the pin to the input switch.
 
 ## Measuring skew
@@ -31,11 +31,11 @@ Use a source that drifts in phase relative to the counter. Check that the
 edges cover the whole tick. Include any external circuitry whose delay
 the correction should cover. Use rising edges. The delay of a falling
 edge depends much more on the cable, and bin calibration counts rising edges.
-Use [fractional external timestamps](../install.md#reading-timestamps).
+Use [fractional external timestamps](../doc/install.md#reading-timestamps).
 Keep the signed fractions through subtraction and averaging.
 
 With the reference skew set to zero, add the measured residual to any
-[skew correction](../install.md#input-skew) already applied to the input
+[skew correction](../doc/install.md#input-skew) already applied to the input
 under test. Repeat the comparison to check the residual. Determine whether
 the correction can be reused across temperatures, boards or FPGA builds.
 The [calibration file](../calibrate/README.md#calibration-file) identifies the
@@ -52,7 +52,7 @@ inputs on a bare DE25-Nano. With no 10 MHz source connected, the Ethernet PHC
 and the MCTC counter both run from the board's crystal. Their relative
 phase can stay fixed, so averaging does little to reduce the bin error.
 
-The [bin calibration](../how-it-works.md#bin-calibration) ring oscillator
+The [bin calibration](../doc/how-it-works.md#bin-calibration) ring oscillator
 supplies a divider that sends the same edge to **JP2 pin 40** (FPGA pin `BV16`) and to channel 20. The jumper takes
 the signal back through the entire input path. Leave one end on pin 40
 and move the other along the outer row of each header, even pins 14 to 28.

@@ -1,12 +1,12 @@
 # Skew calibration
 
-`skew.py` measures the [skew](../how-it-works.md#skew-calibration) of the MCTC's external timestamp inputs.
+`skew.py` measures the [skew](../doc/how-it-works.md#skew-calibration) of the MCTC's external timestamp inputs.
 It runs on the board and shows a web page that guides you in connecting a jumper to one pin after another.
 The result is a file of corrections that you can load into the driver.
 
 It needs Python 3 and nothing outside Python's standard library.
 The de25-nano-debian image does not include Python: install it with `sudo apt install python3`.
-The kernel must have the [fractional PTP patch](../install.md#reading-timestamps).
+The kernel must have the [fractional PTP patch](../doc/install.md#reading-timestamps).
 
 ## Running a calibration
 
@@ -44,7 +44,7 @@ The page shows which pin to use. By default the program selects the ring when th
 | `--source ethernet` | JP1 pin 6 | Ethernet PHC periodic output 1, about 500 Hz |
 
 For Ethernet the two clocks must run from different oscillators. For example, connect a 10 MHz oscillator to JP1 pin 3.
-The MCTC [uses it by default](../install.md#selecting-the-clock-reference) while the [Ethernet PHC](../install.md#clocking-the-ethernet-phc) stays on the board crystal.
+The MCTC [uses it by default](../doc/install.md#selecting-the-clock-reference) while the [Ethernet PHC](../doc/install.md#clocking-the-ethernet-phc) stays on the board crystal.
 This method takes over the Ethernet output and turns it off at the end. Restart any program generating a PPS there.
 The ring methods leave both periodic outputs alone.
 
@@ -56,7 +56,7 @@ The file is saved in the current directory and can be downloaded from the page. 
 sudo ./skew.py load FILE
 ```
 
-Each `channelN` line is the skew in nanoseconds, in the form that [`channelN/skew`](../install.md#input-skew) takes.
+Each `channelN` line is the skew in nanoseconds, in the form that [`channelN/skew`](../doc/install.md#input-skew) takes.
 The values are for rising edges.
 Load the file again after each reboot or driver reload.
 It applies to one board and one FPGA image, and `load` refuses a file made with another image.
@@ -65,7 +65,7 @@ It applies to one board and one FPGA image, and `load` refuses a file made with 
 
 The jumper carries the signal to one input at a time, and channel 20 timestamps the same edges inside the FPGA.
 The mean difference between the two is the delay of that path. Subtracting the reference input's mean leaves the skew, since the output, the jumper and channel 20 are common to all.
-Only rising edges are timed. The delay of a falling edge depends much more on the cable, and the [bin calibration](../how-it-works.md#bin-calibration) counts rising edges.
+Only rising edges are timed. The delay of a falling edge depends much more on the cable, and the [bin calibration](../doc/how-it-works.md#bin-calibration) counts rising edges.
 The reference is measured again at the end. The skew is taken from the mean of its two measurements, and their difference shows how repeatable the numbers are.
 
 Rounding to the sampler's bins averages out only if the edges fall evenly over the whole 2.5 ns tick.
@@ -90,4 +90,4 @@ The web page is one front end. Everything else is in the `skewcal` package and k
 A terminal or desktop program can use `Session` directly, in place of the call to `web.serve()` in `skew.py`.
 It can also run on another machine and use the JSON interface described at the top of `web.py`.
 
-`python3 test_skew.py` runs the whole procedure on the simulated board without a front end, and checks `layout.py` against the tables in [wiring.md](../wiring.md).
+`python3 test_skew.py` runs the whole procedure on the simulated board without a front end, and checks `layout.py` against the tables in [wiring.md](../board/de25-nano/doc/wiring.md).

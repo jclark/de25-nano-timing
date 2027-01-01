@@ -112,7 +112,7 @@ The HPS can see B while the write is still in the peripheral bridge.
 `Axi.readback` proves the local ordering if both halves of an earlier
 pending write reach the adapter by the AR handshake. AXI allows channels
 to arrive independently, so this is a requirement on the master and
-interconnect. The [peripheral test](../../build.md#simulation) checks
+interconnect. The [peripheral test](../../doc/build.md#simulation) checks
 specific generated paths and traffic sequences. It does not prove CPU
 or interconnect ordering for all traffic.
 
@@ -193,7 +193,7 @@ also need clock and service assumptions.
 
 ### Progress at the bus
 
-[Progress](TsSpec/Progress.lean) sets the [interface deadlines](../../interface.md)
+[Progress](TsSpec/Progress.lean) sets the [interface deadlines](../../doc/interface.md)
 in nanoseconds. `Job.visible` relates completion to the driver's register
 tests, including BUSY after disarming. A negative result such as NOW_FAILED
 counts as completion. An implementation must exhibit completion by the
@@ -260,11 +260,11 @@ observation history.
   increments between observations, successive differences recover every
   miss, allowing one still owed until a stable sample. The four-bit
   counter can wrap. The software byte still wraps at 256. The proof
-  assumes ordered transitions, supported by the [Gray path constraint](../constraints/ts.sdc).
+  assumes ordered transitions, supported by the [Gray path constraint](../../board/de25-nano/constraints/ts.sdc).
   `overlapping` gives a counterexample if transitions overlap. Physical
   timing and resolution of metastability are assumptions.
 
-The [post-fit analysis](../test-fourphase/window6.tcl) checks the Gray
+The [post-fit analysis](../../board/de25-nano/test-fourphase/window6.tcl) checks the Gray
 paths against 2.4 ns for a 2.5 ns source period. It checks pulse start
 against the returning arm toggle and clock result bits against done.
 Both use a 5 ns limit, leaving half the 10 ns observation interval for
@@ -355,7 +355,7 @@ in the fitted destinations requires checking the inventory again.
 
 Quartus excludes automatically identified chains from its design MTBF.
 The script marks the first stages for analysis in memory and discards
-these assignments on close. [check.py](../check.py) checks every expected
+these assignments on close. [check.py](../../board/de25-nano/check.py) checks every expected
 chain at every corner, including the slack from the first stage to the
 second. Quartus's total settling time can include slack after the second
 stage. The per-chain MTBF check uses the tool's highest reporting band
@@ -433,7 +433,7 @@ loss of lock. A synchronous reset starts a new history.
 
 The [Linux driver model](driver.md) connects these transactions to RAM
 visibility, posted writes, concurrent calibration and service histories
-from probe through unregistration. The [host replay](../../build.md)
+from probe through unregistration. The [host replay](../../doc/build.md)
 exercises the production C against scripted observations.
 
 ### Event delivery
@@ -504,6 +504,6 @@ frontend, Yosys transformations, cell translator and handwritten mappings. Its s
 listed two-state instances. The flattened comparison ends at the sampler,
 calibration source and clock-controller ports. The outer wiring in `Joined` is handwritten Lean.
 Changing the RTL dimensions requires another comparison for those dimensions.
-The [RTL harnesses](../../build.md#formal-verification) cover additional
+The [RTL harnesses](../../doc/build.md#formal-verification) cover additional
 configurations. Physical sampling, metastability, clock quality, placement
 and timing still require their own checks.

@@ -2,8 +2,8 @@
 # Exercise Platform Designer's complete lightweight path after IP generation.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-out=$(realpath -m "$here/../../build/sim/peripheral")
-cd "${1:-$here/../../build/quartus/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55}"
+out=$(realpath -m "$here/../../../build/sim/peripheral")
+cd "${1:-$here/../../../build/quartus/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55}"
 if (( $# )); then shift; fi
 mkdir -p "$out"
 python3 "$here/peripheral.py" > "$out/tb.sv"
@@ -33,6 +33,6 @@ while read -r src; do
     esac
 done < "$out/files" > "$out/sources"
 verilator --binary --timing -j 4 -Wno-fatal -Wno-lint -Wno-style --top-module tb \
-    --Mdir "$out/obj" -I"$here" "$out/tb.sv" "$here/axi_target.sv" \
+    --Mdir "$out/obj" -I"$here" "$out/tb.sv" "$here/../../../fpga/sim/axi_target.sv" \
     src/ts.sv src/ts_*.sv "${video[@]}" -f "$out/sources" >/dev/null
 exec "$out/obj/Vtb" "$@"

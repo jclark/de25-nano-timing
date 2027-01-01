@@ -98,15 +98,15 @@ Pin 1 is for an external reference that may come and go.
 These pins are input-only with weak pull-ups, so nothing toggles if nothing is connected, and the counter then runs from the onboard oscillator.
 Any of the four pins can serve as the MCTC counter reference.
 Each pin is also an MCTC channel. Its divider counts the selected edges of either polarity together. With rising edges selected, the default rate is one timestamp per second.
-See [Clocking and 10 MHz references](how-it-works.md#clocking-and-10-mhz-references) for details.
-The base design can also clock the Ethernet PHC from one of these pins; see [Clocking the Ethernet PHC](install.md#clocking-the-ethernet-phc).
+See [Clocking and 10 MHz references](../../../doc/how-it-works.md#clocking-and-10-mhz-references) for details.
+The base design can also clock the Ethernet PHC from one of these pins; see [Clocking the Ethernet PHC](../../../doc/install.md#clocking-the-ethernet-phc).
 
 Pins marked **free** are not connected in this design.
 
 The serial ports have fixed names (`/dev/ttyS1` to `/dev/ttyS4`).
 Linux numbers I2C buses and PTP clocks in the order their drivers start.
 To find the bus number of an I2C controller, look for an `i2c-<number>` directory in `/sys/bus/platform/devices/<address>.i2c/`.
-The [udev rules](install.md#giving-the-mctc-a-fixed-device-name) give the clocks stable names, `/dev/ptp_mctc` and `/dev/ptp_emac0`.
+The [udev rules](../../../doc/install.md#giving-the-mctc-a-fixed-device-name) give the clocks stable names, `/dev/ptp_mctc` and `/dev/ptp_emac0`.
 
 All pins used by the base core stay in the same places with the same functions: pins 6, 8, 10, 14, 36 and 38 on JP1, and pins 36 and 38 on JP2.
 Any wiring made for the base core continues to work unchanged.
@@ -158,10 +158,10 @@ If the board is otherwise floating and that ground connection is poor, mains-rel
 Pin 6 of each header is a periodic output, with a fake ground on pin 5 beside it.
 
 - JP1 pin 6 is the Ethernet PHC's periodic output, as on the base core.
-- JP2 pin 6 is the MCTC periodic output, configured through the MCTC PTP clock (period, start time or phase, and pulse width; see [Generating a PPS output](install.md#generating-a-pps-output)).
+- JP2 pin 6 is the MCTC periodic output, configured through the MCTC PTP clock (period, start time or phase, and pulse width; see [Generating a PPS output](../../../doc/install.md#generating-a-pps-output)).
   It stays low until a program enables it, and its edges fall on a 2.5 ns grid.
 
-The [skew calibration program](calibrate/README.md) uses a separate output on **JP2 pin 40**.
+The [skew calibration program](../../../calibrate/README.md) uses a separate output on **JP2 pin 40**.
 It is the last pin in the outer row at the ADC end. Leave one end of a 10–20 cm female-to-female Dupont jumper there.
 Move the other end to the inputs on even pins 14 through 28 of each header.
 Pin 40 is driven low when idle. Leave it clear of other drivers.

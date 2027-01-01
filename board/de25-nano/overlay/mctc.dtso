@@ -1,7 +1,7 @@
 
 /*
  * The multi-channel timestamping clock (MCTC): added to the base core's overlay by the base's
- * fpga/build.sh. Registers on the lightweight HPS-to-FPGA bridge; interrupt on
+ * board/de25-nano/build.sh. Registers on the lightweight HPS-to-FPGA bridge; interrupt on
  * fpga2hps_interrupt_irq1[0] = GIC SPI 49, level. The cross-timestamp uses EMAC1's SMTG hub:
  * EMAC1 is routed to the FPGA only for that and stays disabled for stmmac; the driver takes its
  * clock and resets. Node as the driver (ptp_jclark_mctc) expects it; see how-it-works.md and

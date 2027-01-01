@@ -7,16 +7,16 @@ the Ethernet PPS and cross-timestamps. The references below use Altera's
 [HPS register map RC28][registers] for CS and R1 devices. Section numbers
 refer to that PDF.
 
-The [clock crossing assumptions](fpga/lean/microarchitecture.md#clock-crossings)
+The [clock crossing assumptions](../microarchitecture.md#clock-crossings)
 cover the FPGA side separately.
 
 ## Register access and interrupts
 
 The [address map][map] (§10.2.2, table 312) places the lightweight
 HPS-to-FPGA window at 0x20000000 in the configuration we use.
-[Platform Designer](fpga/tcl/ts_fabric.tcl) adds 0x11000 and decodes
-256 bytes. The [overlay](fpga/overlay/mctc.dtso) must therefore expose
-0x20011000. The [three UART offsets](fpga/tcl/uart_fabric.tcl) are
+[Platform Designer](../../../board/de25-nano/tcl/ts_fabric.tcl) adds 0x11000 and decodes
+256 bytes. The [overlay](../../../board/de25-nano/overlay/mctc.dtso) must therefore expose
+0x20011000. The [three UART offsets](../../../board/de25-nano/tcl/uart_fabric.tcl) are
 0x12000, 0x12200 and 0x12400 on the same bridge.
 
 Firmware must [configure and enable the bridge][config] (§11.8.2)
@@ -37,23 +37,23 @@ The [intended use][light] (§11.2.3) is strongly ordered single accesses.
 The 32-bit AXI bridge also allows narrow transfers, bursts and up to 16
 pending transactions. The driver uses noncacheable device mappings
 consistent with the [DII0 restriction][mpfe] (§4.1.5.2.8, p. 141).
-The [register contract](interface.md#access-and-discovery) requires
+The [register contract](../../../doc/interface.md#access-and-discovery) requires
 one aligned little-endian word per access. A repeated read of EVT
 could pop a second event.
 
-**Write ordering.** In [mctc_write](kernel/driver/mctc_main.c), reading
+**Write ordering.** In [mctc_write](../../../kernel/driver/mctc_main.c), reading
 STATUS after a write must observe the device after it accepted the write.
-A command can still be busy. [Memory.Load](fpga/lean/TsSpec/Memory.lean)
-assumes that order. The [adapter proof](fpga/lean/microarchitecture.md#axi4-lite)
+A command can still be busy. [Memory.Load](../TsSpec/Memory.lean)
+assumes that order. The [adapter proof](../microarchitecture.md#axi4-lite)
 requires both address and data of the older write to reach the adapter
 by the read address handshake. The driver relies on the
-[Linux accessors and mapping](fpga/lean/driver.md#lock-and-device-ordering)
+[Linux accessors and mapping](../driver.md#lock-and-device-ordering)
 and the generated interconnect to preserve this order.
 Releasing a spinlock cannot substitute for readback.
 
 **Interrupt numbering.** The [GIC map][irq] (§4.2.5.1, table 83)
 numbers the second bank of FPGA interrupts from 32. The base presents
-that bank as a 32-bit vector starting at bit 0. The [extension](fpga/ext/logic.svh)
+that bank as a 32-bit vector starting at bit 0. The [extension](../../../board/de25-nano/ext/logic.svh)
 uses bits 0–3 for MCTC and the three UARTs. These are SPI numbers 49–52
 in the overlay and interrupt IDs 81–84 in the GIC. The design uses
 [level triggering][irqguide] (§4.2.7.1). MCTC keeps the request high
@@ -64,14 +64,14 @@ if work remains after a bounded interrupt drain.
 The [timestamp interface][signals] (§5.1.5.5, table 107) exposes
 PPS output 1 to the FPGA. Software programs its period and width
 (§5.1.6.9.4, `MAC_PPS_Control.PPSCMD1`). The base connects EMAC0
-output 1 to JP1 pin 6. [Channel 20](fpga/ext/logic.svh) observes it
+output 1 to JP1 pin 6. [Channel 20](../../../board/de25-nano/ext/logic.svh) observes it
 before the output pin and cable unless the skew source is selected.
 Auxiliary input 0 serves the hub.
 With `tsn0.ppstrig_sel` set, input 1 can capture rising edges from JP1
 pin 14. MCTC channel 0 samples that pin independently on either edge.
 
-The [overlay](fpga/overlay/mctc.dtso) names EMAC1 for hub access.
-[mctc_smtg_probe](kernel/driver/mctc_smtg.c) requires that MAC to be
+The [overlay](../../../board/de25-nano/overlay/mctc.dtso) names EMAC1 for hub access.
+[mctc_smtg_probe](../../../kernel/driver/mctc_smtg.c) requires that MAC to be
 disabled for Ethernet and takes its clocks and resets. The [FPGA interface
 initialization sequence][init] (§5.1.7.3) calls for FPGA user mode,
 a 250 MHz controller clock, stable receive and transmit clocks and a
@@ -81,7 +81,7 @@ selection in `tsn_global.ptp_clk_sel` is shared by all three MACs.
 
 For Ethernet over the FPGA the prescribed settings include GMII
 (`tsn1.phy_intf_sel = 0`) and `fpgaintf_en_3.tsn1 = 1`.
-The [hub-only connection](NOTES.md#timestamp-hubs-fabric-counter-input)
+The [hub-only connection](../../../doc/NOTES.md#timestamp-hubs-fabric-counter-input)
 has no PHY. The base routes EMAC1 to the FPGA and supplies 100 MHz to
 both PHY clock inputs, outside the Ethernet rates in table 156.
 The driver assumes the firmware settings and these clocks suffice for
@@ -94,7 +94,7 @@ and two 64-bit sources, each with its own clock. The HPS system timer
 must be enabled. The [generic counter][timer] (§15.5.4, figure 337)
 reaches the CPU cluster's `CNTVALUEB` asynchronously. The driver assumes
 the system capture matches `arch_timer_read_counter()` in rate and epoch,
-including any virtual counter offset. The [counter copy](fpga/src/ts_raw.sv)
+including any virtual counter offset. The [counter copy](../../src/ts_raw.sv)
 and its clock drive `hub_cnt` and `hub_cnt_clk`. The design assumes the
 hub accepts this 400 MHz input and captures the same tick count as NOW.
 The common trigger alone gives no bound on the skew between samples.
@@ -106,7 +106,7 @@ and supplies its own snapshots to MDIO. The [hub overview][overview]
 (§5.1.6.11.1) describes the same pulse sampling all three clocks.
 Steps 2 and 3 of the programming sequence retrieve the MAC's own time.
 In the [register map][registers], `MAC_Timestamp_Status.AUXTSTRIG`
-indicates a write to the MAC auxiliary FIFO. The [driver](kernel/driver/mctc_smtg.c)
+indicates a write to the MAC auxiliary FIFO. The [driver](../../../kernel/driver/mctc_smtg.c)
 leaves `MAC_Auxiliary_Control.ATSEN0` at its reset value of zero and
 assumes the hub counters capture independently of that FIFO.
 Table 106 calls the signal `gpo1`. The driver follows figure 80 and

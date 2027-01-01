@@ -5,7 +5,7 @@ status through Linux's DPLL subsystem. Decide how to let users select a
 reference through the same interface.
 
 The driver currently chooses a reference at load time using the
-[`clock` module parameter](../install.md#selecting-the-clock-reference)
+[`clock` module parameter](../doc/install.md#selecting-the-clock-reference)
 and logs the choice. After a loss of lock, time reads fail until the
 driver is reloaded.
 
@@ -34,7 +34,7 @@ source through sysfs files of its own from v5.15 (`773bda964921`, `clock_source`
 
 ## Mapping to the register interface
 
-The [register interface](../interface.md#clock-references) already describes
+The [register interface](../doc/interface.md#clock-references) already describes
 one counter PLL with manual selection. On the DE25-Nano the available
 references are the onboard 50 MHz clock divided by five and the four
 10 MHz header inputs.
@@ -65,7 +65,7 @@ registers nor the driver: DPLL's label fields would come from the device tree.
 
 ## Open questions
 
-- **Switching while the clock is in use.** [The register interface](../interface.md#initialisation-and-failure)
+- **Switching while the clock is in use.** [The register interface](../doc/interface.md#initialisation-and-failure)
   requires a new time mapping after a switch and forbids switching under
   a running clock user. Decide how to enforce that restriction, or whether
   to expose status alone initially.

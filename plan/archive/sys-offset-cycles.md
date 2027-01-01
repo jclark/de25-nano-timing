@@ -3,7 +3,7 @@
 Give the Linux PTP core the MCTC counter as the clock's free-running
 cycle counter. The driver adds two callbacks, `getcyclesx64` and
 `getcrosscycles`. The FPGA already starts the counter at zero. Document this in the
-[register interface](../../interface.md).
+[register interface](../../doc/interface.md).
 
 ## Cycles in Linux PTP
 
@@ -37,7 +37,7 @@ a second hardware counter.
 
 ## Benefits for the MCTC
 
-The [MCTC counter](../../how-it-works.md#overview) is never written. The
+The [MCTC counter](../../doc/how-it-works.md#overview) is never written. The
 clock's time is a software anchor and rate on top of it. That is the
 arrangement the cycle callbacks describe, yet the driver gets the
 fallback meant for hardware with one adjustable counter:
@@ -65,16 +65,16 @@ All of it is in `kernel/driver/mctc_main.c`.
 - **`getcyclesx64`** takes a `NOW` snapshot with `mctc_now()` under the
   lock, as `gettimex64` does, and converts it this way. The system
   clock readings stay around the `NOW_LO` read. It returns `-EIO` once
-  the clock is [invalid](../../how-it-works.md#linux-driver).
+  the clock is [invalid](../../doc/how-it-works.md#linux-driver).
 - **`getcrosscycles`** uses the same
-  [timestamp hub capture](../../how-it-works.md#cross-timestamping) as
+  [timestamp hub capture](../../doc/how-it-works.md#cross-timestamping) as
   `getcrosststamp` and converts the captured tick the same nominal way.
   It needs no generation check or retry, since the mapping can change
   during capture without affecting cycles. The driver sets it only when it sets
   `getcrosststamp`. The core does not fill it in for a driver that
   supplies `getcyclesx64`.
 - **Documents.** Add both callbacks and the two ioctls to the driver
-  list in [how it works](../../how-it-works.md#linux-driver).
+  list in [how it works](../../doc/how-it-works.md#linux-driver).
 
 The driver needs no version check. It already needs v7.2 for
 `ktime_get_snapshot_id()`, and that kernel has the callbacks and the
@@ -95,7 +95,7 @@ ioctls.
   two callbacks: the tag, delay and value of a successful read, and the
   result once the clock is invalid.
 - Add the nominal conversion to the
-  [host tests](../../build.md#comparing-implementations).
+  [host tests](../../doc/build.md#comparing-implementations).
 - On a board:
   - Read both ioctls. Step the clock and change its rate. Check that
     cycles keep the nominal rate and do not step.

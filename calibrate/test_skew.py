@@ -15,7 +15,7 @@ from skewcal import CalError, calfile, guide, layout, ptp, sim
 from skewcal.measure import Q32
 from skewcal.session import Session
 
-WIRING = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "wiring.md")
+WIRING = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "board", "de25-nano", "doc", "wiring.md")
 
 
 class Procedure(unittest.TestCase):

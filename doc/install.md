@@ -189,13 +189,13 @@ A software timeout can leave a command running. Wait for the port to become idle
 The module starts with zero [skew](how-it-works.md#skew-calibration) on every channel.
 You can set a value that you have measured. Set it again after each driver reload or reboot,
 and measure again after installing a different FPGA image.
-The [skew calibration program](calibrate/README.md) guides you through the measurement and saves the values in a file.
+The [skew calibration program](../calibrate/README.md) guides you through the measurement and saves the values in a file.
 
 With core 0.18, the program controls `skew_source` in `/sys/bus/platform/devices/20011000.mctc/`.
 The default `off` holds JP2 pin 40 low and connects channel 20 to the Ethernet PHC.
 Both `ring` and `fixed` send the divided oscillator to pin 40 and channel 20.
 Disable channel 20 before changing the source. Finish bin calibration before enabling the output and turn it off before changing bin tables.
-After a crash, see the [recovery instructions](calibrate/README.md#running-a-calibration).
+After a crash, see the [recovery instructions](../calibrate/README.md#running-a-calibration).
 
 Each `channelN/skew` holds a signed decimal number of nanoseconds, with
 one to ten digits after the point. A positive value means the input reports
@@ -245,7 +245,7 @@ The minimum period is 1 ms.
 
 To read the pulses back, connect JP2 pin 6 to an input pin with a jumper wire and read that channel, for example `-i 8 -e 8` for JP2 pin 14.
 With `-E 3` the falling edges are timestamped too, which shows the pulse width.
-The timestamps fall on whole seconds of the MCTC clock plus a small constant delay (see [Measuring outputs against inputs](wiring.md#measuring-outputs-against-inputs)).
+The timestamps fall on whole seconds of the MCTC clock plus a small constant delay (see [Measuring outputs against inputs](../board/de25-nano/doc/wiring.md#measuring-outputs-against-inputs)).
 
 Because the output follows the MCTC clock, it is only a true PPS once something sets and steers the MCTC clock, such as a servo locked to one of its inputs.
 

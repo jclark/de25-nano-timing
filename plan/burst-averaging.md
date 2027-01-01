@@ -1,11 +1,11 @@
 # Burst averaging
 
 Aim to halve the error in the time difference between two PPS inputs.
-Keep the [twelve-phase sampler](../sampler.md) and get several observations
+Keep the [twelve-phase sampler](../doc/sampler.md) and get several observations
 of the same input edge. The main question is whether the reduction in
 quantisation error outweighs the jitter added by the burst.
 
-The [calibration oscillator](../how-it-works.md#bin-calibration) is shared
+The [calibration oscillator](../doc/how-it-works.md#bin-calibration) is shared
 among channels. It supplies unrelated edges to measure bin widths while
 the selected input is idle. For burst averaging, each participating input
 would have its own gated oscillator. The input edge would start it, and
@@ -102,7 +102,7 @@ reset and clock loss mid-burst. No partial burst should become an event.
 Compare averaging with measured bin centres and with nominal centres.
 If the measured centres help, apply them to each observation in the FPGA
 before averaging. In either case, use the
-[calibration interface](../interface.md#calibration) to report one tick
+[calibration interface](../doc/interface.md#calibration) to report one tick
 and fraction per resolved input edge. Check the estimate across tick
 boundaries and counter wrap.
 

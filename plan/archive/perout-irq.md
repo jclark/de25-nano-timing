@@ -1,6 +1,6 @@
 # Periodic output interrupt
 
-> Archived. The output has its own interrupt. The register details below describe the prototype. See [PEROUT](../../interface.md#periodic-output) for the current protocol.
+> Archived. The output has its own interrupt. The register details below describe the prototype. See [PEROUT](../../doc/interface.md#periodic-output) for the current protocol.
 
 This proposal changed core 0.9 and module 0.6. The text records where core 0.10
 and module 0.7 differed from the proposal.

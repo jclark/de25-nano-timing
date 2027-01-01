@@ -1,12 +1,12 @@
 # From a sampled edge to a PTP event
 
-> Archived. The [sampler](../../sampler.md) now supplies whole ticks and bins. This plan retains the worked examples and the comparison with the prototypes.
+> Archived. The [sampler](../../doc/sampler.md) now supplies whole ticks and bins. This plan retains the worked examples and the comparison with the prototypes.
 
-[Interface 0.1](../../interface.md) gives the driver an event
+[Interface 0.1](../../doc/interface.md) gives the driver an event
 `(channel, falling, tick, bin)`. The FPGA identifies the interval containing
 the edge. The driver estimates the time within that interval and converts it
 to PHC time. See the
-[register layout](../../interface.md#access-and-discovery).
+[register layout](../../doc/interface.md#access-and-discovery).
 
 ## Ticks and bins
 
@@ -63,7 +63,7 @@ different choices even though their counters run at the same rate.
 | Four phases (previous prototype) | 1,600,000,000 | 17 | 62 | 4 |
 | Eight phases (`eight-phase`, `c000371`) | 3,200,000,000 | 33 | 61 | 8 |
 
-The [800 MHz trial](../../fpga/test-fourphase/place800.sh) used two
+The [800 MHz trial](../../board/de25-nano/test-fourphase/place800.sh) used two
 sampler clocks and left little timing margin. The eight-phase prototype
 combines two groups of four samples from 800 MHz clocks and delays the
 counter copy (`event_cnt`) to match the extra stage.
@@ -102,8 +102,8 @@ and the MCTC driver support fractional external timestamps. Both driver
 builds return the same rounded nanoseconds. With patched headers the
 driver also supplies a signed correction in units of 2⁻³² ns. For example,
 100.625 ns arrives as 101 ns with a correction of −0.375 ns. The
-[host tests](../../build.md#comparing-implementations) cover both layouts.
-See [reading timestamps](../../install.md#reading-timestamps) for the request.
+[host tests](../../doc/build.md#comparing-implementations) cover both layouts.
+See [reading timestamps](../../doc/install.md#reading-timestamps) for the request.
 
 Both examples use the nominal rate and zero skew. The numbers are chosen
 so that the centres are exact in units of 2⁻³² ns.
@@ -118,7 +118,7 @@ Subtracting 17 gives 403, or `4 × 100 + 3`.
 The new reads give `(valid, 2, rising, 3)` and tick 100. With tick 100
 anchored at 999,999,998 ns the event is at 1,000,000,000.03125 ns.
 Linux gets 1 s and 0 ns, with a signed correction of +134,217,728 if
-[fractional timestamps](../../install.md#reading-timestamps)
+[fractional timestamps](../../doc/install.md#reading-timestamps)
 are available. A channel enabled at tick 101 would discard this event.
 
 **Eight equal bins.** On channel 7 the previous period ended high and the
@@ -145,7 +145,7 @@ the new snapshot within one counter epoch.
 
 * **Sampler.** In the four-phase design `ts_capv` samples the input.
   After alignment, a change from `last_f` to `v2[i][3]` selects an edge.
-  `quarter` counts zeros for a rise and ones for a fall. The [sampler](../../sampler.md)
+  `quarter` counts zeros for a rise and ones for a fall. The [sampler](../../doc/sampler.md)
   receives the switched input and owns placement and phase alignment.
   Associate the sample group with its original period and apply the
   borrow above in hardware. A shared pair of delayed counter values
@@ -174,7 +174,7 @@ the new snapshot within one counter epoch.
   service. Preserve channel order. Across channels allow any arbitration
   order, including a later edge first.
 
-The [Gray counters](../../how-it-works.md#timestamp-resolution)
+The [Gray counters](../../doc/how-it-works.md#timestamp-resolution)
 preserve multiple misses between system clock samples. A difference of 1
 in a wrapping byte could still mean 257 misses.
 
@@ -254,5 +254,5 @@ for any number of channels. The [timestamp theorem](../../fpga/lean/TsSpec/Multi
 relates resolved samples to PHC time. For a selected edge with a free
 slot, it derives insertion and arrival at the head given an intact
 crossing and continued space and reads in the same service interval.
-See the [verification guide](../../build.md#comparing-implementations)
+See the [verification guide](../../doc/build.md#comparing-implementations)
 for the RTL and C checks.

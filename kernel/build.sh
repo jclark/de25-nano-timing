@@ -14,7 +14,7 @@
 # (its Task K, kernel/build.sh), work/linux-obj, with the compiler that built that kernel; the
 # module is in build/kernel, for loading by hand on a board that runs that kernel.
 #
-# The base is found as in fpga/build.sh:
+# The base is found as in board/de25-nano/build.sh:
 #   BASE        the path of a checkout of de25-nano-debian; or
 #   BASE_REPO   its main branch, cloned into build/base (or brought up to
 #               date there)

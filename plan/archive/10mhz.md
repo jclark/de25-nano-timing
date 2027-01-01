@@ -1,6 +1,6 @@
 # The 10 MHz inputs
 
-> Archived. The [clock controller and driver](../../how-it-works.md#clocking-and-10-mhz-references) implement reference selection. Remaining [board checks](../../TODO.md#10-mhz-inputs) are tracked separately.
+> Archived. The [clock controller and driver](../../doc/how-it-works.md#clocking-and-10-mhz-references) implement reference selection. Remaining [board checks](../../TODO.md#10-mhz-inputs) are tracked separately.
 
 The task: support in the FPGA design and the driver for 10 MHz inputs on the headers. The
 first case to cover is inputs on one header, either one.

@@ -73,4 +73,4 @@ Compare the FPGA's bin centres with the existing driver calculation,
 including empty bins. Check save and restore through sysfs, failed
 calibration, reset, tick boundaries and counter wrap. Exercise a second
 calibration name and length with the same driver. Decide how to migrate
-the [existing sysfs paths](../../install.md#bin-calibration) before release.
+the [existing sysfs paths](../../doc/install.md#bin-calibration) before release.

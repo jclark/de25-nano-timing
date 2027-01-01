@@ -48,7 +48,7 @@ def binding():
     require('of_parse_phandle(dev->of_node, "jclark,smtg-mac", 0)' in smtg
             and '0x280' in props['jclark,smtg-mac']['description'],
             'Review the SMTG resource contract')
-    overlay = (root / 'fpga/overlay/mctc.dtso').read_text()
+    overlay = (root / 'board/de25-nano/overlay/mctc.dtso').read_text()
     nodes = re.findall(r'mctc@20011000\s*\{([^{}]*)\}', overlay)
     require(len(nodes) == 1, 'Missing or duplicate MCTC node')
     example = schema['examples'][0].replace('GIC_SPI', '0').replace('IRQ_TYPE_LEVEL_HIGH', '4')

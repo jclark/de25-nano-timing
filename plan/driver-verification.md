@@ -79,7 +79,7 @@ account for the IDLE timeout, cutoff and missed byte on each exit.
 | Discovery and clock selection | Device, Setup, ClockBus | Establish valid dimensions, capabilities and initial state from discovery. Cover refusal, fallback, publication before readiness and partial acquisition. |
 | IRQ and external events | Protocol, Driver, Epoch, Missed, Timestamp | Derive exclusive FIFO access, selection epochs and notification semantics across callbacks. Separate the service assumptions for exact accounting. |
 | PHC and periodic output | Adjust, Target, OutputDriver, Periodic | Combine mapping changes with snapshot failure, output programming, IRQ and worker service. Relate returned errors to pulses still possible. |
-| Cross-timestamps | `Driver.Across.convert` in Adjust, `Hub.captured` and `Hub.three_attempts` | Connect generation changes and trigger ordering in the driver to the [hub assumptions](../hps-assumptions.md#cross-timestamps) and the retry proof. |
+| Cross-timestamps | `Driver.Across.convert` in Adjust, `Hub.captured` and `Hub.three_attempts` | Connect generation changes and trigger ordering in the driver to the [hub assumptions](../fpga/lean/altera/hps-assumptions.md#cross-timestamps) and the retry proof. |
 | Shutdown and removal | Reuse the operation postconditions | Prove cancellation, IRQ quiescence, callback exclusion and mapping lifetime in each teardown path. Distinguish shutdown from unbind. |
 
 For each area separate safety under arbitrary delays from progress

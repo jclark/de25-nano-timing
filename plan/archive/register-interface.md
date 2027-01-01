@@ -1,6 +1,6 @@
 # A well-defined register interface
 
-> Archived. The FPGA and driver implement [interface 0.1](../../interface.md). The [verification guide](../../build.md#lean-proofs) describes which properties are proved and which are tested.
+> Archived. The FPGA and driver implement [interface 0.1](../../doc/interface.md). The [verification guide](../../doc/build.md#lean-proofs) describes which properties are proved and which are tested.
 
 The task: a register interface specified in its own document, which any FPGA design can
 implement, and a driver that depends only on it, so that one driver serves every such
@@ -15,16 +15,16 @@ and calibration data without knowing how a channel samples its input.
 
 ## Current state
 
-The [version 0.1 specification](../../interface.md) keeps the 256-byte register
+The [version 0.1 specification](../../doc/interface.md) keeps the 256-byte register
 space and the three reads per event. Indexed channel and histogram
 access lets a TDC have more bins than would fit in a direct register
 array. A distinct ID prevents a prototype driver from misreading ticks.
 The [Lean layout](../../fpga/lean/TsSpec/Registers.lean) covers the offsets,
 access modes and event header.
 
-The [register map](../../how-it-works.md#register-map) and the driver use whole
+The [register map](../../doc/how-it-works.md#register-map) and the driver use whole
 ticks and per-channel bins. The optional Agilex hub operation supplies raw
-counter pairs to the common driver. The [verification guide](../../build.md#lean-proofs)
+counter pairs to the common driver. The [verification guide](../../doc/build.md#lean-proofs)
 describes the model and the implementation checks.
 
 ## Contents

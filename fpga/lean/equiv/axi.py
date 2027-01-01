@@ -67,7 +67,7 @@ endmodule
     net = work / 'hook.json'
     sources = ' '.join(str(p) for p in sorted(Path('../src').glob('ts*.sv')))
     cmd = ('read_slang --top hook --keep-hierarchy '
-           f'-I../ext {wrapper} {sources}; proc; opt_clean; write_json "{net}"')
+           f'-I../../board/de25-nano/ext {wrapper} {sources}; proc; opt_clean; write_json "{net}"')
     subprocess.run(['yosys', '-q', '-m', 'slang', '-p', cmd], check=True)
     modules = json.loads(net.read_text())['modules']
     top = modules['hook']

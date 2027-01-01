@@ -1,6 +1,6 @@
 # Producing correct Verilog with AI
 
-> Archived. See the [verification workflow](../../NOTES.md#verification-workflow) for the tools adopted and the [build guide](../../build.md#simulation) for commands.
+> Archived. See the [verification workflow](../../doc/NOTES.md#verification-workflow) for the tools adopted and the [build guide](../../doc/build.md#simulation) for commands.
 
 The task: ways for an AI to produce the design's SystemVerilog and to verify that it is
 correct, that it does what it is meant to. The key goal is a loop in which the AI can try

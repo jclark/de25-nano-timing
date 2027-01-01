@@ -1,6 +1,6 @@
 # Plan
 
-The FPGA and Linux driver implement [MCTC interface 0.3](interface.md).
+The FPGA and Linux driver implement [MCTC interface 0.3](doc/interface.md).
 The remaining checks on the board are in [TODO.md](TODO.md).
 
 ## Open work
@@ -13,9 +13,9 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   Measure the relative delay of each input and check the build's estimates.
   Compare the divided ring with the Ethernet PHC on the same FPGA image.
 - Suspend and resume. The driver currently
-  [invalidates the clock](how-it-works.md#linux-driver) on reset or loss of
+  [invalidates the clock](doc/how-it-works.md#linux-driver) on reset or loss of
   lock. Decide when a resume can keep the old time mapping and how to
-  recover if [STATUS](interface.md#initialisation-and-failure) shows a
+  recover if [STATUS](doc/interface.md#initialisation-and-failure) shows a
   fault. Account for active timestamp inputs, queued events, calibration
   tables and any pending output pulse. Decide how to handle a failed
   cycle read and loss of counter continuity under a virtual clock.
@@ -30,15 +30,15 @@ The remaining checks on the board are in [TODO.md](TODO.md).
 - [Port to the MicroPhase PE300](plan/pe300.md). Move the gateware to an
   Artix-7 PCIe card, with cross-timestamps through PCIe PTM.
 
-The base design supplies the [Ethernet PHC output on JP1 pin 6](wiring.md#pps-outputs).
+The base design supplies the [Ethernet PHC output on JP1 pin 6](board/de25-nano/doc/wiring.md#pps-outputs).
 Any choice of another signal for that pin belongs in the base project.
 
 ## Completed plans
 
 Move implemented plans to [plan/archive/](plan/archive/). Keep outstanding
 measurements in [TODO.md](TODO.md) and move any open design questions to
-an active plan. Use the [interface specification](interface.md) and
-[how it works](how-it-works.md) for current behaviour.
+an active plan. Use the [interface specification](doc/interface.md) and
+[how it works](doc/how-it-works.md) for current behaviour.
 
 - [Architecture](plan/archive/architecture.md),
   [register interface](plan/archive/register-interface.md),

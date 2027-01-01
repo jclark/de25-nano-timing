@@ -13,7 +13,7 @@ You can delete it, or any directory in it, at any time.
 | `build/quartus` | The Quartus build tree, several hundred megabytes |
 | `build/base` | A clone of de25-nano-debian, if you do not supply one |
 | `build/sim`, `build/formal`, `build/lean`, `build/verify` | Simulations, SymbiYosys runs, compiled proofs, and comparisons of the RTL and driver with the Lean model |
-| `build/trials` | Placement trials from `fpga/test-fourphase` |
+| `build/trials` | Placement trials from `board/de25-nano/test-fourphase` |
 
 ## Core image
 
@@ -78,10 +78,10 @@ AXI4 framebuffer port to LPDDR4B is independent.
 
 ### Building
 
-Point `BASE` at your de25-nano-debian checkout and run `fpga/build.sh`:
+Point `BASE` at your de25-nano-debian checkout and run `board/de25-nano/build.sh`:
 
 ```
-BASE=/path/to/de25-nano-debian fpga/build.sh
+BASE=/path/to/de25-nano-debian board/de25-nano/build.sh
 ```
 
 If `BASE` is not set, the script clones or updates de25-nano-debian's `main` branch in `build/base`.
@@ -89,7 +89,7 @@ You will still need to build U-Boot in that clone before the core build can fini
 
 The compile takes about 25 minutes.
 It stops with an error if timing is not met or if the design changes any SoC settings.
-Next, `fpga/test-fourphase/window6.sh` extracts the sampling instants of every header input from the timing model (taking a few minutes), and `fpga/check.py` checks the compile.
+Next, `board/de25-nano/test-fourphase/window6.sh` extracts the sampling instants of every header input from the timing model (taking a few minutes), and `board/de25-nano/check.py` checks the compile.
 For each header channel, `window6.py` checks that all pin-to-sampler paths pass through the same calibration switch.
 It checks that phase zero comes first and the final phase comes last before the next tick.
 The decoder counts samples, so the script sorts the interior instants before calculating bin widths.
@@ -107,7 +107,7 @@ The `.deb` package is created only if no check fails:
 | `ring` | Synthesis reports any combinational loop other than the 63 cells of the calibration oscillator, or fails to retain that loop |
 | `skew_pin` | JP2 pin 40 differs from the 3.3 V LVCMOS output on BV16 |
 | `skew` | At any corner, a different register drives pin 40 or one of the twelve first-stage samplers on channel 20, or a path is missing |
-| `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
+| `regions` | The sampler placement regions differ from `board/de25-nano/assignments.qsf`, or a sampler is placed outside its region |
 | `gray` | Missing or failing post-fit 2.4 ns skew check across the 21 four-bit missed counters |
 | `fifo` | A request or event data path is missing, or the held timestamp, bin or edge direction has no positive setup margin at the earliest FIFO write |
 | `now` | The snapshot acknowledgement or any of the 64 data paths is missing or duplicated, a bit reaches the wrong register, or either word has no positive setup margin when NOW_LO can first complete |
@@ -120,40 +120,40 @@ The `.deb` package is created only if no check fails:
 | `synchronizers` | A first stage is missing or duplicated, has no positive interstage slack, or lacks a worst-case MTBF estimate above a billion years at the Quartus default rates |
 | `spread` | (Warning only) A channel's sampling instants deviate from their nominal positions by a range of more than 350 ps at some timing corner |
 
-`fpga/check.py` also prints per-clock setup and hold slack and Design Assistant rule counts for comparing builds.
+`board/de25-nano/check.py` also prints per-clock setup and hold slack and Design Assistant rule counts for comparing builds.
 You can run it by itself on an existing build tree. For the crossing checks, run
 `window6.sh` first and pass its output to `check.py --window6`. Keep the matching
 `rptw6/` directory with the design. The JSON includes the first-stage slack
 of every expected synchronizer and the margins and limiting paths for
 the held data crossings at every corner. See the
-[clock crossing assumptions](fpga/lean/microarchitecture.md#clock-crossings).
+[clock crossing assumptions](../fpga/lean/microarchitecture.md#clock-crossings).
 
 Results go in `build/fpga/`:
 
 | File | Description |
 |---|---|
 | `fpga.rbf` | FPGA core image, about 2 MB |
-| `fpga.dtbo` | Device tree overlay (base overlay plus `fpga/overlay/mctc.dtso`) |
+| `fpga.dtbo` | Device tree overlay (base overlay plus `board/de25-nano/overlay/mctc.dtso`) |
 | `window6.txt` | Sampling instants, bin widths and RMS quantisation error per header channel across timing corners |
 | `doc/build-info.json` | The version and image checksum, the pins of each channel, and Quartus's estimates of its delay and bin sizes |
-| `check.json` | Check results and metrics from `fpga/check.py` |
+| `check.json` | Check results and metrics from `board/de25-nano/check.py` |
 | `de25-nano-core-timing_<version>_arm64.deb` | Debian package with the core image and overlay (see [install.md](install.md)) |
 
-`fpga/build-info.py` writes `build-info.json` from the design's reports. The comment at the top
+`board/de25-nano/build-info.py` writes `build-info.json` from the design's reports. The comment at the top
 of the script describes the fields. To produce the file for an existing build, run `window6.sh`
 and then the script, from the checkout that the image was built from.
 
 The build tree is `build/quartus`.
 After modifying a source file, delete `build/quartus` and build again; the base build script refuses to reuse a build tree prepared from different sources.
 
-The package version is in `fpga/VERSION`.
+The package version is in `board/de25-nano/VERSION`.
 Bump it whenever a changed core image leaves the build machine.
 
 ### Source layout
 
 | Path | Role |
 |---|---|
-| `fpga/core.conf` | Core name (`timing`) |
+| `board/de25-nano/core.conf` | Core name (`timing`) |
 | `fpga/src/ts_axi_lite_regs.sv` | AXI4-Lite to the internal register port |
 | `fpga/src/ts.sv` | Public registers, calibration commands and event fraction |
 | `fpga/src/ts_raw.sv` | Raw FIFO and register engine, counter and calibration input switch |
@@ -164,13 +164,13 @@ Bump it whenever a changed core image leaves the build machine.
 | `fpga/src/ts_capture.sv`, `ts_fifo.sv` | Held transfers, missed counts and queue |
 | `fpga/src/ts_snapshot.sv`, `ts_cal.sv`, `ts_perout.sv` | Snapshot, calibration and output handshakes |
 | `fpga/src/tsclk.sv` | 10 MHz reference detector and counter clock controller |
-| `fpga/ext/ports.svh`, `fpga/ext/logic.svh`, `fpga/ext/connections.svh` | Additions to the base top-level module via its three hooks |
-| `fpga/platform-designer.txt`, `fpga/tcl/` | Platform Designer scripts for the MCTC PLL, register bridge and three UARTs |
-| `fpga/assignments.qsf` | Pins, sampler placement regions, source files and constraint files |
-| `fpga/constraints/ts.sdc`, `fpga/constraints/ts_pll_in.sdc` | Timing constraints; `ts_pll_in.sdc` is read before the PLL's own constraints to define the 10 MHz reference clock on the counter PLL input |
+| `board/de25-nano/ext/ports.svh`, `board/de25-nano/ext/logic.svh`, `board/de25-nano/ext/connections.svh` | Additions to the base top-level module via its three hooks |
+| `board/de25-nano/platform-designer.txt`, `board/de25-nano/tcl/` | Platform Designer scripts for the MCTC PLL, register bridge and three UARTs |
+| `board/de25-nano/assignments.qsf` | Pins, sampler placement regions, source files and constraint files |
+| `board/de25-nano/constraints/ts.sdc`, `board/de25-nano/constraints/ts_pll_in.sdc` | Timing constraints; `ts_pll_in.sdc` is read before the PLL's own constraints to define the 10 MHz reference clock on the counter PLL input |
 | `fpga/lean/` | Lean 4 bus specification and proofs for capture, delivery, timing and control |
-| `fpga/overlay/mctc.dtso` | Device tree nodes for the MCTC and added UARTs |
-| `fpga/VERSION` | Core package version |
+| `board/de25-nano/overlay/mctc.dtso` | Device tree nodes for the MCTC and added UARTs |
+| `board/de25-nano/VERSION` | Core package version |
 
 ### Simulation
 
@@ -190,7 +190,7 @@ ordered reads and the periodic output.
 After building, exercise the generated interconnect with
 
 ```
-fpga/sim/run-peripheral.sh
+board/de25-nano/sim/run-peripheral.sh
 ```
 
 An optional first argument names the applied `baseline-a55` directory.
@@ -348,18 +348,18 @@ observes given these transitions.
 
 ### Clocked Lean models and RTL comparison
 
-[TsSpec/Micro](fpga/lean/microarchitecture.md) models individual clock
-edges, synchronisers, queues and timers. Its [progress proofs](fpga/lean/microarchitecture.md#progress-at-the-bus)
+[TsSpec/Micro](../fpga/lean/microarchitecture.md) models individual clock
+edges, synchronisers, queues and timers. Its [progress proofs](../fpga/lean/microarchitecture.md#progress-at-the-bus)
 relate the clocked bounds to the interface deadlines. The
-[clock crossing proofs](fpga/lean/microarchitecture.md#clock-crossings)
+[clock crossing proofs](../fpga/lean/microarchitecture.md#clock-crossings)
 allow late observations and skew between bits under explicit timing assumptions.
-The [composed bus theorem](fpga/lean/microarchitecture.md#the-composed-bus-theorem)
+The [composed bus theorem](../fpga/lean/microarchitecture.md#the-composed-bus-theorem)
 covers aligned full-word accesses at every offset, stalled reads and idle cycles.
-The [calibration proof](fpga/lean/TsSpec/Micro/Transaction.lean) follows
+The [calibration proof](../fpga/lean/TsSpec/Micro/Transaction.lean) follows
 each accepted command through completion. The `Public` comparison
 checks the flattened two-channel, four-bin `ts` against the composed
 clocked model at 400 MHz.
-[Background.lean](fpga/lean/TsSpec/Background.lean) constrains concurrent
+[Background.lean](../fpga/lean/TsSpec/Background.lean) constrains concurrent
 hardware activity. The combined invariant starts at the first system reset edge.
 To check the handwritten proofs and compare initial states, transitions
 and outputs with elaborated SystemVerilog, use Python 3.10 or later and
@@ -369,7 +369,7 @@ Yosys with the slang plugin alongside Lean.
 fpga/lean/check-rtl.sh
 ```
 
-The [coverage table](fpga/lean/microarchitecture.md#proof-scope)
+The [coverage table](../fpga/lean/microarchitecture.md#proof-scope)
 lists the configurations and assumptions for each module.
 `fpga/lean/check-rtl.sh --list` checks the Lean proofs and lists the
 comparison jobs without running them. Even a named comparison checks
@@ -416,7 +416,7 @@ These tests do not prove formal equivalence of the implementations to Lean.
 
 ### Driver verification
 
-Run the [driver model and proof audit](fpga/lean/driver.md) with Lean alone.
+Run the [driver model and proof audit](../fpga/lean/driver.md) with Lean alone.
 The check also requires every Lean source under `fpga/lean/TsSpec/` to
 be imported, directly or indirectly, by `TsSpec.lean`.
 
@@ -433,7 +433,7 @@ kernel/verify/run.sh
 This includes Lean, replay and the arithmetic tests above. It also runs
 CBMC on production driver paths and exercises the callbacks with GCC,
 sanitizers and a simulated register block. See the
-[tools, coverage and assumptions](kernel/verify/README.md). The enable
+[tools, coverage and assumptions](../kernel/verify/README.md). The enable
 contract comes from Lean. A scratch change on channel 31 checks that
 symbolic execution detects a missing calibration guard.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write what a user of the core might want to know about its build, as JSON.
 
-Usage: fpga/build-info.py DESIGN FPGA_RBF > build-info.json
+Usage: board/de25-nano/build-info.py DESIGN FPGA_RBF > build-info.json
   DESIGN    the built design, with the reports of test-fourphase/window6.sh in rptw6/
   FPGA_RBF  the core image made from it
 Run it from the checkout that the image was built from: the version and commit are its own.

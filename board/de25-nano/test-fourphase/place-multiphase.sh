@@ -31,11 +31,11 @@ src=$(cd "$(dirname "$0")" && pwd)
 root=${DE25_QUARTUS:-$HOME/altera/26.3}
 export PATH="$root/quartus/bin:$root/qsys/bin:$PATH"
 tag=${CUT:+-cut}${SKEW:+-sk$SKEW}
-mkdir -p "$src/../../build/trials/multiphase"
-w=$(mktemp -d "$src/../../build/trials/multiphase/$n-$lay$tag-s$seed.XXXXXX")
+mkdir -p "$src/../../../build/trials/multiphase"
+w=$(mktemp -d "$src/../../../build/trials/multiphase/$n-$lay$tag-s$seed.XXXXXX")
 echo "Trial in $w"
 cd "$w"
-cp "$src"/{place-multiphase.sv,window-multiphase.tcl,tic4p.sdc,../src/ts_multiphase.sv} .
+cp "$src"/{place-multiphase.sv,window-multiphase.tcl,tic4p.sdc,../../../fpga/src/ts_multiphase.sv} .
 export PHASES=$n
 
 {
