@@ -92,6 +92,43 @@ theorem Call.sticky {b a c period} (op : Call d period b c a) : b.ram.bad → a.
   | extts _ op => exact op.sticky
   | beginCal op | reject op _ => exact op.sticky
   | finish _ op => cases op <;> simp [Shared.release,Shared.fail,commit]
+  | fault => exact fun _ => rfl
   | _ => exact id
+
+variable {period : Nat} {p : PHC} {b a : Boundary}
+
+def Boundary.failed (b : Boundary) (t : State) :=
+  {b with hw := t, ram := b.ram.fail, phc := {b.phc with on := false}}
+
+/-- A failed NOW check takes the same shutdown path for time reads,
+the worker and output service. -/
+theorem Session.snapshotFault {c h u reply}
+    (prev : Session d period p b) (entered : 0 < b.life.users c)
+    (fresh : b.ram.bad = false) (shot : Snapshot d b.hw h u reply)
+    (err : readStatus d u = false) (stop : Stop d b.ram u t) :
+    Session d period p (b.failed t) :=
+  prev.callback entered (.fault fresh shot.frame err stop (.gap (.stop _)))
+
+/-- Rejoin the concrete shutdown at the first failed STATUS. Subsequent
+discards use the hardware state after the mask and output writes. -/
+theorem Session.irqFault {count out}
+    (prev : Session d period p b) (entered : 0 < b.life.users .irq)
+    (fresh : b.ram.bad = false)
+    (run : irqResult d b.ram.cfg b.ram.bad b.hw s count out true) :
+    ∃ u, readStatus d u = false ∧ Frame d b.hw u ∧
+      ∀ v t, Stop d b.ram u v → Frame d v t → Session d period p (b.failed t) := by
+  rw [fresh] at run
+  obtain ⟨u,pre,err⟩ := run.failure
+  exact ⟨u,err,pre,fun _ _ stop tail => prev.callback entered (.fault fresh pre err stop tail)⟩
+
+/-- Any later call preserves the latch, regardless of current hardware
+health. Apply again across each subsequent callback. -/
+theorem Call.afterFailure {c} (op : Call d period b c a) (bad : b.ram.bad) :
+    a.ram.bad ∧
+    (∀ conv s h t reply, readNow conv a.ram d s h t reply = none) ∧
+    (∀ s t count out, irq d a.ram.cfg a.ram.bad s t count out → out = []) := by
+  have failed := op.sticky bad
+  exact ⟨failed,fun _ _ _ _ _ => readNow_invalid (.inl failed),
+    fun _ _ _ _ run => irq_bad (by simp [failed]) run⟩
 
 end TsSpec.Driver

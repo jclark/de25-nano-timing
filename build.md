@@ -86,7 +86,7 @@ The `.deb` package is created only if no check fails:
 
 | Check | Failure condition |
 |---|---|
-| `timing` | Any clock has negative setup, hold, recovery, removal or pulse-width slack |
+| `timing` | Negative slack, missing analyses for the system, controller, reference or sampler clocks, or disagreement between the five timing tables and the short summary |
 | `clocks` | An expected clock is missing, or has the wrong frequency or phase |
 | `critical-warnings` | Any Quartus report contains a critical warning |
 | `sta-warnings` | (Warning only) The timing analyser reports a warning not on the expected list |
@@ -98,7 +98,12 @@ The `.deb` package is created only if no check fails:
 | `gray` | Missing or failing post-fit 2.4 ns skew check across the 21 four-bit missed counters |
 | `fifo` | A request or event data path is missing, or the held timestamp, bin or edge direction has no positive setup margin at the earliest FIFO write |
 | `now` | The snapshot acknowledgement or any of the 64 data paths is missing or duplicated, a bit reaches the wrong register, or either word has no positive setup margin when NOW_LO can first complete |
+| `divider` | A divider bit or enable path on channels 16–19 is missing, duplicated or misconnected, or the divider has no positive setup margin at the first enabled hit |
 | `notice`, `clock_result` | Missing or failing 5 ns skew check for pulse start relative to arm acknowledgement, or clock selection and failure relative to done |
+| `pulse` | A target, falling time or ARM path is missing or duplicated, or either time has no positive margin before use |
+| `cal_counts` | A histogram bit or gate acknowledgement path is missing or duplicated, or the count has no positive margin at successful completion |
+| `idle` | A channel disable sample or acknowledgement path is missing or duplicated, or the sample has no positive margin when IDLE uses it |
+| `clksel` | Reference selection can arrive too late for the first controller decision, or a path is missing or duplicated |
 | `synchronizers` | A first stage is missing or duplicated, has no positive interstage slack, or lacks a worst-case MTBF estimate above a billion years at the Quartus default rates |
 | `spread` | (Warning only) A channel's sampling instants deviate from their nominal positions by a range of more than 350 ps at some timing corner |
 
@@ -107,7 +112,7 @@ You can run it by itself on an existing build tree. For the crossing checks, run
 `window6.sh` first and pass its output to `check.py --window6`. Keep the matching
 `rptw6/` directory with the design. The JSON includes the first-stage slack
 of every expected synchronizer and the margins and limiting paths for
-the FIFO, NOW_LO and NOW_HI at every corner. See the
+the held data crossings at every corner. See the
 [clock crossing assumptions](fpga/lean/microarchitecture.md#clock-crossings).
 
 Results go in `fpga/out/`:
@@ -239,9 +244,12 @@ A stand-in PLL model locks only on a 10 MHz signal with the right period and dut
 The formal checks use SymbiYosys (`sby`) with the `slang` plugin, ABC and Bitwuzla from OSS CAD Suite:
 
 ```
-cd fpga/formal
-for job in axi decode event arbiter cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; done
+fpga/formal/check.py
 ```
+
+The runner compares the harnesses and expanded task lists with the
+expected jobs, modes and event widths before running every task.
+Use `fpga/formal/check.py --list` to check the inventory alone.
 
 - `axi.sby` proves request pairing, arbitration, payload and response stability by induction at 8 and 10 address bits.
   It allows arbitrary register stalls and host backpressure, assumes initial reset and a one-cycle registered reply after acceptance.
@@ -344,6 +352,11 @@ fpga/lean/check-rtl.sh
 
 The [coverage table](fpga/lean/microarchitecture.md#proof-scope)
 lists the configurations and assumptions for each module.
+`fpga/lean/check-rtl.sh --list` checks the Lean proofs and lists the
+comparison jobs without running them. Even a named comparison checks
+the full job inventory against the SystemVerilog files directly under
+`fpga/src/`. The device-specific oscillator in `src/agilex5/` is a
+black box in the wiring check.
 
 ### Comparing implementations
 
@@ -385,6 +398,8 @@ These tests do not prove formal equivalence of the implementations to Lean.
 ### Driver verification
 
 Run the [driver model and proof audit](fpga/lean/driver.md) with Lean alone.
+The check also requires every Lean source under `fpga/lean/TsSpec/` to
+be imported, directly or indirectly, by `TsSpec.lean`.
 
 ```
 fpga/lean/check.sh

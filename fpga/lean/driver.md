@@ -83,6 +83,17 @@ The two most useful entry points are `Session.safe` and `Session.removed`.
   is sticky until CLEAR. A successful new time read requires a healthy
   status. A sticky software fault cannot be cleared by a callback.
 
+`irqResult` carries the failure bit through the entry check and each
+pop. The abstract drain omits shutdown writes so it can include extra
+discarded records. `Session.irqFault` locates a failed status read,
+uses the prefix through that read and takes the actual `Stop` writes
+there. Remaining accesses must start from the state after those
+writes. `Session.snapshotFault` covers the same transition after NOW.
+Both clear the software masks and output flag. `Call.afterFailure`
+proves that each further callback preserves the failure, rejects time
+reads and leaves subsequent interrupts unable to deliver events, even
+if hardware status recovers. These results start at an observed fault.
+
 The history projection keeps the state needed for these invariants.
 For instance, output service can change the pulse state while preserving
 the channel registers. Its detailed timing contract is proved separately.

@@ -25,6 +25,10 @@ check failed. What is checked:
   gray       (with --window6) missed-count crossing meets the skew bound at each corner
   fifo       (with --window6) every held event bit arrives before the earliest FIFO write
   now        (with --window6) both snapshot words arrive before NOW_LO can complete
+  divider    (with --window6) all four dividers settle before the first enabled hit
+  pulse      (with --window6) periodic target and falling time settle before use
+  idle       (with --window6) disable samples settle before IDLE uses the acknowledgement
+  cal_counts (with --window6) frozen histogram reaches the system side before publication
   notice, clock_result (with --window6) periodic and reference result skew
   synchronizers (with --window6) first-stage slack and per-chain MTBF estimates
   spread     (with --window6) the sampling instants of each channel within SPREAD_WARN ps
@@ -116,6 +120,45 @@ def table(text, title):
         return None
     return [[c.strip() for c in l.strip().strip(';').split(';')] for l in m.group(2).splitlines()]
 
+def timing(summary, sta):
+    """Cross-check the short summary against each analysis panel."""
+    sysclk = 'u_baseline_top|u_shell_subsys|u_clks_and_rsts|clks_and_rsts|u_sys_pll|iopll_0_outclk0'
+    pll = 'u_baseline_top|ts_pll|altera_iopll_inst_outclk'
+    logic = {sysclk, 'ts_clk50', pll + '0', pll + str(1 + PHASES // 4)}
+    required = {'Setup': logic, 'Hold': logic, 'Recovery': {sysclk}, 'Removal': {sysclk},
+                'Minimum Pulse Width': set(CLOCKS) | {sysclk}}
+    worst, errors = {}, []
+    rows = re.findall(r"^Type  : (.+?) '([^'\n]+)'\nSlack : (-?\d+\.\d+)$", summary, re.M)
+    if any(len(re.findall('^' + label, summary, re.M)) != len(rows) for label in ('Type', 'Slack')):
+        errors.append('malformed timing summary')
+    for kind, clk, slack in rows:
+        kind = re.sub(r'^(Slow|Fast) \S+ \S+ Model ', '', kind)
+        v = worst.setdefault(clk, {})
+        if kind in required and kind in v:
+            errors.append(f'duplicate {kind} for {clk}')
+        v[kind] = min(v.get(kind, float(slack)), float(slack))
+        if float(slack) < 0:
+            errors.append(f'{clk} {kind} {slack}')
+    for kind, clocks in required.items():
+        panel = {}
+        for row in table(sta, kind + ' Summary') or []:
+            if (len(row) < 4 or not re.fullmatch(r'-?\d+\.\d+', row[1])
+                    or row[0] in panel or row[3] != '0'):
+                errors.append(f'invalid or failing {kind} row for {row[0]}')
+                continue
+            panel[row[0]] = float(row[1])
+        values = {c: v[kind] for c, v in worst.items() if kind in v}
+        for clk in sorted(clocks | panel.keys() | values.keys()):
+            if clk not in panel or panel[clk] != values.get(clk):
+                errors.append(f'missing or inconsistent {kind} for {clk}')
+    data['slack'] = worst
+    if errors:
+        check('timing', False, ', '.join(errors[:5]))
+    else:
+        setup = min((v['Setup'], c) for c, v in worst.items() if 'Setup' in v)
+        check('timing', True, 'met; worst setup %.3f ns (%s)' % setup)
+    return worst
+
 def hdmi(design, clocks):
     """Check the reports produced by the HDLCD base's io.tcl after fitting."""
     pins = {f'hdmi_tx_d[{k}]' for k in range(24)} | {'hdmi_tx_de', 'hdmi_tx_hs', 'hdmi_tx_vs'}
@@ -183,21 +226,22 @@ def settling(report):
         raise ValueError('missing synchronizer ' + min(expected - slack.keys()))
     return slack
 
-def held_paths(text):
+def held_paths(text, relationship=PERIOD):
     for line in text.splitlines():
         kind, src, dst, relation, slack = line.split('\t')
         if not re.fullmatch(r'-?\d+\.\d{3}', slack):
             raise ValueError('invalid path slack: ' + line)
-        if float(relation) != {'setup': PERIOD, 'hold': 0}.get(kind):
+        if float(relation) != {'setup': relationship, 'hold': 0}.get(kind):
             raise ValueError('unexpected timing relationship: ' + line)
         yield kind, src, dst, float(slack)
 
-def held_margin(setup, hold):
-    # Setup slack assumes a PERIOD gap between unrelated clocks. Remove
-    # it. The zero-relationship hold slack bounds the earliest system
-    # edge that can see the toggle. Data is used two system edges later.
+def held_margin(setup, hold, budget_ns, relationship=PERIOD):
+    # Remove the assumed setup relationship between unrelated clocks.
+    # The zero-relationship hold slack bounds the earliest receiving
+    # edge that can see the control signal. The protocol supplies the
+    # minimum interval from the data write to its use, before skew.
     # Allow 1 ps per printed slack.
-    margin = 2 * 10.0 + hold[0] + setup[0] - PERIOD - 0.002
+    margin = budget_ns + hold[0] + setup[0] - relationship - 0.002
     return dict(margin_ns=round(margin, 3), setup=setup, hold=hold)
 
 def fifo_margin(text):
@@ -233,7 +277,22 @@ def fifo_margin(text):
             worst[kind] = (slack, src, dst)
     if pending:
         raise ValueError('missing FIFO path %s to %s' % min(pending))
-    return held_margin(worst['setup'], worst['hold'])
+    return held_margin(worst['setup'], worst['hold'], 2 * 10.0)
+
+def worst_paths(text, pending, label, *, duplicated_controls=False, relationship=PERIOD):
+    """Require exactly one report per expected pair and keep the worst in each group."""
+    worst = {}
+    for kind, src, dst, slack in held_paths(text, relationship):
+        name = src.removesuffix('~DUPLICATE') if duplicated_controls and kind == 'hold' else src
+        group = pending.pop((kind, name, dst), None)
+        if group is None:
+            raise ValueError(f'unexpected or duplicate {label} path: {src} to {dst}')
+        if group not in worst or slack < worst[group][0]:
+            worst[group] = (slack, src, dst)
+    if pending:
+        _, src, dst = min(pending)
+        raise ValueError(f'missing {label} path: {src} to {dst}')
+    return worst
 
 def now_margins(text):
     """NOW_LO returns the low bits and latches the high bits on the same edge."""
@@ -243,17 +302,70 @@ def now_margins(text):
     for i in range(32):
         pending['setup', snap + f'now_f[{i}]', raw + f'avs_readdata[{i}]'] = 'lo'
         pending['setup', snap + f'now_f[{i+32}]', snap + f'now_s[{i}]'] = 'hi'
-    worst = {}
-    for kind, src, dst, slack in held_paths(text):
-        word = pending.pop((kind, src, dst), None)
-        if word is None:
-            raise ValueError(f'unexpected or duplicate NOW path: {src} to {dst}')
-        if word not in worst or slack < worst[word][0]:
-            worst[word] = (slack, src, dst)
-    if pending:
-        _, src, dst = min(pending)
-        raise ValueError(f'missing NOW path: {src} to {dst}')
-    return {word: held_margin(worst[word], worst['ack']) for word in ('lo', 'hi')}
+    worst = worst_paths(text, pending, 'NOW')
+    return {word: held_margin(worst[word], worst['ack'], 2 * 10.0) for word in ('lo', 'hi')}
+
+def divider_margin(text):
+    """DIV is written while idle. Either ENABLE or FALLING can start capture."""
+    raw = 'u_ts|u_raw|'
+    capture = raw + 'u_capture|'
+    pending = {}
+    for ch in range(16, 20):
+        for bit in range(24):
+            index = f'[{ch}][{bit}]'
+            pending['setup', raw + 'div_s' + index, capture + 'pre_f' + index] = 'data'
+        for signal in ('en', 'fall'):
+            pending['hold', raw + f'{signal}_s[{ch}]', capture + f'{signal}_m1[{ch}]'] = 'enable'
+    worst = worst_paths(text, pending, 'divider', duplicated_controls=True)
+    # Separate writes cost at least one system cycle. After the first
+    # synchronizer stage sees the enable, two counter cycles precede use.
+    return held_margin(worst['data'], worst['enable'], 10.0 + 2 * PERIOD)
+
+def pulse_margins(text):
+    """The first comparator result that can fire starts on the ARM sampling edge."""
+    p = 'u_ts|u_raw|u_perout|'
+    pending = {('hold', p + 'parm_s', p + 'parm_m1'): 'arm'}
+    for i in range(64):
+        pending['setup', p + f'pt_s[{i}]', p + f'eqr[{i // 8}]'] = 'target'
+        pending['setup', p + f'pf_s[{i}]', p + f'pf_f[{i}]'] = 'fall'
+    worst = worst_paths(text, pending, 'pulse')
+    # The last target write precedes ARM by at least one system cycle.
+    # The sum registers on ARM, parm_s one cycle later. Only fire uses the sum.
+    return {'target': held_margin(worst['target'], worst['arm'], 2 * 10.0),
+            'fall': held_margin(worst['fall'], worst['arm'], 10.0 + 2 * PERIOD)}
+
+def count_margin(text):
+    """A successful burst needs the returned gate to be low at publication."""
+    p = 'u_ts|u_raw|u_cal|'
+    pending = {('hold', p + 'cal_ack_f', p + 'cal_ack_m1'): 'ack'}
+    for k in range(PHASES):
+        for i in range(19):
+            idx = f'[{k}][{i}]'
+            pending['setup', p + 'cal_count_f' + idx, p + 'cal_count' + idx] = 'count'
+    worst = worst_paths(text, pending, 'calibration count', duplicated_controls=True)
+    return held_margin(worst['count'], worst['ack'], 2 * 10.0)
+
+def idle_margin(text):
+    """The counter samples disabled_f on the same edge that returns pong_f."""
+    p = 'u_ts|u_raw|u_capture|'
+    pending = {('hold', p + 'pong_f', p + 'pong_m1'): 'pong'}
+    for ch in range(21):
+        pending['setup', p + f'disabled_f[{ch}]', p + f'idle_s[{ch}]'] = 'disabled'
+    worst = worst_paths(text, pending, 'idle', duplicated_controls=True)
+    return held_margin(worst['disabled'], worst['pong'], 2 * 10.0)
+
+def clksel_margin(text):
+    """Reference presence and selection are first used when rq[1] changes."""
+    raw = 'u_ts|u_raw|'
+    pending = {('hold', raw + 'creq', 'u_tsclk|rq[0]'): 'request'}
+    regs = ['done', 'fail', 'had', 'lost', 'pll_rst']
+    regs += ['st.T_' + state for state in ('IDLE', 'LOCK', 'MUX', 'RST', 'SETTLE')]
+    regs += [f't[{i}]' for i in range(11)] + [f'want[{i}]' for i in range(3)]
+    for bit in range(3):
+        for reg in regs:
+            pending['setup', raw + f'clksel[{bit}]', 'u_tsclk|ts_' + reg] = 'selection'
+    worst = worst_paths(text, pending, 'clksel', relationship=10.0)
+    return held_margin(worst['selection'], worst['request'], 2 * 20.0, relationship=10.0)
 
 def crossings(design, w6):
     parts = re.split(r'^Gray corner (\S+)$', w6, flags=re.M)
@@ -277,27 +389,36 @@ def crossings(design, w6):
         check(name, slack.keys() == reports and min(slack.values()) >= 0,
               'worst slack %.3f ns, %d corners' % (min(slack.values()), len(slack))
               if slack.keys() == reports else 'missing or duplicate skew report')
-    margins = data['fifo_timing'] = {}
-    for corner in corners:
-        try:
-            margins[corner] = fifo_margin(read(os.path.join(design, 'rptw6', corner + '_fifo.tsv')))
-        except (ValueError, OSError) as e:
-            check('fifo', False, f'{corner}: {e}')
-            break
-    else:
-        margin, corner = min((v['margin_ns'], c) for c, v in margins.items())
-        check('fifo', margin > 0, f'worst margin {margin:.3f} ns at {corner}, 21 channels')
-    now = data['now_timing'] = {}
-    for corner in corners:
-        try:
-            now[corner] = now_margins(read(os.path.join(design, 'rptw6', corner + '_now.tsv')))
-        except (ValueError, OSError) as e:
-            check('now', False, f'{corner}: {e}')
-            break
-    else:
-        worst = {w: min((v[w]['margin_ns'], c) for c, v in now.items()) for w in ('lo', 'hi')}
-        check('now', all(m > 0 for m, _ in worst.values()),
-              ', '.join(f'NOW_{w.upper()} {m:.3f} ns at {c}' for w, (m, c) in worst.items()))
+    for name, measure, scope in [('fifo', fifo_margin, '21 channels'),
+                                 ('divider', divider_margin, '4 channels'),
+                                 ('cal_counts', count_margin, f'{PHASES} bins'),
+                                 ('idle', idle_margin, '21 channels'),
+                                 ('clksel', clksel_margin, '3 bits, 24 destinations')]:
+        margins = data[name + '_timing'] = {}
+        for corner in corners:
+            try:
+                path = os.path.join(design, 'rptw6', f'{corner}_{name}.tsv')
+                margins[corner] = measure(read(path))
+            except (ValueError, OSError) as e:
+                check(name, False, f'{corner}: {e}')
+                break
+        else:
+            margin, corner = min((v['margin_ns'], c) for c, v in margins.items())
+            check(name, margin > 0, f'worst margin {margin:.3f} ns at {corner}, {scope}')
+    for name, measure, labels in [('now', now_margins, {'lo': 'NOW_LO', 'hi': 'NOW_HI'}),
+                                  ('pulse', pulse_margins, {'target': 'target', 'fall': 'fall'})]:
+        margins = data[name + '_timing'] = {}
+        for corner in corners:
+            try:
+                path = os.path.join(design, 'rptw6', f'{corner}_{name}.tsv')
+                margins[corner] = measure(read(path))
+            except (ValueError, OSError) as e:
+                check(name, False, f'{corner}: {e}')
+                break
+        else:
+            worst = {labels[w]: min((v[w]['margin_ns'], c) for c, v in margins.items()) for w in labels}
+            check(name, all(m > 0 for m, _ in worst.values()),
+                  ', '.join(f'{w} {m:.3f} ns at {c}' for w, (m, c) in worst.items()))
     try:
         hops = {c: settling(read(os.path.join(design, 'rptw6', c + '_chains.rpt'))) for c in corners}
     except (ValueError, OSError) as e:
@@ -322,22 +443,10 @@ def main(argv):
     if not os.path.exists(rpt + 'sta.rpt'):
         sys.exit('check.py: no timing report in %s' % design)
 
-    # Timing: the summary has each clock's worst slack per analysis.
-    worst = {}
-    for kind, clk, slack in re.findall(r"Type  : (.+?) '([^']+)'\nSlack : (-?[\d.]+)",
-                                       read(rpt + 'sta.summary')):
-        kind = re.sub(r'^(Slow|Fast) \S+ \S+ Model ', '', kind)   # Max Skew is per corner
-        v = worst.setdefault(clk, {})
-        v[kind] = min(v.get(kind, float(slack)), float(slack))
-    data['slack'] = worst
-    bad = ['%s %s %.3f' % (c, k, s) for c, v in worst.items() for k, s in v.items() if s < 0]
-    setup = min(((v['Setup'], c) for c, v in worst.items() if 'Setup' in v), default=None)
-    check('timing', worst and not bad,
-          'failing: ' + ', '.join(bad) if bad else
-          'met; worst setup %.3f ns (%s)' % setup if setup else 'no timing summary')
+    sta = read(rpt + 'sta.rpt')
+    worst = timing(read(rpt + 'sta.summary'), sta)
 
     # Clocks.
-    sta = read(rpt + 'sta.rpt')
     rows = table(sta, 'Clocks') or []
     have = {r[0]: (float(r[2]), float(r[4])) for r in rows if len(r) > 4}
     bad = ['%s %s' % (c, 'missing' if c not in have else 'period %.3f rise %.3f' % have[c])

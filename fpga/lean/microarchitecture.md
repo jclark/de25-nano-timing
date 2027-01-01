@@ -98,8 +98,10 @@ frequency of the counter clock.
 The [wiring check](equiv/axi.py) elaborates the production extension
 hooks with the Platform Designer subsystem and ring oscillator as black boxes.
 It checks individual nets between the subsystem, the adapter and the
-21-channel core, including clocks, reset and IRQ. It also checks both
-connections between the core and the oscillator.
+21-channel core, including clocks, reset and IRQ. It checks the oscillator,
+the counter and clock exported to the SMTG hub, all clock controller
+connections, the order of the four references and 21 timestamp inputs,
+and the periodic output on JP2. The check ends at the hook ports.
 
 [Memory.Load](TsSpec/Memory.lean) requires ordered same-device readback.
 The HPS can see B while the write is still in the peripheral bridge.
@@ -299,6 +301,53 @@ complete a successful NOW_LO read. On that edge the
 the same margin calculation for each word, with its own worst setup
 slack and the common hold slack from `snap_ack_f` to `snap_ack_m1`.
 It checks the source and destination of every bit at every corner.
+
+The input dividers cross from the 100 MHz system clock to the 400 MHz
+counter clock. The [register block](../src/ts_raw.sv) accepts a DIV
+write only while the channel is idle. A write to ENABLE or FALLING
+can follow at the next system edge, 10 ns later. If counter edge one
+sees that enable at `en_m1` or `fall_m1`, edge two copies it to `en_f`
+or `fall_f`. The first hit that can load `pre_f` from `div_s` is on
+edge three, another 5 ns after edge one.
+
+For these writes the margin calculation therefore uses 15 ns in place
+of 20 ns. At each corner S is the worst setup slack across the 24 bits
+of each divider on channels 16–19. H is the worst hold slack across
+both enable paths for all four channels. The check assumes the channel
+has reached idle and no reset interrupts the operation.
+
+For the [periodic output](../src/ts_perout.sv), the last target write
+precedes ARM by at least one system cycle. ARM sets `parm_p`, then
+`parm_s` rises one system cycle later. If `parm_m1` samples it on
+counter edge one, a pulse can start on edge three. That decision uses
+the eight byte comparisons made on edge one. The target therefore has
+20 ns from the last write to the first relevant comparison. The falling
+time is registered as target plus width as late as the ARM write and
+copied on edge three, giving 15 ns. Both margins use the hold slack
+from `parm_s` to `parm_m1` and assume a stable, running clock.
+
+The [calibration engine](../src/ts_cal.sv) requires a high gate
+acknowledgement at closure and a low one for a successful finish.
+The last increment of each 19-bit count precedes the falling edge of
+`cal_ack_f` by at least one counter cycle. Even allowing simultaneous
+launch, a low at `cal_ack_m1` on system edge one reaches `cal_ack_s` on
+edge two and can qualify the published counts on edge three. The 20 ns
+check covers every bin. A failed burst can copy counts but cannot
+publish them as a successful histogram.
+
+[Capture](../src/ts_capture.sv) samples each channel's disabled state
+on the counter edge that returns the ping by changing `pong_f`. If
+`pong_m1` sees that change on system edge one, `pong_s` changes on edge
+two. The earliest use of `disabled_f` by `idle_s` is edge three.
+The check allows 20 ns and covers all 21 channels.
+
+The system writes the three reference selection bits and toggles `creq`
+together. The 50 MHz controller can use the selection for the presence
+test and for `ts_want` two controller periods after `rq[0]` first
+samples the request. Check all three bits to each of the 24 fitted
+destinations against that 40 ns interval, using the earliest request
+and removing the analyser's assumed 10 ns setup relationship. A change
+in the fitted destinations requires checking the inventory again.
 
 Quartus excludes automatically identified chains from its design MTBF.
 The script marks the first stages for analysis in memory and discards

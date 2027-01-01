@@ -84,8 +84,10 @@ sudo modprobe -r ptp_jclark_mctc && sudo modprobe ptp_jclark_mctc
 
 Reloading the driver also resets the MCTC's software clock state.
 
-If the active reference fails while the driver is running (for example, if the cable is unplugged), the driver logs `counter clock failed` in `dmesg`.
-From then on, all time and timestamp calls fail with `-EIO` until the driver is reloaded, so the clock never returns a wrong time.
+When the driver detects a counter clock failure, it logs `counter clock failed` in `dmesg`.
+It then drops events and returns `-EIO` on time and enable calls until you reload it.
+If the reference fails, treat timestamps around the failure as suspect.
+The counter can be wrong before the driver sees a fault, and a drifting reference can keep the PLL locked.
 
 ### Clocking the Ethernet PHC
 

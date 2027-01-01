@@ -154,7 +154,7 @@ theorem Step.honest (x : Step d period s m j t n l) (o : Owner d period m j)
 
   | finish => simp [Honest]
   | skew | manual | ready => exact h
-  | unregister op | shutdown op => exact h.move op.stable
+  | fault op | unregister op | shutdown op => exact h.move op.stable
   | service _ _ cal selector reset =>
     exact h.move ⟨fun e => reset ▸ e,fun _ => selector,fun _ => congrArg Bus.Calibration.channel cal,fun _ _ => cal⟩
 
@@ -187,7 +187,7 @@ theorem Step.range (x : Step d period s m j t n l) (h : InRange s) : InRange t :
     cases op with
     | fault _ _ _ st => exact st.stable.range h
     | _ => exact h
-  | unregister op | shutdown op => exact op.stable.range h
+  | fault op | unregister op | shutdown op => exact op.stable.range h
   | service _ _ cal _ reset => intro e; rw [cal]; exact h (reset ▸ e)
   | _ => exact h
 

@@ -53,7 +53,7 @@ theorem Record.frame {l h r} (x : Record d s l h t r) : Frame d s t :=
   (((((Frame.read d s EVT).trans (.gap x.low)).trans (Frame.read d l EVT_LO)).trans
     (.gap x.high)).trans (Frame.read d h EVT_HI)).trans (.gap x.status)
 
-theorem Drain.frame {c fuel bad count out} (x : Drain d c fuel bad s t count out) : Frame d s t := by
+theorem Drain.frame {c fuel bad count out failed} (x : Drain d c fuel bad s t count out failed) : Frame d s t := by
   induction x with
   | limit => exact .gap (.stop _)
   | empty => exact Frame.read _ _ _
@@ -61,6 +61,31 @@ theorem Drain.frame {c fuel bad count out} (x : Drain d c fuel bad s t count out
     exact (((((Frame.read _ _ EVT).trans (.gap lo)).trans (.gap hi)).trans
       (.gap st)).trans (.gap gap)).trans ih
   | pop _ got _ gap _ ih => exact (got.frame.trans (.gap gap)).trans ih
+
+/-- The abstract drain omits the shutdown writes. Locate the first bad
+STATUS so the session can insert them before any remaining discards. -/
+theorem Drain.failure {c fuel bad count out failed}
+    (x : Drain d c fuel bad s t count out failed) :
+    (bad → failed) ∧ (bad = false → failed → ∃ u, Frame d s u ∧ readStatus d u = false) := by
+  induction x with
+  | limit | empty => exact ⟨id,by intro fresh bad; simp [fresh] at bad⟩
+  | fault _ lo hi st err _ _ ih =>
+    exact ⟨fun _ => ih.1 rfl, fun _ _ => ⟨_,((((Frame.read _ _ EVT).trans (.gap lo)).trans
+      (.gap hi)).trans (.gap st)),err⟩⟩
+  | pop _ got _ gap _ ih =>
+    refine ⟨ih.1,fun good bad => ?_⟩
+    obtain ⟨u,pre,err⟩ := ih.2 good bad
+    exact ⟨u,(got.frame.trans (.gap gap)).trans pre,err⟩
+
+theorem irqResult.failure {c count out}
+    (run : irqResult d c false s t count out true) :
+    ∃ u, Frame d s u ∧ readStatus d u = false := by
+  obtain ⟨a,g,x⟩ := run
+  cases ok : readStatus d s with
+  | false => exact ⟨s,.gap (.stop _),ok⟩
+  | true =>
+    obtain ⟨u,pre,err⟩ := x.failure.2 (by simp [ok]) rfl
+    exact ⟨u,(Frame.gap g).trans pre,err⟩
 
 structure Notification where
   channel : Nat
@@ -106,7 +131,7 @@ theorem interrupt {count out} (x : irq d m.cfg m.bad s t count out) (clock : Tim
       report d m.cfg m.bad e ∧ convert m clock frac e = some notice ∧
       ∃ a b : State, ∃ xs, a.queue.fifo = e :: xs ∧ b.queue.latch = e.tick := by
   have limits := irq_bound x
-  obtain ⟨a,g,drain⟩ := x
+  obtain ⟨_,a,g,drain⟩ := x
   refine ⟨drain.frame.history (.next prev (.hardware g)),limits.1,limits.2,?_⟩
   intro notice mem
   obtain ⟨e,sent,converted⟩ := List.mem_filterMap.mp mem

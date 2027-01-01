@@ -35,7 +35,7 @@ inductive Pass (d : Device) (m : Shared) :
       Pass d m (n+1) s t (count+1) (if report d m.cfg m.bad r then r :: out else out)
 
 theorem Pass.drain (pass : Pass d m fuel s t count out) :
-    Drain d m.cfg fuel m.bad s t count out := by
+    Drain d m.cfg fuel m.bad s t count out m.bad := by
   induction pass with
   | limit => exact .limit
   | empty _ e => exact .empty e
@@ -110,7 +110,7 @@ theorem Pass.prefix (pass : Pass d m fuel s t count out) (clean : t.resetSeen = 
 /-- Include Linux entry and return around this actual drain. -/
 theorem service {period : Nat} {phc : PHC} {b : Boundary}
     (history : Session d period phc b) (live : Lifetime.admitted b.life .irq)
-    (path : During d b.hw s) (run : irq d b.ram.cfg b.ram.bad s t count out) :
+    (path : During d b.hw s) (run : irqResult d b.ram.cfg b.ram.bad s t count out b.ram.bad) :
     Session d period phc {b with hw := t} := by
   let a := {b with hw := s}
   have atIRQ : Session d period phc a := history.outside (.gap path)
@@ -276,10 +276,10 @@ theorem capture_to_notification {period n : Nat} {phc : PHC} {b : Boundary}
   have agree := ((history.safe pos).1 ok).1
   rw [initial] at agree
   have reportable := selected agree good settled hit fresh
-  have run : irq d b.ram.cfg b.ram.bad (view z.dev) t count out :=
+  have run : irqResult d b.ram.cfg b.ram.bad (view z.dev) t count out b.ram.bad :=
     ⟨s,gap,by simpa [entry] using pass.drain⟩
   refine ⟨interruptHigh queued enabled,service history live (initial.symm ▸ path) run,
-    (irq_bound run).2,?_,(history.tables pos).read (x.sample.value k).record
+    (irq_bound ⟨_,run⟩).2,?_,(history.tables pos).read (x.sample.value k).record
       ⟨k.isLt,(x.sample.value k).bin.isLt⟩ fits⟩
   obtain ⟨prior,later,eq,lt⟩ := queued
   obtain ⟨more,append⟩ := arrivals gap (pass.clean clean)

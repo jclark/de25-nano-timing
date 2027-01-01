@@ -229,15 +229,45 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
     print(f'{top}: {len(rtl.next)} state bits, {len(outputs)} outputs match (including initial state)', flush=True)
 
 
+def inventory():
+    # Some tops have both a reduced and a composed or production comparison.
+    required = {
+        'ts': {'Port', 'Public'}, 'ts_raw': {'Fabric', 'Integrated'},
+        'ts_multiphase': {'Sampler', 'SamplerReduced'}, 'tsclk': {'Reference'},
+        'ts_axi_lite_regs': {'Axi'}, 'ts_centers': {'Centers'}, 'ts_banks': {'Banks'},
+        'ts_divide': {'Divide'}, 'ts_cal': {'Calibration'}, 'ts_cal_control': {'CalControl'},
+        'ts_capture': {'Capture'}, 'ts_fifo': {'Ring'}, 'ts_snapshot': {'Snapshot'},
+        'ts_perout': {'Periodic'},
+    }
+    sources = {p.stem for p in (lean.parent / 'src').glob('*.sv')}
+    if required.keys() != sources:
+        sys.exit(f'review RTL comparison coverage: {sorted(required.keys() ^ sources)}')
+    actual = {}
+    for name, job in jobs.items():
+        actual.setdefault(job['top'], set()).add(name)
+    if actual != required:
+        changed = [k for k in actual.keys() | required.keys() if actual.get(k) != required.get(k)]
+        sys.exit(f'check comparison jobs for {sorted(changed)}')
+    for name, phases in [('Sampler', 12), ('SamplerReduced', 4)]:
+        if jobs[name]['params'] != f'-G PHASES={phases}':
+            sys.exit(f'{name}: expected {phases} phases')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('modules', nargs='*', metavar='MODULE',
                         help='default is all of ' + ', '.join(jobs))
-    names = parser.parse_args().modules
+    parser.add_argument('--list', action='store_true', help='check and show comparison jobs only')
+    args = parser.parse_args()
+    inventory()
+    names = args.modules
     for name in names:
         if name not in jobs:
             parser.error(f'unknown module {name!r}, choose from {", ".join(jobs)}')
     for name in names or jobs:
+        if args.list:
+            print(name, jobs[name]['top'], jobs[name].get('params', ''))
+            continue
         check(name, **jobs[name])
         if name == 'Axi':
             wiring(work, BOARD_PHASES)

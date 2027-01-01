@@ -40,6 +40,30 @@ set first [get_registers {*u_ts|u_raw|u_capture|req_m1*}]
 set snapshot [get_registers {*u_ts|u_raw|u_snapshot|now_f*}]
 set ack [get_registers {*u_ts|u_raw|u_snapshot|snap_ack_f*}]
 set ack_first [get_registers {*u_ts|u_raw|u_snapshot|snap_ack_m1*}]
+# DIV crosses in the other direction. Either edge enable can release
+# a channel from idle, so include both first stages on every divider.
+set dividers [get_registers {*u_ts|u_raw|div_s*}]
+set enables [get_registers {*u_ts|u_raw|en_s* *u_ts|u_raw|fall_s*}]
+set stages {}
+foreach ch {16 17 18 19} {
+  foreach signal {en fall} {
+    lappend stages [format {*u_ts|u_raw|u_capture|%s_m1[%d]} $signal $ch]
+  }
+}
+set enable_first [get_registers $stages]
+set pulse [get_registers {*u_ts|u_raw|u_perout|pt_s* *u_ts|u_raw|u_perout|pf_s*}]
+set arm [get_registers {*u_ts|u_raw|u_perout|parm_s*}]
+set arm_first [get_registers {*u_ts|u_raw|u_perout|parm_m1}]
+set counts [get_registers {*u_ts|u_raw|u_cal|cal_count_f*}]
+set gate [get_registers {*u_ts|u_raw|u_cal|cal_ack_f*}]
+set gate_first [get_registers {*u_ts|u_raw|u_cal|cal_ack_m1}]
+set disabled [get_registers {*u_ts|u_raw|u_capture|disabled_f*}]
+set pong [get_registers {*u_ts|u_raw|u_capture|pong_f*}]
+set pong_first [get_registers {*u_ts|u_raw|u_capture|pong_m1}]
+set selection [get_registers {*u_ts|u_raw|clksel*}]
+set creq [get_registers {*u_ts|u_raw|creq*}]
+set rq_first [get_registers {*u_tsclk|rq[0]}]
+set ref [get_clocks ts_clk50]
 set sys [get_clocks {*u_sys_pll|iopll_0_outclk0}]
 proc held_paths {out kind src dst launch latch} {
   # One worst path per pair, without the default report length limit.
@@ -86,17 +110,37 @@ foreach_in_collection oc [get_available_operating_conditions] {
   if {[get_collection_size $clk] != 1 || [get_collection_size $sys] != 1} {
     error "expected one counter clock and one system clock"
   }
-  foreach_in_collection c $clk { set launch [get_clock_info -name $c] }
+  foreach_in_collection c $clk {
+    set counter_clock [get_clock_info -name $c]
+    if {[get_clock_info -period $c] != 2.5} { error "expected a 400 MHz counter clock" }
+  }
   foreach_in_collection c $sys {
-    set latch [get_clock_info -name $c]
+    set system_clock [get_clock_info -name $c]
     if {[get_clock_info -period $c] != 10.0} { error "expected a 100 MHz system clock" }
   }
-  foreach {group bits toggle stage} [list fifo $payload $request $first now $snapshot $ack $ack_first] {
+  foreach {group bits toggle stage} [list \
+      fifo $payload $request $first now $snapshot $ack $ack_first \
+      cal_counts $counts $gate $gate_first idle $disabled $pong $pong_first] {
     set out [open "rptw6/${name}_${group}.tsv" w]
-    held_paths $out setup $bits $sys $launch $latch
-    held_paths $out hold $toggle $stage $launch $latch
+    held_paths $out setup $bits $sys $counter_clock $system_clock
+    held_paths $out hold $toggle $stage $counter_clock $system_clock
     close $out
   }
+  foreach {group bits ctrl stage} [list divider $dividers $enables $enable_first pulse $pulse $arm $arm_first] {
+    set out [open "rptw6/${name}_${group}.tsv" w]
+    held_paths $out setup $bits $clk $system_clock $counter_clock
+    held_paths $out hold $ctrl $stage $system_clock $counter_clock
+    close $out
+  }
+  if {[get_collection_size $ref] != 1} { error "expected one reference controller clock" }
+  foreach_in_collection c $ref {
+    set ref_clock [get_clock_info -name $c]
+    if {[get_clock_info -period $c] != 20.0} { error "expected a 50 MHz controller clock" }
+  }
+  set out [open "rptw6/${name}_clksel.tsv" w]
+  held_paths $out setup $selection $ref $system_clock $ref_clock
+  held_paths $out hold $creq $rq_first $system_clock $ref_clock
+  close $out
   foreach c $chans {
     lassign $c ch p g i
     set reg [format {u_sampler|g_%s.u_cap_%s|r[%%d][%d]} $g $g $i]

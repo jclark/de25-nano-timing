@@ -82,6 +82,7 @@ inductive Step (d : Device) (period : Nat) :
       (free : (m.reserved ||| m.enabled).getLsbD k = false) :
       Step d period s m j s {m with tables := fun i => if i = k then xs else m.tables i} j
   | ready {s j} (m : Shared) (live : Bool) : Step d period s m j s {m with ready := live} j
+  | fault {s t m j} (op : Stop d m s t) : Step d period s m j t m.fail j
   | unregister {s t m j} (op : Stop d m s t) : Step d period s m j t m.quiet j
   | shutdown {s t m j} (op : Halt d m s t) : Step d period s m j t m.quiet j
   | service {s t : State} {m j} (rise : t.enable = s.enable) (fall : t.falling = s.falling)
@@ -146,7 +147,7 @@ theorem Step.safe (x : Step d period s m j t n l) (v : Safe d period s m j)
   | missed _ g =>
     exact ⟨⟨v.1,fun clean => .baseline ((v.gap g).2 clean) _⟩,o.same rfl⟩
   | skew | manual | ready => exact ⟨v,o.same rfl⟩
-  | unregister op => exact ⟨op.valid v,o.same rfl⟩
+  | fault op | unregister op => exact ⟨op.valid v,o.same rfl⟩
   | shutdown op => exact ⟨op.valid v,o.same rfl⟩
   | service rise fall cal _ reset =>
     exact ⟨v.localStep rise fall (by simp only [State.allowed,cal]) reset,o⟩

@@ -202,7 +202,11 @@ The base design can clock the Ethernet PHC from one of the same 10 MHz header pi
 Those pins are inputs of the base design, and the `timing` core reads them too.
 
 If the active reference fails after it was selected, the hardware does not switch away from it.
-It records the lost lock in `STATUS[3]`, and the driver stops returning times (see [Linux driver](#linux-driver)).
+During normal operation the 100 MHz system domain and the 50 MHz controller both sample the PLL lock signal through two registers.
+A loss seen by either monitor sets the sticky `STATUS[3]` bit, even if lock returns before the [driver](#linux-driver) reads it.
+A low pulse between sampling edges can escape both monitors.
+The checks depend on the PLL indicating loss soon enough for a status read to catch it before software accepts an affected timestamp.
+Neither the lock bit nor the presence measurement guarantees that the reference frequency is accurate.
 Reads of `NOW_LO` cannot stall the bus for long: if the counter clock domain does not answer within 2.56 us, `ts_snapshot` returns zero in both words and sets `STATUS.NOW_FAILED`. Every tick value is valid on success.
 
 The four 10 MHz inputs also feed channels 16 to 19, each through a divider.
@@ -366,7 +370,7 @@ The `jclark,smtg-mac` device tree property names the MAC to use.
 The driver takes that MAC's clocks and resets from its device tree node, and refuses to use a node that is enabled for Ethernet.
 Without this property, the MCTC clock still works but has no cross-timestamp support.
 
-The hub's own fixed delay between its two captures (at most a few counts) has not yet been measured.
+The two captures share a trigger. The [hub interface](hps-assumptions.md#cross-timestamps) gives no bound on their relative delay.
 
 ## Linux driver
 

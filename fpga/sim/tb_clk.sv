@@ -87,9 +87,10 @@ module tb_clk #(parameter int PHASES = 12);
     end
 
     // The controller and its PLL.
-    logic ts_ref, ts_rst, ts_lk;
+    logic ts_ref, ts_rst, pll_lock, brief_loss = 0;
+    wire ts_lk = pll_lock && !brief_loss;
     logic ts_refuse = 0, ts_chatter = 0;
-    pll_model p_ts (.clk(clk50), .refin(ts_ref), .rst(ts_rst), .refuse(ts_refuse), .chatter(ts_chatter), .locked(ts_lk));
+    pll_model p_ts (.clk(clk50), .refin(ts_ref), .rst(ts_rst), .refuse(ts_refuse), .chatter(ts_chatter), .locked(pll_lock));
     wire [HALF-1:0] gated = clocks & {HALF{ts_lk}}; // no lock, no clock
     wire clk_f = gated[0];
 
@@ -218,6 +219,17 @@ module tb_clk #(parameter int PHASES = 12);
         check({hi, d} != '1 && {hi, d} != 0, $sformatf("NOW works again (%h %h)", hi, d));
         wr(8'h14, 1);
         rd(8'h0c, st); check(!st[7], $sformatf("CLEAR clears STATUS[7] (%h)", st));
+
+        // Only one 100 MHz rising edge sees the loss. Both 50 MHz samples
+        // see lock, and lock has recovered before the first status read.
+        @(posedge clk50);
+        #2000; brief_loss = 1;
+        #6000; brief_loss = 0;
+        repeat (8) @(posedge clk_s);
+        rd(8'h0c, st);
+        check(st[3] && st[0] && !clk_lost, "system monitor remembers a one-sample loss");
+        wr(8'h14, 1);
+        rd(8'h0c, st); check(!st[3], "CLEAR acknowledges the brief loss");
 
         // The reference in use lost: STATUS[3]; with the clock stopped NOW gives up.
         wr(8'h98, 257);
