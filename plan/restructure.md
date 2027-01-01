@@ -12,13 +12,14 @@ every board together.
 | Path | Contents |
 |---|---|
 | `fpga/src/` | Shared SystemVerilog: the core, AXI4-Lite adapter, multiphase sampler and clock controller |
-| `fpga/altera/`, `fpga/xilinx/`, `fpga/gowin/` | Everything tied to a vendor's cells or tools: RTL in `src/`, build commands, and scripts for timing and reports |
+| `fpga/src/altera/`, `xilinx/`, `gowin/` | RTL that uses a vendor's cells |
+| `fpga/script/altera/`, `xilinx/`, `gowin/` | Build commands for a vendor's tool, and checks of its reports |
 | `fpga/lean/`, `fpga/formal/`, `fpga/sim/` | Shared model, proofs and simulations |
 | `kernel/` | The driver, its binding, checks and DKMS package |
 | `calibrate/` | Skew calibration |
-| `boards/terasic-de25-nano/` | The existing board design |
-| `boards/microphase-pe300/` | The PE300 design |
-| `boards/sipeed-tang-mega/` | One design for both Docks, with separate pins and device settings for the 138K and 60K |
+| `board/terasic-de25-nano/` | The existing board design |
+| `board/microphase-pe300/` | The PE300 design |
+| `board/sipeed-tang-mega/` | One design for both Docks, with separate pins and device settings for the 138K and 60K |
 | `build/<board>/` | Each board's build tree and packages |
 
 | Board directory | Board | FPGA family | Device |
@@ -35,9 +36,10 @@ The shared code stays where it is. This keeps the move to about 50 of the
 
 ## Vendor and board code
 
-Board directories are named for the maker and product. Vendor directories
-hold what another board from the same vendor could use, and must not name pins
-or header positions. Pins, clocks, the host connection and the channel layout
+Board directories are named for the maker and product. Inside `fpga/`, divide
+by kind of file first and by vendor second. Files for a vendor hold what
+another board with the same vendor's FPGA could use, and must not name pins or
+header positions. Pins, clocks, the host connection and the channel layout
 belong to the board.
 
 Divide by vendor because a vendor comes with its tool. Quartus, Vivado and
@@ -47,18 +49,18 @@ many of their families. Where a file does need one family, say so in its
 name. Samplers in the I/O cells are the main case, since those cells differ
 between families.
 
-| Vendor directory | RTL | Build and checks |
+| Vendor | In `fpga/src/` | In `fpga/script/` |
 |---|---|---|
-| `fpga/altera/` | Ring oscillator | Reading Quartus reports, extracting sampling instants, finding timing and crossing failures |
-| `fpga/xilinx/` | Ring oscillator and sampler | Running Vivado from a script, the same checks on its reports |
-| `fpga/gowin/` | Ring oscillator and sampler | Running Gowin EDA from a script, the same checks on its reports |
+| `altera/` | Ring oscillator | Reading Quartus reports, extracting sampling instants, finding timing and crossing failures |
+| `xilinx/` | Ring oscillator, sampler and counter clock | Running Vivado, the same checks on its reports |
+| `gowin/` | Ring oscillator, sampler and counter clock | Running Gowin EDA, the same checks on its reports |
 
 A board's own build script names its device, files, pins and expected clocks,
 and calls the vendor's scripts. The DE25-Nano is the exception: the build of
 de25-nano-debian runs Quartus.
 
 The ring oscillator is the only vendor RTL today. Move it from
-`fpga/src/agilex5/` to `fpga/altera/src/` and call it `ts_ring_agilex`. Its
+`fpga/src/agilex5/` to `fpga/src/altera/` and call it `ts_ring_agilex`. Its
 one vendor cell, `tennm_lcell_comb`, is also used in Altera's IP for Agilex 3.
 For another Altera family, build it from the generic `LCELL` primitive: in a
 small trial on Agilex 5, Quartus kept every cell of such a ring through
@@ -69,7 +71,7 @@ they must follow it. Do this in a commit of its own after the move, because it
 changes the Quartus inputs and needs a compile.
 
 Agilex 5 devices come with or without the processor system (HPS).
-`fpga/altera/src/` is for RTL that uses only the fabric and works on both.
+`fpga/src/altera/` is for RTL that uses only the fabric and works on both.
 Three things apply only to the SoC variant: `hps-assumptions.md`, the
 timestamp hub in `kernel/driver/mctc_smtg.c`, and its model in `Hub.lean`.
 They are shared by any board with such a device. Say "Agilex 5 SoC" in their
@@ -78,7 +80,7 @@ text where it now says only "Agilex 5".
 `check.py`, `build-info.py`, `window6.*` and the constraints mix Quartus with
 the DE25-Nano's pins, clocks and placement. Move them with the board first.
 Then take out the parts that only read Quartus reports and put them in
-`fpga/altera/`, with the board's names as their input. The result for the same
+`fpga/script/altera/`, with the board's names as their input. The result for the same
 fit must not change. Start the other two vendors with that division. The two
 Tang devices share a board directory, so parameterise it by device from the
 start.
@@ -88,13 +90,13 @@ start.
 The first commit moves files and corrects paths. It changes no RTL, driver
 code or constraint.
 
-| Now | New place in `boards/terasic-de25-nano/` |
+| Now | New place in `board/terasic-de25-nano/` |
 |---|---|
 | `fpga/core.conf`, `platform-designer.txt`, `assignments.qsf`, `VERSION` | Top of the directory |
 | `fpga/build.sh`, `check.py`, `build-info.py` | Top of the directory |
 | `fpga/ext/`, `tcl/`, `constraints/`, `overlay/` | Same names |
 | `fpga/test-fourphase/window6.*` | `timing/`, since every build uses them |
-| The rest of `fpga/test-fourphase/`, and `fpga/test-refclk/` | `trials/` |
+| The rest of `fpga/test-fourphase/`, and `fpga/test-refclk/` | `trial/` |
 | `fpga/sim/run-peripheral.sh`, `peripheral.py`, `peripheral.svh` | `sim/` |
 | `wiring.md`, `install.md` | Same names |
 | The core image sections of `build.md` | `build.md` |
@@ -104,9 +106,8 @@ depend on it as well as the board.
 
 The build hooks of de25-nano-debian take a derived design from a single
 directory and copy its `src/`. Have `build.sh` assemble that directory in
-`build/terasic-de25-nano/core` from the board's files, `fpga/src` and, once the
-ring has moved, `fpga/altera/src`. The base
-needs no change.
+`build/terasic-de25-nano/core` from the board's files and `fpga/src`, leaving
+out other vendors' RTL. The base needs no change.
 
 These users of the moved files need new paths:
 
@@ -138,7 +139,7 @@ package `de25-nano-core-timing`, and the device tree binding keep their names.
   (MCTC): an FPGA design and Linux driver that timestamp many PPS and other
   pulse inputs against one counter, as a standard PTP hardware clock".
 - Rewrite `README.md` for the clock in general, with a table of boards and
-  their state. Move its DE25-Nano details to `boards/terasic-de25-nano/README.md`.
+  their state. Move its DE25-Nano details to `board/terasic-de25-nano/README.md`.
 - Update the source address in `kernel/build.sh`, the naming section of
   `NOTES.md` and the descriptions of the two review skills.
 
@@ -151,7 +152,7 @@ before the next DE25-Nano release.
 
 | Part | Assumption | Change |
 |---|---|---|
-| `boards/terasic-de25-nano/ext/logic.svh` | The core, sampler, ring, skew divider and clock controller are connected inline, among the UARTs and pins | Move the common connections to a shared module with the channel layout as parameters |
+| `board/terasic-de25-nano/ext/logic.svh` | The core, sampler, ring, skew divider and clock controller are connected inline, among the UARTs and pins | Move the common connections to a shared module with the channel layout as parameters |
 | `tsclk.sv` and `Window.lean` | The controller runs at 50 MHz | Make the clock rate a parameter and prove the bounds for each rate used |
 | `ts_perout.sv`, `ts_multiphase.sv`, `ts_skew_div.sv` | Registers are protected by Quartus attributes | Add the Vivado and Gowin equivalents |
 | `ts.sv` | The calibration switch feeds the sampler from fabric | Let a board put the switch elsewhere or leave calibration out. The input cells on the Tang may accept only a pin |
@@ -184,12 +185,12 @@ Four parts are specific to the DE25-Nano:
   controller clock of 50 MHz. A board that supplies 50 MHz needs no change.
 - **Wiring check:** half of `equiv/axi.py` checks the DE25-Nano's pins, PLL
   and interrupt by name. Separate it from the adapter comparison and move it
-  to `boards/terasic-de25-nano/`. Each board supplies its own.
+  to `board/terasic-de25-nano/`. Each board supplies its own.
 
 The check that every RTL module has a comparison looks only at the top of
-`fpga/src/`. Before adding a sampler in a vendor's directory, extend it to
-their `src/` directories, with the ring oscillators as named exceptions.
-Otherwise a new sampler could be left unproved without any warning.
+`fpga/src/`. Before adding a vendor's sampler, extend it to the vendor
+directories, with the ring oscillators as named exceptions. Otherwise a new
+sampler could be left unproved without any warning.
 
 Interrupts over PCIe need new modelling. The delivery proof shows that the
 interrupt line is high and that a pass of the handler then reports the event.
