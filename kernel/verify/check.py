@@ -112,6 +112,7 @@ def host(frac, timer):
     called = {n for n, count in functions.items() if count}
     require(called == expected, f'{name} function coverage changed: {called ^ expected}')
     print(f'{name} executed {len(called)} production functions', flush=True)
+    return name
 
 
 def prove(job):
@@ -182,9 +183,9 @@ if __name__ == '__main__':
     run(cbmc, '--version', env=solver_env)
     binding()
     prepare()
-    for frac in (False, True):
-        for timer in (False, True):
-            host(frac, timer)
+    builds = [host(frac, timer) for frac in (False, True) for timer in (False, True)]
+    require(sorted(builds) == ['frac-arm', 'frac-generic', 'stock-arm', 'stock-generic'],
+            'Review driver host variants')
     mutate()
     # Model GCC cleanup on the one jump out of a scoped guard. The host
     # build uses the untouched goto and GCC's own cleanup implementation.
@@ -197,6 +198,9 @@ if __name__ == '__main__':
             'timestamp', 'timestamp-frac', 'snapshot', 'cycles', 'adjust', 'request', 'disarm',
             'discovery', 'mdio', 'cross', 'crosscycles', 'pulse', 'shutdown', 'enable-mutant']
     entries = set(re.findall(r'^void (\w+)\(void\)\n\{', (here / 'proof.c').read_text(), re.M))
-    require(entries == {job.partition('-')[0] for job in jobs}, 'Review CBMC entry points')
+    # Every entry needs its ordinary run, even those with another variant.
+    required = entries | {'interrupt-frac', 'timestamp-frac', 'enable-mutant'}
+    require(sorted(jobs) == sorted(required),
+            f'Review CBMC jobs and variants: {sorted(required ^ set(jobs))}')
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(prove, jobs))

@@ -21,6 +21,10 @@ types, macros, format strings and module linkage for the chosen kernel.
 The [independent Lean model](../../fpga/lean/driver.md) has its own
 proofs of lock handoff, ordered MMIO and histories starting at probe.
 Run `fpga/lean/check.sh` for those proofs alone.
+The driver runner requires all four combinations of stock or fractional
+timestamps with or without the Arm timer. It checks the CBMC job list
+against every entry in `proof.c`, plus both fractional variants and
+the deliberately broken enable case.
 
 The contract starts at the Linux callbacks. Linux checks the request type,
 flags and channel index against the advertised capabilities and keeps
