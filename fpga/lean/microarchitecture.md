@@ -314,6 +314,16 @@ of each divider on channels 16–19. H is the worst hold slack across
 both enable paths for all four channels. The check assumes the channel
 has reached idle and no reset interrupts the operation.
 
+For the [periodic output](../src/ts_perout.sv), the last target write
+precedes ARM by at least one system cycle. ARM sets `parm_p`, then
+`parm_s` rises one system cycle later. If `parm_m1` samples it on
+counter edge one, a pulse can start on edge three. That decision uses
+the eight byte comparisons made on edge one. The target therefore has
+20 ns from the last write to the first relevant comparison. The falling
+time is registered as target plus width as late as the ARM write and
+copied on edge three, giving 15 ns. Both margins use the hold slack
+from `parm_s` to `parm_m1` and assume a stable, running clock.
+
 Quartus excludes automatically identified chains from its design MTBF.
 The script marks the first stages for analysis in memory and discards
 these assignments on close. [check.py](../check.py) checks every expected

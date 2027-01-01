@@ -26,6 +26,7 @@ check failed. What is checked:
   fifo       (with --window6) every held event bit arrives before the earliest FIFO write
   now        (with --window6) both snapshot words arrive before NOW_LO can complete
   divider    (with --window6) all four dividers settle before the first enabled hit
+  pulse      (with --window6) periodic target and falling time settle before use
   notice, clock_result (with --window6) periodic and reference result skew
   synchronizers (with --window6) first-stage slack and per-chain MTBF estimates
   spread     (with --window6) the sampling instants of each channel within SPREAD_WARN ps
@@ -279,6 +280,19 @@ def divider_margin(text):
     # synchronizer stage sees the enable, two counter cycles precede use.
     return held_margin(worst['data'], worst['enable'], 10.0 + 2 * PERIOD)
 
+def pulse_margins(text):
+    """The first comparator result that can fire starts on the ARM sampling edge."""
+    p = 'u_ts|u_raw|u_perout|'
+    pending = {('hold', p + 'parm_s', p + 'parm_m1'): 'arm'}
+    for i in range(64):
+        pending['setup', p + f'pt_s[{i}]', p + f'eqr[{i // 8}]'] = 'target'
+        pending['setup', p + f'pf_s[{i}]', p + f'pf_f[{i}]'] = 'fall'
+    worst = worst_paths(text, pending, 'pulse')
+    # The last target write precedes ARM by at least one system cycle.
+    # The sum registers on ARM, parm_s one cycle later. Only fire uses the sum.
+    return {'target': held_margin(worst['target'], worst['arm'], 2 * 10.0),
+            'fall': held_margin(worst['fall'], worst['arm'], 10.0 + 2 * PERIOD)}
+
 def crossings(design, w6):
     parts = re.split(r'^Gray corner (\S+)$', w6, flags=re.M)
     corners = dict(zip(parts[1::2], parts[2::2]))
@@ -313,17 +327,20 @@ def crossings(design, w6):
         else:
             margin, corner = min((v['margin_ns'], c) for c, v in margins.items())
             check(name, margin > 0, f'worst margin {margin:.3f} ns at {corner}, {count} channels')
-    now = data['now_timing'] = {}
-    for corner in corners:
-        try:
-            now[corner] = now_margins(read(os.path.join(design, 'rptw6', corner + '_now.tsv')))
-        except (ValueError, OSError) as e:
-            check('now', False, f'{corner}: {e}')
-            break
-    else:
-        worst = {w: min((v[w]['margin_ns'], c) for c, v in now.items()) for w in ('lo', 'hi')}
-        check('now', all(m > 0 for m, _ in worst.values()),
-              ', '.join(f'NOW_{w.upper()} {m:.3f} ns at {c}' for w, (m, c) in worst.items()))
+    for name, measure, labels in [('now', now_margins, {'lo': 'NOW_LO', 'hi': 'NOW_HI'}),
+                                  ('pulse', pulse_margins, {'target': 'target', 'fall': 'fall'})]:
+        margins = data[name + '_timing'] = {}
+        for corner in corners:
+            try:
+                path = os.path.join(design, 'rptw6', f'{corner}_{name}.tsv')
+                margins[corner] = measure(read(path))
+            except (ValueError, OSError) as e:
+                check(name, False, f'{corner}: {e}')
+                break
+        else:
+            worst = {labels[w]: min((v[w]['margin_ns'], c) for c, v in margins.items()) for w in labels}
+            check(name, all(m > 0 for m, _ in worst.values()),
+                  ', '.join(f'{w} {m:.3f} ns at {c}' for w, (m, c) in worst.items()))
     try:
         hops = {c: settling(read(os.path.join(design, 'rptw6', c + '_chains.rpt'))) for c in corners}
     except (ValueError, OSError) as e:

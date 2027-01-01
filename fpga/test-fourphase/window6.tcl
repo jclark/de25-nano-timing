@@ -51,6 +51,9 @@ foreach ch {16 17 18 19} {
   }
 }
 set enable_first [get_registers $stages]
+set pulse [get_registers {*u_ts|u_raw|u_perout|pt_s* *u_ts|u_raw|u_perout|pf_s*}]
+set arm [get_registers {*u_ts|u_raw|u_perout|parm_s*}]
+set arm_first [get_registers {*u_ts|u_raw|u_perout|parm_m1}]
 set sys [get_clocks {*u_sys_pll|iopll_0_outclk0}]
 proc held_paths {out kind src dst launch latch} {
   # One worst path per pair, without the default report length limit.
@@ -111,10 +114,12 @@ foreach_in_collection oc [get_available_operating_conditions] {
     held_paths $out hold $toggle $stage $counter_clock $system_clock
     close $out
   }
-  set out [open "rptw6/${name}_divider.tsv" w]
-  held_paths $out setup $dividers $clk $system_clock $counter_clock
-  held_paths $out hold $enables $enable_first $system_clock $counter_clock
-  close $out
+  foreach {group bits ctrl stage} [list divider $dividers $enables $enable_first pulse $pulse $arm $arm_first] {
+    set out [open "rptw6/${name}_${group}.tsv" w]
+    held_paths $out setup $bits $clk $system_clock $counter_clock
+    held_paths $out hold $ctrl $stage $system_clock $counter_clock
+    close $out
+  }
   foreach c $chans {
     lassign $c ch p g i
     set reg [format {u_sampler|g_%s.u_cap_%s|r[%%d][%d]} $g $g $i]
