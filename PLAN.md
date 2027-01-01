@@ -26,7 +26,7 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   with the twelve-phase sampler. Measure the added jitter first.
   A [short delay line](plan/delay-line.md) is a fallback.
 - [Repository restructuring](plan/restructure.md). Separate the shared code
-  from the DE25-Nano design, rename the repository and make room for other boards.
+  from the DE25-Nano design, make room for other boards and rename the repository.
 - [Port to the MicroPhase PE300](plan/pe300.md). Move the gateware to an
   Artix-7 PCIe card, with cross-timestamps through PCIe PTM.
 
