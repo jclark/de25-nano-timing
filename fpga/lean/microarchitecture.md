@@ -339,6 +339,14 @@ on the counter edge that returns the ping by changing `pong_f`. If
 two. The earliest use of `disabled_f` by `idle_s` is edge three.
 The check allows 20 ns and covers all 21 channels.
 
+The system writes the three reference selection bits and toggles `creq`
+together. The 50 MHz controller can use the selection for the presence
+test and for `ts_want` two controller periods after `rq[0]` first
+samples the request. Check all three bits to each of the 24 fitted
+destinations against that 40 ns interval, using the earliest request
+and removing the analyser's assumed 10 ns setup relationship. A change
+in the fitted destinations requires checking the inventory again.
+
 Quartus excludes automatically identified chains from its design MTBF.
 The script marks the first stages for analysis in memory and discards
 these assignments on close. [check.py](../check.py) checks every expected

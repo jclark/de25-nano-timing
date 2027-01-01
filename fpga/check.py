@@ -187,22 +187,22 @@ def settling(report):
         raise ValueError('missing synchronizer ' + min(expected - slack.keys()))
     return slack
 
-def held_paths(text):
+def held_paths(text, relationship=PERIOD):
     for line in text.splitlines():
         kind, src, dst, relation, slack = line.split('\t')
         if not re.fullmatch(r'-?\d+\.\d{3}', slack):
             raise ValueError('invalid path slack: ' + line)
-        if float(relation) != {'setup': PERIOD, 'hold': 0}.get(kind):
+        if float(relation) != {'setup': relationship, 'hold': 0}.get(kind):
             raise ValueError('unexpected timing relationship: ' + line)
         yield kind, src, dst, float(slack)
 
-def held_margin(setup, hold, budget_ns):
-    # Setup slack assumes a PERIOD gap between unrelated clocks. Remove
-    # it. The zero-relationship hold slack bounds the earliest system
+def held_margin(setup, hold, budget_ns, relationship=PERIOD):
+    # Remove the assumed setup relationship between unrelated clocks.
+    # The zero-relationship hold slack bounds the earliest receiving
     # edge that can see the control signal. The protocol supplies the
     # minimum interval from the data write to its use, before skew.
     # Allow 1 ps per printed slack.
-    margin = budget_ns + hold[0] + setup[0] - PERIOD - 0.002
+    margin = budget_ns + hold[0] + setup[0] - relationship - 0.002
     return dict(margin_ns=round(margin, 3), setup=setup, hold=hold)
 
 def fifo_margin(text):
@@ -240,10 +240,10 @@ def fifo_margin(text):
         raise ValueError('missing FIFO path %s to %s' % min(pending))
     return held_margin(worst['setup'], worst['hold'], 2 * 10.0)
 
-def worst_paths(text, pending, label, *, duplicated_controls=False):
+def worst_paths(text, pending, label, *, duplicated_controls=False, relationship=PERIOD):
     """Require exactly one report per expected pair and keep the worst in each group."""
     worst = {}
-    for kind, src, dst, slack in held_paths(text):
+    for kind, src, dst, slack in held_paths(text, relationship):
         name = src.removesuffix('~DUPLICATE') if duplicated_controls and kind == 'hold' else src
         group = pending.pop((kind, name, dst), None)
         if group is None:
@@ -315,6 +315,19 @@ def idle_margin(text):
     worst = worst_paths(text, pending, 'idle', duplicated_controls=True)
     return held_margin(worst['disabled'], worst['pong'], 2 * 10.0)
 
+def clksel_margin(text):
+    """Reference presence and selection are first used when rq[1] changes."""
+    raw = 'u_ts|u_raw|'
+    pending = {('hold', raw + 'creq', 'u_tsclk|rq[0]'): 'request'}
+    regs = ['done', 'fail', 'had', 'lost', 'pll_rst']
+    regs += ['st.T_' + state for state in ('IDLE', 'LOCK', 'MUX', 'RST', 'SETTLE')]
+    regs += [f't[{i}]' for i in range(11)] + [f'want[{i}]' for i in range(3)]
+    for bit in range(3):
+        for reg in regs:
+            pending['setup', raw + f'clksel[{bit}]', 'u_tsclk|ts_' + reg] = 'selection'
+    worst = worst_paths(text, pending, 'clksel', relationship=10.0)
+    return held_margin(worst['selection'], worst['request'], 2 * 20.0, relationship=10.0)
+
 def crossings(design, w6):
     parts = re.split(r'^Gray corner (\S+)$', w6, flags=re.M)
     corners = dict(zip(parts[1::2], parts[2::2]))
@@ -340,7 +353,8 @@ def crossings(design, w6):
     for name, measure, scope in [('fifo', fifo_margin, '21 channels'),
                                  ('divider', divider_margin, '4 channels'),
                                  ('cal_counts', count_margin, f'{PHASES} bins'),
-                                 ('idle', idle_margin, '21 channels')]:
+                                 ('idle', idle_margin, '21 channels'),
+                                 ('clksel', clksel_margin, '3 bits, 24 destinations')]:
         margins = data[name + '_timing'] = {}
         for corner in corners:
             try:

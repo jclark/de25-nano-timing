@@ -103,6 +103,7 @@ The `.deb` package is created only if no check fails:
 | `pulse` | A target, falling time or ARM path is missing or duplicated, or either time has no positive margin before use |
 | `cal_counts` | A histogram bit or gate acknowledgement path is missing or duplicated, or the count has no positive margin at successful completion |
 | `idle` | A channel disable sample or acknowledgement path is missing or duplicated, or the sample has no positive margin when IDLE uses it |
+| `clksel` | Reference selection can arrive too late for the first controller decision, or a path is missing or duplicated |
 | `synchronizers` | A first stage is missing or duplicated, has no positive interstage slack, or lacks a worst-case MTBF estimate above a billion years at the Quartus default rates |
 | `spread` | (Warning only) A channel's sampling instants deviate from their nominal positions by a range of more than 350 ps at some timing corner |
 

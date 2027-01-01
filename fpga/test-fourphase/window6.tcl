@@ -60,6 +60,10 @@ set gate_first [get_registers {*u_ts|u_raw|u_cal|cal_ack_m1}]
 set disabled [get_registers {*u_ts|u_raw|u_capture|disabled_f*}]
 set pong [get_registers {*u_ts|u_raw|u_capture|pong_f*}]
 set pong_first [get_registers {*u_ts|u_raw|u_capture|pong_m1}]
+set selection [get_registers {*u_ts|u_raw|clksel*}]
+set creq [get_registers {*u_ts|u_raw|creq*}]
+set rq_first [get_registers {*u_tsclk|rq[0]}]
+set ref [get_clocks ts_clk50]
 set sys [get_clocks {*u_sys_pll|iopll_0_outclk0}]
 proc held_paths {out kind src dst launch latch} {
   # One worst path per pair, without the default report length limit.
@@ -128,6 +132,15 @@ foreach_in_collection oc [get_available_operating_conditions] {
     held_paths $out hold $ctrl $stage $system_clock $counter_clock
     close $out
   }
+  if {[get_collection_size $ref] != 1} { error "expected one reference controller clock" }
+  foreach_in_collection c $ref {
+    set ref_clock [get_clock_info -name $c]
+    if {[get_clock_info -period $c] != 20.0} { error "expected a 50 MHz controller clock" }
+  }
+  set out [open "rptw6/${name}_clksel.tsv" w]
+  held_paths $out setup $selection $ref $system_clock $ref_clock
+  held_paths $out hold $creq $rq_first $system_clock $ref_clock
+  close $out
   foreach c $chans {
     lassign $c ch p g i
     set reg [format {u_sampler|g_%s.u_cap_%s|r[%%d][%d]} $g $g $i]
