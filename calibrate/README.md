@@ -10,7 +10,7 @@ The kernel must have the [fractional PTP patch](../install.md#reading-timestamps
 
 ## Running a calibration
 
-You need one jumper with a female socket on each end (a Dupont wire), about 20 cm long.
+Use one Dupont jumper, 10–20 cm long, with a female socket on each end.
 One end stays on JP1 pin 6. The other goes on each input in turn.
 
 The Ethernet PHC and the MCTC counter must run from different oscillators, so that the edges move through the counter's tick.

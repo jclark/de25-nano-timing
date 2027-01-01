@@ -61,7 +61,7 @@ function setup() {
     <h2>Before you start</h2>
     <ol class="prep">
       <li><b>Turn the drawing</b> until it matches the board in front of you.</li>
-      <li>Get <b>one jumper</b> with a female socket on each end, about 20 cm long.</li>
+      <li>Get <b>one Dupont jumper</b>, 10–20 cm long, with a female socket on each end.</li>
       <li><b>Unplug everything</b> from JP1 pin 6 and from the inputs you are going to measure.</li>
       <li>The jumper carries a 3.3 V signal. <b>Keep it off the red pins.</b> Connecting it to 5 V can damage the FPGA.</li>
     </ol>
