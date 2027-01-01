@@ -324,6 +324,15 @@ time is registered as target plus width as late as the ARM write and
 copied on edge three, giving 15 ns. Both margins use the hold slack
 from `parm_s` to `parm_m1` and assume a stable, running clock.
 
+The [calibration engine](../src/ts_cal.sv) requires a high gate
+acknowledgement at closure and a low one for a successful finish.
+The last increment of each 19-bit count precedes the falling edge of
+`cal_ack_f` by at least one counter cycle. Even allowing simultaneous
+launch, a low at `cal_ack_m1` on system edge one reaches `cal_ack_s` on
+edge two and can qualify the published counts on edge three. The 20 ns
+check covers every bin. A failed burst can copy counts but cannot
+publish them as a successful histogram.
+
 Quartus excludes automatically identified chains from its design MTBF.
 The script marks the first stages for analysis in memory and discards
 these assignments on close. [check.py](../check.py) checks every expected

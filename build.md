@@ -101,6 +101,7 @@ The `.deb` package is created only if no check fails:
 | `divider` | A divider bit or enable path on channels 16–19 is missing, duplicated or misconnected, or the divider has no positive setup margin at the first enabled hit |
 | `notice`, `clock_result` | Missing or failing 5 ns skew check for pulse start relative to arm acknowledgement, or clock selection and failure relative to done |
 | `pulse` | A target, falling time or ARM path is missing or duplicated, or either time has no positive margin before use |
+| `cal_counts` | A histogram bit or gate acknowledgement path is missing or duplicated, or the count has no positive margin at successful completion |
 | `synchronizers` | A first stage is missing or duplicated, has no positive interstage slack, or lacks a worst-case MTBF estimate above a billion years at the Quartus default rates |
 | `spread` | (Warning only) A channel's sampling instants deviate from their nominal positions by a range of more than 350 ps at some timing corner |
 

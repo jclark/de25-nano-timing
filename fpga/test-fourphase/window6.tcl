@@ -54,6 +54,9 @@ set enable_first [get_registers $stages]
 set pulse [get_registers {*u_ts|u_raw|u_perout|pt_s* *u_ts|u_raw|u_perout|pf_s*}]
 set arm [get_registers {*u_ts|u_raw|u_perout|parm_s*}]
 set arm_first [get_registers {*u_ts|u_raw|u_perout|parm_m1}]
+set counts [get_registers {*u_ts|u_raw|u_cal|cal_count_f*}]
+set gate [get_registers {*u_ts|u_raw|u_cal|cal_ack_f*}]
+set gate_first [get_registers {*u_ts|u_raw|u_cal|cal_ack_m1}]
 set sys [get_clocks {*u_sys_pll|iopll_0_outclk0}]
 proc held_paths {out kind src dst launch latch} {
   # One worst path per pair, without the default report length limit.
@@ -108,7 +111,7 @@ foreach_in_collection oc [get_available_operating_conditions] {
     set system_clock [get_clock_info -name $c]
     if {[get_clock_info -period $c] != 10.0} { error "expected a 100 MHz system clock" }
   }
-  foreach {group bits toggle stage} [list fifo $payload $request $first now $snapshot $ack $ack_first] {
+  foreach {group bits toggle stage} [list fifo $payload $request $first now $snapshot $ack $ack_first cal_counts $counts $gate $gate_first] {
     set out [open "rptw6/${name}_${group}.tsv" w]
     held_paths $out setup $bits $sys $counter_clock $system_clock
     held_paths $out hold $toggle $stage $counter_clock $system_clock

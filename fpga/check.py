@@ -27,6 +27,7 @@ check failed. What is checked:
   now        (with --window6) both snapshot words arrive before NOW_LO can complete
   divider    (with --window6) all four dividers settle before the first enabled hit
   pulse      (with --window6) periodic target and falling time settle before use
+  cal_counts (with --window6) frozen histogram reaches the system side before publication
   notice, clock_result (with --window6) periodic and reference result skew
   synchronizers (with --window6) first-stage slack and per-chain MTBF estimates
   spread     (with --window6) the sampling instants of each channel within SPREAD_WARN ps
@@ -293,6 +294,17 @@ def pulse_margins(text):
     return {'target': held_margin(worst['target'], worst['arm'], 2 * 10.0),
             'fall': held_margin(worst['fall'], worst['arm'], 10.0 + 2 * PERIOD)}
 
+def count_margin(text):
+    """A successful burst needs the returned gate to be low at publication."""
+    p = 'u_ts|u_raw|u_cal|'
+    pending = {('hold', p + 'cal_ack_f', p + 'cal_ack_m1'): 'ack'}
+    for k in range(PHASES):
+        for i in range(19):
+            idx = f'[{k}][{i}]'
+            pending['setup', p + 'cal_count_f' + idx, p + 'cal_count' + idx] = 'count'
+    worst = worst_paths(text, pending, 'calibration count', duplicated_controls=True)
+    return held_margin(worst['count'], worst['ack'], 2 * 10.0)
+
 def crossings(design, w6):
     parts = re.split(r'^Gray corner (\S+)$', w6, flags=re.M)
     corners = dict(zip(parts[1::2], parts[2::2]))
@@ -315,7 +327,9 @@ def crossings(design, w6):
         check(name, slack.keys() == reports and min(slack.values()) >= 0,
               'worst slack %.3f ns, %d corners' % (min(slack.values()), len(slack))
               if slack.keys() == reports else 'missing or duplicate skew report')
-    for name, measure, count in [('fifo', fifo_margin, 21), ('divider', divider_margin, 4)]:
+    for name, measure, scope in [('fifo', fifo_margin, '21 channels'),
+                                 ('divider', divider_margin, '4 channels'),
+                                 ('cal_counts', count_margin, f'{PHASES} bins')]:
         margins = data[name + '_timing'] = {}
         for corner in corners:
             try:
@@ -326,7 +340,7 @@ def crossings(design, w6):
                 break
         else:
             margin, corner = min((v['margin_ns'], c) for c, v in margins.items())
-            check(name, margin > 0, f'worst margin {margin:.3f} ns at {corner}, {count} channels')
+            check(name, margin > 0, f'worst margin {margin:.3f} ns at {corner}, {scope}')
     for name, measure, labels in [('now', now_margins, {'lo': 'NOW_LO', 'hi': 'NOW_HI'}),
                                   ('pulse', pulse_margins, {'target': 'target', 'fall': 'fall'})]:
         margins = data[name + '_timing'] = {}
