@@ -135,8 +135,11 @@ another after a 1 µs delay. The delay allows time for sampling. The TRM
 gives no deadline for the two snapshots to become visible through MDIO.
 We assume each bank changes at most once during readout, from a
 snapshot older than the first reading to the sample from this trigger.
-The two banks can change at
-different times. If a read spans that change and the two readings are
+The two banks can change at different times. This assumption also
+applies after an MDIO timeout. Lowering GPO0 must rearm the hub even
+when software abandoned the read. An earlier trigger may supply the
+old snapshot, but must cause no further change during the next readout.
+If a read spans the change and the two readings are
 less than 65,536 ticks apart, the sample must fall within the 65,536
 ticks starting at the first reading. This bound is an assumption about
 sampling, independent of how long the MDIO transfers take.

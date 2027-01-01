@@ -20,6 +20,8 @@ static unsigned command;
 static unsigned step, inject, ncleanup, irq, group, mapped, posted, reads, writes;
 static unsigned diagnostics, events, pops, arms, attempts, changes, mdio, fail_mdio;
 static unsigned mac_bytes, sys_delay, tick_delay;
+static unsigned old_words[2];
+static u64 previous[2];
 static unsigned stuck, refuse_now, idle_delay;
 static unsigned burst, interleave, stale, nohub, mac_enabled, wrong_div, reject_arm, nominal;
 static u64 tick, sys, captured, system_cap, trigger, target, width;
@@ -338,9 +340,13 @@ void writel(u32 v, void *p)
 	if (in_mac(p)) {
 		unsigned off = (char *)p - (char *)mac;
 		assert(!locked && clocks[0].on && clocks[1].on && !reset.asserted);
+		if (off == 0x200 || off == 0x204)
+			assert(!(mac[0x204/4] & BIT(22)));
 		if (off == 0x27c && (v & 65536)) {
 			assert(!(mac[off/4] & 65536));
 			trigger++;
+			previous[0] = system_cap;
+			previous[1] = captured;
 			captured = tick;
 			system_cap = sys;
 			if (stale == 5) {
@@ -354,7 +360,10 @@ void writel(u32 v, void *p)
 			static const unsigned order[] = { 15, 14, 13, 12, 19, 18, 17, 16 };
 			assert(mac[0x27c/4] & 65536);
 			assert((address & 31) == order[mdio++ % 8]);
-			u64 value = n < 4 ? system_cap : captured;
+			unsigned bank = n / 4;
+			u64 value = bank ? captured : system_cap;
+			if (3 - n % 4 < old_words[bank])
+				value = previous[bank];
 			if (stale == 1 && n < 4) value = 0;
 			if (stale == 2 && n >= 4) value = U64_MAX;
 			/* A bank switches from the previous tick before its last read. */
@@ -505,6 +514,7 @@ static void init(unsigned nch, unsigned depth, unsigned b, unsigned caps)
 	step = inject = reads = writes = diagnostics = events = pops = arms = 0;
 	trigger = attempts = changes = mdio = fail_mdio = 0;
 	sys_delay = tick_delay = 0;
+	old_words[0] = old_words[1] = 0;
 	stuck = refuse_now = idle_delay = 0;
 	burst = interleave = stale = nohub = mac_enabled = wrong_div = reject_arm = nominal = 0;
 	clock = -1;
@@ -930,15 +940,21 @@ static void cycles(void)
 	unwind();
 }
 #ifdef CONFIG_ARM_ARCH_TIMER
-static void check_cross(bool cycles, int expected, unsigned count)
+static void cross_reads(bool cycles, int expected, unsigned count, unsigned transfers)
 {
 	struct ptp_clock_info *info = &driver->info;
 	struct system_device_crosststamp cts = { .clock_id = 2 };
 	nominal = cycles;
+	attempts = trigger = mdio = 0;
 	int ret = cycles ? info->getcrosscycles(info, &cts) : info->getcrosststamp(info, &cts);
 	assert(ret == expected && !locked);
 	assert(attempts == count && trigger == count);
-	assert(mdio == (fail_mdio ? fail_mdio : 8*count) && !(mac[0x27c/4] & 65536));
+	assert(mdio == transfers && !(mac[0x27c/4] & 65536));
+}
+
+static void check_cross(bool cycles, int expected, unsigned count)
+{
+	cross_reads(cycles, expected, count, fail_mdio ? fail_mdio : 8*count);
 }
 
 static void cross_cases(bool cycles)
@@ -984,7 +1000,33 @@ static void cross_cases(bool cycles)
 		assert(!probe());
 		fail_mdio = n;
 		check_cross(cycles, -ETIMEDOUT, 1);
+		/* The abandoned transfer is still busy. No new MDIO command. */
+		fail_mdio = 0;
+		cross_reads(!cycles, -ETIMEDOUT, 1, 0);
+		mac[0x204/4] = 0;
+		check_cross(cycles, 0, 1);
 		unwind();
+	}
+	/* The old trigger has published before the next readout. Vary
+	 * where each bank changes to the new trigger across a carry. */
+	for (unsigned bank = 0; bank < 2; bank++) {
+		for (unsigned words = 0; words <= 4; words++) {
+			init(1, 1, 1, 0);
+			assert(!probe());
+			sys = (sys & ~65535ULL) | 65532;
+			tick = (tick & ~65535ULL) | 65532;
+			fail_mdio = 1;
+			check_cross(!cycles, -ETIMEDOUT, 1);
+			fail_mdio = 0;
+			mac[0x204/4] = 0;
+			sys += 8;
+			tick += 8;
+			old_words[bank] = words;
+			check_cross(cycles, words >= 3 ? -EIO : 0, 1);
+			old_words[bank] = 0;
+			check_cross(cycles, 0, 1);
+			unwind();
+		}
 	}
 }
 #endif

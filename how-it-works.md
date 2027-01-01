@@ -370,7 +370,7 @@ The `jclark,smtg-mac` device tree property names the MAC to use.
 The driver takes that MAC's clocks and resets from its device tree node, and refuses to use a node that is enabled for Ethernet.
 Without this property, the MCTC clock still works but has no cross-timestamp support.
 
-The hub's own fixed delay between its two captures (at most a few counts) has not yet been measured.
+The two captures share a trigger. The [hub interface](hps-assumptions.md#cross-timestamps) gives no bound on their relative delay.
 
 ## Linux driver
 
