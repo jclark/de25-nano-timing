@@ -333,6 +333,12 @@ edge two and can qualify the published counts on edge three. The 20 ns
 check covers every bin. A failed burst can copy counts but cannot
 publish them as a successful histogram.
 
+[Capture](../src/ts_capture.sv) samples each channel's disabled state
+on the counter edge that returns the ping by changing `pong_f`. If
+`pong_m1` sees that change on system edge one, `pong_s` changes on edge
+two. The earliest use of `disabled_f` by `idle_s` is edge three.
+The check allows 20 ns and covers all 21 channels.
+
 Quartus excludes automatically identified chains from its design MTBF.
 The script marks the first stages for analysis in memory and discards
 these assignments on close. [check.py](../check.py) checks every expected

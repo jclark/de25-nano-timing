@@ -27,6 +27,7 @@ check failed. What is checked:
   now        (with --window6) both snapshot words arrive before NOW_LO can complete
   divider    (with --window6) all four dividers settle before the first enabled hit
   pulse      (with --window6) periodic target and falling time settle before use
+  idle       (with --window6) disable samples settle before IDLE uses the acknowledgement
   cal_counts (with --window6) frozen histogram reaches the system side before publication
   notice, clock_result (with --window6) periodic and reference result skew
   synchronizers (with --window6) first-stage slack and per-chain MTBF estimates
@@ -305,6 +306,15 @@ def count_margin(text):
     worst = worst_paths(text, pending, 'calibration count', duplicated_controls=True)
     return held_margin(worst['count'], worst['ack'], 2 * 10.0)
 
+def idle_margin(text):
+    """The counter samples disabled_f on the same edge that returns pong_f."""
+    p = 'u_ts|u_raw|u_capture|'
+    pending = {('hold', p + 'pong_f', p + 'pong_m1'): 'pong'}
+    for ch in range(21):
+        pending['setup', p + f'disabled_f[{ch}]', p + f'idle_s[{ch}]'] = 'disabled'
+    worst = worst_paths(text, pending, 'idle', duplicated_controls=True)
+    return held_margin(worst['disabled'], worst['pong'], 2 * 10.0)
+
 def crossings(design, w6):
     parts = re.split(r'^Gray corner (\S+)$', w6, flags=re.M)
     corners = dict(zip(parts[1::2], parts[2::2]))
@@ -329,7 +339,8 @@ def crossings(design, w6):
               if slack.keys() == reports else 'missing or duplicate skew report')
     for name, measure, scope in [('fifo', fifo_margin, '21 channels'),
                                  ('divider', divider_margin, '4 channels'),
-                                 ('cal_counts', count_margin, f'{PHASES} bins')]:
+                                 ('cal_counts', count_margin, f'{PHASES} bins'),
+                                 ('idle', idle_margin, '21 channels')]:
         margins = data[name + '_timing'] = {}
         for corner in corners:
             try:
