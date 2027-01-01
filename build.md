@@ -352,6 +352,11 @@ fpga/lean/check-rtl.sh
 
 The [coverage table](fpga/lean/microarchitecture.md#proof-scope)
 lists the configurations and assumptions for each module.
+`fpga/lean/check-rtl.sh --list` checks the Lean proofs and lists the
+comparison jobs without running them. Even a named comparison checks
+the full job inventory against the SystemVerilog files directly under
+`fpga/src/`. The device-specific oscillator in `src/agilex5/` is a
+black box in the wiring check.
 
 ### Comparing implementations
 
