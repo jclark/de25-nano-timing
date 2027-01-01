@@ -16,14 +16,15 @@ module cal_fv (
     input logic [3:0] be
 );
     wire cal_run;
+    wire [1:0] mode;
     wire [1:0] sample_data;
-    ts #(.NCH(2), .FIFO_AW(1), .NREF(1), .NOW_TO(4)) dut (
+    ts #(.HAS_SKEW(1), .NCH(2), .FIFO_AW(1), .NREF(1), .NOW_TO(4)) dut (
         .clk_s(clk), .rst_s_n(rst_n), .avs_address(addr), .avs_read(1'b0),
         .avs_write(wr), .avs_writedata(data), .avs_byteenable(be),
         .avs_readdata(), .avs_readdatavalid(), .avs_waitrequest(),
         .clk_f(clk), .cnt_f(), .sample_data, .hit, .falling, .tick, .bin,
         .pll_locked(lock),
-        .tin, .cal_in, .cal_run, .cnt_out(), .pout(), .irq(), .clk_sel(), .clk_req(),
+        .tin, .cal_in, .skew_mode(mode), .cal_run, .cnt_out(), .pout(), .irq(), .clk_sel(), .clk_req(),
         .clk_done(clk_done), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 
@@ -32,8 +33,11 @@ module cal_fv (
     wire busy = dut.u_raw.cal_busy;
     wire [16:0] age = dut.u_raw.u_cal.cal_time;
     wire start = wr && data[12:11] == 0 && addr[7:2] == 6'h26 && &be[1:0] && data[8];
-    wire eligible = rst_n && !dut.busy && !busy && start && dut.u_raw.lock_m[1] && !dut.u_raw.clk_busy &&
+    wire eligible = rst_n && !mode[0] && !dut.busy && !busy && start && dut.u_raw.lock_m[1] && !dut.u_raw.clk_busy &&
                     |(dut.u_raw.idle & (2'b01 << data[4:0]));
+    wire healthy = rst_n && dut.ready && !dut.skew_fault;
+    wire select_skew = wr && addr[7:2] == 6'h2f && be[0] &&
+                       dut.idle[1] && !dut.busy && !busy;
     logic past = 1'b0, initialized = 1'b0;
     always_ff @(posedge clk) begin
         past <= 1'b1;
@@ -52,6 +56,21 @@ module cal_fv (
         Gate: assert (dut.u_raw.u_cal.cal_gate_s == (busy && age > dut.u_raw.u_cal.CAL_OPEN && age <= dut.u_raw.u_cal.CAL_CLOSE));
         // With or without acknowledgement, the age cannot wrap or stall.
         Bounded: assert (!busy || age <= dut.u_raw.u_cal.CAL_FINISH);
+        if (initialized && mode[0]) begin
+            No_burst: assert (!cal_run && !busy && !dut.busy);
+            No_command: assert (!dut.accept);
+        end
+        if (past && initialized) begin
+            if (!$past(healthy)) Skew_abort: assert (!mode);
+            else if ($past(select_skew))
+                Skew_select: assert (mode == ($past(data[0]) ? $past(data[1:0]) : 0));
+            else Skew_hold: assert (mode == $past(mode));
+            C_skew: cover (mode == 1 && enabled[1]);
+            C_fixed: cover (mode == 3);
+            C_lost_skew: cover (!mode && $past(mode[0] && !dut.ready));
+            C_skew_first: cover (mode[0] && $past(mode[0] && start));
+            C_cal_first: cover (cal_run && $past(cal_run && wr && addr == 8'hbc && be[0] && data[0]));
+        end
         if (past) begin
             if ($past(eligible)) Accept: assert (busy);
             if ($past(busy && age == dut.u_raw.u_cal.CAL_OPEN && dut.u_raw.u_cal.cal_ack_s))

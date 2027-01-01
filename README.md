@@ -41,7 +41,9 @@ You can [save, restore and repeat the calibration](install.md#bin-calibration) f
 
 Signals also take different times to reach the counter from different pins.
 The difference between two inputs can be several nanoseconds, depending on the FPGA routing.
-It is not corrected by default, but you can measure it and set a correction for each input.
+The [skew calibration program](calibrate/README.md) guides you through measuring all 16 PPS inputs from a phone or computer.
+With the FPGA's ring oscillator, all you need is one 10–20 cm female-to-female jumper from JP2 pin 40.
+The program saves a file of corrections for you to load into the driver.
 Skew matters when comparing the absolute timing of two inputs, but not when watching how they change relative to each other.
 
 Standard Linux reports timestamps in whole nanoseconds.

@@ -15,6 +15,8 @@ structure Device where
   refs : Nat := 0
   falling : Bool := true
   perout : Bool := true
+  version : Word := 2
+  skewSource : Bool := false
   calibrates : Nat → Bool := fun _ => true
   divMask : Word := 0
   internal : Word := 0
@@ -33,7 +35,7 @@ def mask (d : Device) : Word := BitVec.ofNat 32 (2^d.channels - 1)
 def canCal (d : Device) (i : Nat) := decide (i < d.channels) && d.calibrates i
 
 def info (d : Device) : Word :=
-  0#9 ++ BitVec.ofBool ((List.range d.channels).any d.calibrates) ++
+  0#8 ++ BitVec.ofBool d.skewSource ++ BitVec.ofBool ((List.range d.channels).any d.calibrates) ++
     BitVec.ofBool d.perout ++ BitVec.ofBool d.falling ++ BitVec.ofNat 4 d.refs ++
     BitVec.ofNat 8 d.logDepth ++ BitVec.ofNat 8 d.channels
 

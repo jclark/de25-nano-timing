@@ -96,10 +96,15 @@ static void remove_group(void *p)
 	assert(p == &driver->channels[group - 1].group);
 	group--;
 }
-int devm_device_add_group(struct device *d, struct attribute_group *g)
+int devm_device_add_group(struct device *d, const struct attribute_group *g)
 {
 	if (fail()) return -ENOMEM;
 	assert(driver == d->data && driver->ready && group < driver->nch);
+	if (g == &mctc_source_group) {
+		assert(!group && driver->has_skew && !g->name);
+		assert(g->attrs[0] == &dev_attr_skew_source.attr && !g->attrs[1]);
+		return 0;
+	}
 	struct mctc_channel *c = &driver->channels[group];
 	char name[32];
 	snprintf(name, sizeof(name), "channel%u", group);
@@ -108,7 +113,7 @@ int devm_device_add_group(struct device *d, struct attribute_group *g)
 	assert(g->attrs[1] == (c->length ? &c->attr.attr : NULL) && !g->attrs[2]);
 	if (c->length) assert(!strcmp(c->attr.attr.name, (char *)&REG(0xac)));
 	group++;
-	push(remove_group, g);
+	push(remove_group, (void *)g);
 	return 0;
 }
 struct ptp_clock *ptp_clock_register(struct ptp_clock_info *i, struct device *d)
@@ -290,7 +295,13 @@ static void apply(unsigned off, u32 v)
 		assert(v < (REG(4) & 255));
 		memset(halves, 0, sizeof(halves));
 		break;
+	case 0xbc:
+		assert(locked && driver->has_skew && !(cal & 512));
+		assert(!((REG(0x18) | REG(0x3c)) & BIT(driver->nch - 1)));
+		assert(v == 0 || v == 1 || v == 3);
+		break;
 	case 0x98:
+		assert(!REG(0xbc));
 		command = v & ~31u;
 		assert(locked && (command == 256 || command == 2048 || command == 4096) && !(cal & 512) && !(driver->enabled & BIT(v & 31)));
 		if (command == 4096) {
@@ -424,7 +435,7 @@ u32 readl(void *p)
 	unsigned off = (char *)p - (char *)reg;
 	assert(!(off % 4) && off < mapping.size && off < sizeof(reg));
 	if (posted) {
-		assert(off == 12 || ((posted == 0x98 || posted == 0x6c) && posted == off));
+		assert(off == 12 || ((posted == 0xbc || posted == 0x98 || posted == 0x6c) && posted == off));
 		apply(posted, pending_value);
 		posted = 0;
 	}
@@ -433,6 +444,11 @@ u32 readl(void *p)
 	switch (off) {
 	case 0x20:
 		assert(locked);
+		if (REG(0xbc) && idle_delay) {
+			REG(12) |= BIT(7);
+			REG(0xbc) = 0;
+			return 0;
+		}
 		tick++;
 		REG(0x24) = tick >> 32;
 		return tick;
@@ -483,7 +499,11 @@ void ktime_get_snapshot_id(int id, struct system_time_snapshot *snap)
 u64 arch_timer_read_counter(void) { return ++sys; }
 void udelay(unsigned n)
 {
-	assert(n == 1 && !locked);
+	if (locked) {
+		assert(n == 1 && driver->has_skew && !posted);
+		return;
+	}
+	assert(n == 1);
 	sys += sys_delay;
 	tick += tick_delay;
 	if (changes) {
@@ -567,7 +587,7 @@ static void discovery(void)
 		switch (i) {
 		case 0: mapping.size--; break;
 		case 1: REG(0)++; break;
-		case 2: REG(0x80)++; break;
+		case 2: REG(0x80) = 4; break;
 		case 3: REG(4) = 256; break;
 		case 4: REG(4) = 256 + 33; break;
 		case 5: REG(4) = 1; break;
@@ -1047,8 +1067,52 @@ static void cross(void)
 #endif
 }
 
+static void source(void)
+{
+	struct device_attribute *a = &dev_attr_skew_source;
+	struct device *d = &pdev.dev;
+	char buf[4096];
+
+	for (int test = 0; test < 5; test++) {
+		init(21, 6, 12, 15);
+		REG(0x80) = 3;
+		REG(0x1c) = BIT(20);
+		REG(0xbc) = 1; /* stale output from a previous owner */
+		assert(!probe() && !REG(0xbc));
+		assert(a->store(d, a, "bad", 3) == -EINVAL);
+		assert(a->store(d, a, "ring", 4) == 4);
+		assert(a->show(d, a, buf) == 5 && !strcmp(buf, "ring\n"));
+		assert(mctc_apply(driver, 0, false, MCTC_CAL_START) == -EBUSY);
+		assert(!edge(20, 2, 1));
+		assert(a->store(d, a, "off", 3) == -EBUSY && REG(0xbc) == 1);
+		assert(!edge(20, 2, 0));
+		idle_delay = 2;
+		assert(a->store(d, a, "off", 3) == -ETIMEDOUT);
+		assert(a->store(d, a, "off", 3) == 3 && !REG(0xbc));
+		REG(0x98) = 512;
+		assert(a->store(d, a, "ring", 4) == -EBUSY);
+		REG(0x98) = 0;
+		assert(a->store(d, a, "fixed\n", 6) == 6 && REG(0xbc) == 3);
+		assert(!edge(20, 2, 1));
+		if (test == 1) {
+			mctc_shutdown(&pdev);
+			assert(!REG(0xbc) && a->store(d, a, "ring", 4) == -EIO);
+		} else if (test == 2) {
+			REG(12) |= 128;
+			assert(a->store(d, a, "ring", 4) == -EIO && !REG(0xbc));
+		} else if (test >= 3) {
+			idle_delay = test == 3 ? 2 : 3;
+			mctc_shutdown(&pdev);
+			assert(!REG(0xbc) && !!(REG(12) & BIT(7)) == (test == 4));
+		}
+		unwind();
+		assert(!REG(0xbc));
+	}
+}
+
 int main(void)
 {
+	source();
 	lifetime();
 	discovery();
 	tables();

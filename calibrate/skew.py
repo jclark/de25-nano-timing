@@ -35,7 +35,8 @@ def interrupt(*_):
 
 
 def calibrate(args):
-    board = sim.SimBoard() if args.dry_run else ptp.Board(args.reclaim)
+    board = (sim.SimBoard(args.source or "ring") if args.dry_run
+             else ptp.Board(args.reclaim, args.source))
     drop_root()
     session = Session(board, args.pairs, os.path.abspath(args.output))
     signal.signal(signal.SIGTERM, interrupt)
@@ -60,6 +61,9 @@ def main():
     p = argparse.ArgumentParser(
         description="Measure the skew of the MCTC's inputs, guided by a web page.",
         epilog="To apply a saved calibration: skew.py load FILE")
+    p.add_argument("--source", choices=("ring", "fixed", "ethernet"),
+                   help="ring with variable or fixed division, or Ethernet PHC "
+                        "(default: ring if available, otherwise ethernet)")
     p.add_argument("--dry-run", action="store_true",
                    help="simulate the board: needs no hardware and no root")
     p.add_argument("--bind", default="0.0.0.0", metavar="ADDRESS",
@@ -70,7 +74,10 @@ def main():
                    help="edges to average for each input (default 2000)")
     p.add_argument("--reclaim", action="store_true",
                    help="use channels that are already enabled, for example after a crash")
-    calibrate(p.parse_args())
+    args = p.parse_args()
+    if args.pairs < 10:
+        p.error("--pairs needs at least 10 edges")
+    calibrate(args)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,9 @@ flowchart LR
   pll["PLL<br/>400 MHz"] --> s
   pll --> c["64-bit counter"]
   ring["Gated ring oscillator"] -->|During bin calibration| s
+  ring -->|During skew calibration| divider["Ring divider"]
+  divider -->|Channel 20| s
+  divider -->|JP2 pin 40 and jumper| pins
   s --> bins["Bin counts"]
   bins --> lookup["Active calibration table<br/>100 MHz"]
   s --> t["Per-channel<br/>timestamp"]
@@ -35,7 +38,7 @@ The Linux driver turns this into a PTP hardware clock.
 The clock's time is kept in software as a counter value, the time at that counter value, and a rate.
 Setting or adjusting the clock changes only those three numbers and nothing in the FPGA, so timestamps from all channels always come from one undisturbed counter.
 
-The [0.2 register specification](interface.md) defines the hardware/software interface.
+The [0.3 register specification](interface.md) defines the hardware/software interface.
 [`ts.sv`](fpga/src/ts.sv) supplies the counter and switched inputs to
 [`ts_multiphase`](fpga/src/ts_multiphase.sv). The [sampler interface](sampler.md)
 returns a hit, direction, tick and bin per channel to capture and calibration.
@@ -158,6 +161,20 @@ Quartus's timing models give an earliest and a latest delay for each input, whic
 they give only a rough idea of the skew between two inputs. They also exclude external
 circuitry, board traces and cables. An accurate correction has to be measured.
 
+The [calibration program](calibrate/README.md) sends the oscillator through a divider.
+One register drives JP2 pin 40 and the internal input of channel 20.
+The jumper returns that edge to each input in turn. Subtracting the mean
+delay for a reference input cancels the delay through the output and jumper
+and the internal delay to channel 20. Neither the system nor the counter
+clock retimes the edge, so the measurement works with the onboard reference.
+
+The divider toggles after 65536 ring cycles, then preloads an eight-bit
+pseudorandom value from 1 to 255 into the counter for each half-period.
+Varying the interval reduces the risk of sampling the same few phases.
+Fixed mode always counts 65536 cycles per half-period for comparison.
+The [source control](interface.md#skew-source) reserves the oscillator
+until released. With the output off, channel 20 again observes the Ethernet PHC.
+
 The driver [accepts a skew per channel](install.md#input-skew), initially zero.
 For both edge directions it adds the fraction times the current tick period
 divided by 65536 and subtracts the skew scaled by the current period
@@ -234,7 +251,7 @@ Offsets below are hexadecimal bytes. The [interface specification](interface.md)
 | Offset | Register | Access | Fields |
 |---|---|---|---|
 | 00 | ID | R | 0x4D435431 (MCT1) |
-| 04 | INFO | R | 7:0 channels, 15:8 log₂ FIFO depth, 19:16 external reference count, 20 falling edges, 21 periodic output, 22 calibration |
+| 04 | INFO | R | 7:0 channels, 15:8 log₂ FIFO depth, 19:16 external reference count, 20 falling edges, 21 periodic output, 22 calibration, 23 skew source |
 | 08 | FREQ | R | Nominal counter frequency in Hz, 1 to 2³² − 1 |
 | 0C | STATUS | R | 0 LOCKED, 1 SWITCHING, 2 SWITCH_FAIL, 3 LOCK_LOST, 6:4 active reference, 7 NOW_FAILED, 8 MEASURED, 9 RESET, 28:16 FIFO level |
 | 10 | CTRL | RW | 0 interrupt enable |
@@ -256,7 +273,7 @@ Offsets below are hexadecimal bytes. The [interface specification](interface.md)
 | 6C | PEROUT | RW | Output control and status |
 | 70, 74 | TARGET_LO, TARGET_HI | RW | Output target, low word first |
 | 78, 7C | WIDTH_LO, WIDTH_HI | RW | Pulse width, low word first |
-| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000002 |
+| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000003 with skew source, otherwise 0x00000002 |
 | 84 | IDLE | R | Mask of channels acknowledged disabled |
 | 88 | UNCERTAIN | R | Mask of channels whose missed counts may be incomplete |
 | 8C | CHSEL | RW | 4:0 channel for CHINFO, DIV and calibration array |
@@ -267,6 +284,7 @@ Offsets below are hexadecimal bytes. The [interface specification](interface.md)
 | A0 | CAL_COUNT | R | Number of calibration edges in the selected bin |
 | A4, A8 | CAL_LO, CAL_HI | RW | Active value on read, staging on write, Q32 ns |
 | AC–B8 | CAL_NAME0..3 | R | Calibration name, NUL padded, low byte first |
+| BC | SKEW | RW | 0 enable skew source on the last channel, 1 fixed divider |
 
 On this board `INFO` describes 21 channels, a 64-entry FIFO and four external references.
 All channels support falling edges and twelve-bin calibration. Channel 20 is internal.
@@ -390,7 +408,7 @@ The two captures share a trigger. The [hub interface](hps-assumptions.md#cross-t
 The driver has no programmable pins: the channel number in an `extts` request is the MCTC channel, and periodic output 0 is JP2 pin 6.
 
 It reads the channel count, internal channel mask and tick frequency from `INFO`, `INTERNAL` and `FREQ`.
-It requires a 256-byte mapping, ID `MCT1` and interface version exactly 0.2.
+It requires a 256-byte mapping, ID `MCT1` and interface version 0.2 or 0.3.
 The driver supports counter rates from 1 MHz through 1 GHz and up to 128 signed Q32 values per channel.
 These limits bound the Q32 arithmetic and keep each sysfs table within a page.
 

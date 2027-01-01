@@ -10,7 +10,7 @@ maintainers:
   - James Clark <jjc@jclark.com>
 
 description:
-  The MCTC 0.2 register interface (ID MCT1) for a clock with
+  The MCTC 0.2 or 0.3 register interface (ID MCT1) for a clock with
   timestamping inputs. It has a free-running 64-bit counter and up to 32
   input channels. An edge on an enabled channel (rising, falling or both, as
   the channel is set) queues an event. Reading it returns the channel,
@@ -24,8 +24,13 @@ description:
   Each channel can advertise a named calibration array of signed Q32
   nanosecond values and optional automatic calibration. The FPGA validates
   and applies the array. The reference design measures bin widths on a
-  disabled channel with an internal oscillator. Calibration needs no
+  disabled channel with an internal oscillator. Bin calibration needs no
   additional pins, clocks or interrupts.
+
+  Version 0.3 can advertise a skew source in INFO bit 23. SKEW selects
+  the divided oscillator for a dedicated output and the last internal
+  channel. A jumper connects the output to an input under test. The
+  oscillator and its divider are internal to the FPGA.
 
   It may have a periodic output, which goes high when the counter reaches
   a value written to it; a pulse's beginning also raises the interrupt,

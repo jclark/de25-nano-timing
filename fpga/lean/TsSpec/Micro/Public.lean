@@ -78,7 +78,8 @@ def pins (s : State) (i : Input) : Port.Input :=
   ⟨i.resetN,i.a.address,i.active && i.a.wr,i.a.value,15,r.reg.result,System.idle r i.p,
    r.reg.ch,r.reg.index,Ring.header r.fifo,r.cal.busy,r.cal.done,r.cal.packed,
    Fabric.lock r.reg && !Fabric.busy r.reg,false,CalControl.busy s.eng.c,s.eng.c.done,
-   s.eng.c.channel,Centers.value s.eng.d,Centers.fraction s.eng.d⟩
+   s.eng.c.channel,Centers.value s.eng.d,Centers.fraction s.eng.d,
+   r.reg.lost || Fabric.lostNow r.reg || r.snap.failed⟩
 
 def table (s : State) (i : Input) : Engine.Input :=
   let p := pins s i

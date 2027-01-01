@@ -6,7 +6,7 @@ manual, scaled by the 2.54 mm pitch of the headers.
 """
 
 INPUTS = range(16)
-INTERNAL = 20                   # the Ethernet PHC's output, tapped in the FPGA
+INTERNAL = 20                   # internal copy of the selected signal
 
 WIDTH, HEIGHT, PITCH = 107, 68, 2.54
 
@@ -87,7 +87,22 @@ def input_name(channel):
     return "%s pin %d" % (p["header"], p["n"])
 
 
-def export():
+def source_pin(source):
+    return ("JP1", 6) if source == "ethernet" else ("JP2", 40)
+
+
+def source_name(source):
+    return "%s pin %d" % source_pin(source)
+
+
+def export(source):
+    pins = [pin(h, n) for h in ("JP1", "JP2") for n in range(1, 41)]
+    if source != "ethernet":
+        for p in pins:
+            if p["kind"] == "source":
+                p.update(kind="other", short="out")
+            if (p["header"], p["n"]) == source_pin(source):
+                p.update(kind="source", short="OUT", long="skew calibration output")
     return {"width": WIDTH, "height": HEIGHT, "pitch": PITCH, "parts": PARTS, "holes": HOLES,
-            "landmarks": LANDMARKS, "source": ["JP1", 6],
-            "pins": [pin(h, n) for h in ("JP1", "JP2") for n in range(1, 41)]}
+            "landmarks": LANDMARKS, "source": source_pin(source),
+            "pins": pins}

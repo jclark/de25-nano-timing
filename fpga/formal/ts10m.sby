@@ -24,7 +24,7 @@ cover: smtbmc bitwuzla
 [script]
 plugin -i slang
 read_verilog -formal fv_step.v
-read_slang --top ts10m_fv ts10m_fv.sv ts.sv ts_raw.sv ts_divide.sv ts_banks.sv ts_centers.sv ts_cal_control.sv ts_capture.sv ts_fifo.sv ts_snapshot.sv ts_cal.sv ts_perout.sv
+read_slang --top ts10m_fv ts10m_fv.sv ts.sv ts_skew.sv ts_raw.sv ts_divide.sv ts_banks.sv ts_centers.sv ts_cal_control.sv ts_capture.sv ts_fifo.sv ts_snapshot.sv ts_cal.sv ts_perout.sv
 prep -top ts10m_fv
 flatten
 # Partition assertions only. Preserve the controller and bus assumptions.
@@ -39,6 +39,7 @@ ts10m_fv.sv
 fv_step.v
 ../src/ts.sv
 ../src/ts_raw.sv
+../src/ts_skew.sv
 ../src/ts_divide.sv
 ../src/ts_banks.sv
 ../src/ts_centers.sv

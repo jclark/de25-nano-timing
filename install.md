@@ -29,8 +29,9 @@ when `apt full-upgrade` brings a new kernel, it brings that kernel's headers too
 `sudo dkms status` lists the kernels the module is built for.
 Linux loads it at boot whenever the `timing` core is active.
 
-**Install core 0.17 with module 0.15 or 0.16.** They use [register interface 0.2](interface.md).
-The event now contains a fraction of a tick. Drivers and cores for 0.1 refuse to bind to the other version.
+**Install core 0.18 with module 0.17.** They use [register interface 0.3](interface.md).
+Module 0.17 also supports interface 0.2 (core 0.17) without the ring output.
+Older modules reject interface 0.3.
 
 Update scripts from `bin_centers/channelN` to `channelN/bin_centers` and from
 `skew/channelN` to `channelN/skew`. The old paths have no aliases. The files
@@ -189,6 +190,12 @@ The module starts with zero [skew](how-it-works.md#skew-calibration) on every ch
 You can set a value that you have measured. Set it again after each driver reload or reboot,
 and measure again after installing a different FPGA image.
 The [skew calibration program](calibrate/README.md) guides you through the measurement and saves the values in a file.
+
+With core 0.18, the program controls `skew_source` in `/sys/bus/platform/devices/20011000.mctc/`.
+The default `off` holds JP2 pin 40 low and connects channel 20 to the Ethernet PHC.
+Both `ring` and `fixed` send the divided oscillator to pin 40 and channel 20.
+Disable channel 20 before changing the source. Finish bin calibration before enabling the output and turn it off before changing bin tables.
+After a crash, see the [recovery instructions](calibrate/README.md#running-a-calibration).
 
 Each `channelN/skew` holds a signed decimal number of nanoseconds, with
 one to ten digits after the point. A positive value means the input reports

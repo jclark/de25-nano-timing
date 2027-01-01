@@ -19,7 +19,25 @@ os.chdir(lean)
 os.environ['PATH'] = str(Path.home() / '.elan/bin') + ':' + os.environ['PATH']
 
 jobs = {'Axi': axi, 'Fabric': fabric}
+jobs['Skew'] = dict(
+    top='ts_skew', clocks={'clk_s': 'e.sys'},
+    inputs=dict(rst_s_n='i.resetN', healthy='i.healthy', idle='i.idle', busy='i.busy',
+                wr='i.write', data='i.data'),
+    registers=dict(mode='s.mode', readback='s.reply'),
+    outputs=dict(mode='s.mode', readback='s.reply'), unfold='step')
+jobs['SkewDiv'] = dict(
+    top='ts_skew_div', clocks={'ring_clk': 'e.fast'},
+    inputs=dict(run='i.run', fixed_div='i.fixed', burst='i.burst', ethernet='i.ethernet'),
+    registers=dict(release_n='s.releaseN', fixed_sync='s.fixed', count='s.count',
+                   lfsr='s.random', level='s.level'),
+    outputs=dict(power='power i', level='s.level', sample='sample s i'),
+    unfold='step, advance, reload, power, sample')
 jobs['Port'] = port
+jobs['SkewPort'] = dict(port, params=port['params'] + ' -G HAS_SKEW=1',
+                        outputs=dict(avs_readdata='result s i', skew_mode='i.mode'),
+                        unfold=port['unfold'] + ', active, Port.step, Port.command, Port.result, '
+                        'Port.requested, Port.rawData, Port.write, Port.sel, Skew.info, Skew.version, '
+                        'Registers.INFO, Registers.VERSION, Registers.SKEW')
 jobs['Centers'] = centers
 jobs['Divide'] = dict(
     top='ts_divide', clocks={'clk_s': 'e.sys'},
@@ -169,7 +187,7 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
     extra = ''
     if name == 'Centers':
         extra = '../src/ts_divide.sv ../src/ts_banks.sv ../src/ts_cal_control.sv'
-    if name in ('Port', 'Public'):
+    if name in ('Port', 'SkewPort', 'Public'):
         extra = ' '.join(str(p) for p in Path('../src').glob('ts_*.sv'))
     if name in ('Fabric', 'Integrated'):
         extra = ' '.join(f'../src/{kind}.sv' for kind, _ in children.values())
@@ -182,8 +200,8 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
     inputs, outputs = inputs.copy(), outputs.copy()
     if name == 'Centers':
         centers_boundary(module, inputs, outputs)
-    if name == 'Port':
-        port_boundary(module, inputs, outputs)
+    if name in ('Port', 'SkewPort'):
+        port_boundary(module, inputs, outputs, name == 'SkewPort')
     if name == 'Fabric':
         boundary(module, inputs, outputs)
     elif name == 'Integrated':
@@ -232,12 +250,12 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
 def inventory():
     # Some tops have both a reduced and a composed or production comparison.
     required = {
-        'ts': {'Port', 'Public'}, 'ts_raw': {'Fabric', 'Integrated'},
+        'ts': {'Port', 'SkewPort', 'Public'}, 'ts_raw': {'Fabric', 'Integrated'},
         'ts_multiphase': {'Sampler', 'SamplerReduced'}, 'tsclk': {'Reference'},
         'ts_axi_lite_regs': {'Axi'}, 'ts_centers': {'Centers'}, 'ts_banks': {'Banks'},
         'ts_divide': {'Divide'}, 'ts_cal': {'Calibration'}, 'ts_cal_control': {'CalControl'},
         'ts_capture': {'Capture'}, 'ts_fifo': {'Ring'}, 'ts_snapshot': {'Snapshot'},
-        'ts_perout': {'Periodic'},
+        'ts_perout': {'Periodic'}, 'ts_skew': {'Skew'}, 'ts_skew_div': {'SkewDiv'},
     }
     sources = {p.stem for p in (lean.parent / 'src').glob('*.sv')}
     if required.keys() != sources:

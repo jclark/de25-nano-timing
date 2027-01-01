@@ -17,7 +17,7 @@ smtbmc bitwuzla
 plugin -i slang
 narrow: read_slang --top axi_fv axi_fv.sv ts_axi_lite_regs.sv
 wide: read_slang --top axi_fv -G WIDTH=10 axi_fv.sv ts_axi_lite_regs.sv
-core: read_slang --top axi_fv -DCORE axi_fv.sv ts_axi_lite_regs.sv ts.sv ts_raw.sv ts_divide.sv ts_banks.sv ts_centers.sv ts_cal_control.sv ts_capture.sv ts_fifo.sv ts_snapshot.sv ts_cal.sv ts_perout.sv
+core: read_slang --top axi_fv -DCORE axi_fv.sv ts_axi_lite_regs.sv ts.sv ts_skew.sv ts_raw.sv ts_divide.sv ts_banks.sv ts_centers.sv ts_cal_control.sv ts_capture.sv ts_fifo.sv ts_snapshot.sv ts_cal.sv ts_perout.sv
 prep -top axi_fv
 flatten
 
@@ -26,6 +26,7 @@ axi_fv.sv
 ../src/ts_axi_lite_regs.sv
 ../src/ts.sv
 ../src/ts_raw.sv
+../src/ts_skew.sv
 ../src/ts_divide.sv
 ../src/ts_banks.sv
 ../src/ts_centers.sv

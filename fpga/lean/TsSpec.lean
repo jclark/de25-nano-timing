@@ -64,3 +64,6 @@ import TsSpec.Micro.Port
 import TsSpec.Micro.Centers
 import TsSpec.Micro.Public
 import TsSpec.Micro.Interface
+import TsSpec.Micro.Skew
+import TsSpec.Micro.SkewDiv
+import TsSpec.Micro.SkewPort

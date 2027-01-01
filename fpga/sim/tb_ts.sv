@@ -50,6 +50,11 @@ module tb_ts #(parameter int PHASES = 12);
     logic cal_in = 0;
     logic [NCH-1:0] tin = 0;
     logic        irq, pout;
+    wire [1:0] mode;
+    wire power, level, internal_signal;
+    ts_skew_div source (.ring_clk(cal_in), .run(mode[0]), .fixed_div(mode[1]),
+        .burst(cal_run), .ethernet(tin[20]), .power, .level, .sample(internal_signal));
+    wire [NCH-1:0] pins = {internal_signal, tin[19:1], tin[0] | level};
 
     wire [NCH-1:0] sample_data, hit, direction;
     wire [63:0] cnt_f, tick [NCH];
@@ -58,14 +63,14 @@ module tb_ts #(parameter int PHASES = 12);
         .clk_f, .clk_f90(clocks[PHASES/4]), .clk_s(clocks),
         .sample_in(sample_data), .cnt_f, .hit, .falling(direction), .tick, .bin);
 
-    ts #(.BINS(PHASES), .NCH(NCH), .INTERNAL(INTERNAL), .HAS_PEROUT(1'b1)) dut (
+    ts #(.BINS(PHASES), .NCH(NCH), .INTERNAL(INTERNAL), .HAS_SKEW(1), .HAS_PEROUT(1'b1)) dut (
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .cal_run, .cal_in,
+        .skew_mode(mode), .cal_run, .cal_in,
         .clk_f, .cnt_f, .sample_data, .hit, .falling(direction), .tick, .bin,
-        .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
+        .pll_locked(1'b1), .tin(pins), .irq(irq), .pout(pout),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 
@@ -285,11 +290,59 @@ module tb_ts #(parameter int PHASES = 12);
         end
     endtask
 
+    localparam logic [7:0] A_CHSEL = 8'h8c, A_CAL = 8'h98, A_BIN = 8'h9c, A_COUNT = 8'ha0,
+        A_CAL_LO = 8'ha4, A_CAL_HI = 8'ha8;
+    // Count actual ring edges, including two clocks of reset release.
+    task automatic turns(int n);
+        repeat (n) begin
+            #3011 cal_in = 1;
+            #3011 cal_in = 0;
+        end
+    endtask
+
+    task automatic skew_source();
+        logic [31:0] d;
+        logic [20:0] seen;
+        byteenable = 2; wr('hbc, 1); byteenable = 'hf;
+        rd('hbc, d); if (d != 0) fail("skew byte mask");
+        for (int m = 1; m <= 3; m += 2) begin
+            wr('hbc, m);
+            rd('hbc, d); if (d != m || !power || level) fail("skew start");
+            wr(A_CAL, 256);
+            rd(A_CAL, d); if (d || cal_run) fail("calibration during skew");
+            wr(A_ENABLE, INTERNAL | 1);
+            wr('hbc, 0);
+            rd('hbc, d); if (d != m) fail("changed source during capture");
+            turns(65537);
+            if (level) fail("early skew edge");
+            turns(1);
+            if (!level || !internal_signal) fail("missing divided edge");
+            repeat (30) @(posedge clk_s);
+            seen = 0;
+            repeat (2) begin
+                rd(A_EVT, d);
+                if (!d[31] || d[30]) fail("missing rising event");
+                seen[d[20:16]] = 1;
+            end
+            if (seen != (INTERNAL | 1)) fail("wrong jumper pair");
+            turns(m == 1 ? 65534 : 65535);
+            if (!level) fail("short high half");
+            turns(1);
+            if (level) fail("long high half");
+            turns(m == 1 ? 65534 : 65536);
+            if (!level) fail("missing second rise");
+            wr(A_ENABLE, 0);
+            repeat (32) @(posedge clk_s);
+            wr('hbc, 0);
+            rd('hbc, d);
+            if (d || level || power || internal_signal) fail("stop with stationary ring");
+            wr(A_CLEAR, 1);
+        end
+    endtask
+
     // Put a known, unequal number of edges in each interval between
     // successive sampling clocks. An edge after the last phase belongs to
     // the final bin even though its first high sample is phase 0 of the next period.
-    localparam logic [7:0] A_CHSEL = 8'h8c, A_CAL = 8'h98, A_BIN = 8'h9c, A_COUNT = 8'ha0,
-        A_CAL_LO = 8'ha4, A_CAL_HI = 8'ha8;
     task automatic burst(int ch, int n);
         logic [31:0] d;
         int want;
@@ -297,6 +350,8 @@ module tb_ts #(parameter int PHASES = 12);
         wr(A_CAL, 256 + ch);
         rd(A_CAL, d);
         if (d != 32'h200 + ch) fail($sformatf("CAL start %h", d));
+        wr(8'hbc, 1);
+        if (mode != 0 || !power) fail("skew during calibration");
         wr(A_CAL, 257);    // cannot replace a burst
         wr(A_ENABLE, (1 << ch) | 1);
         wr(A_FALLING, 1 << ch);
@@ -494,7 +549,7 @@ module tb_ts #(parameter int PHASES = 12);
         repeat (2) @(posedge clk_s);
 
         rd(A_ID, d); if (d != 32'h4D435431) fail($sformatf("ID %h", d));
-        rd(A_INFO, d); if (d != {9'd0, 3'b111, 4'd0, 8'd6, 8'(NCH)}) fail($sformatf("INFO %h", d));
+        rd(A_INFO, d); if (d != {8'd0, 4'b1111, 4'd0, 8'd6, 8'(NCH)}) fail($sformatf("INFO %h", d));
         rd(A_CTRL, d); if (d != 0) fail($sformatf("CTRL %h after reset", d));
         rd(A_ENABLE, d); if (d != 0) fail($sformatf("ENABLE %h after reset", d));
         rd(A_INTERNAL, d); if (d != 32'h0010_0000) fail($sformatf("INTERNAL %h", d));
@@ -503,7 +558,7 @@ module tb_ts #(parameter int PHASES = 12);
         if (!d[9]) fail("missing RESET");
         wr(A_CLEAR, 1);
         rd(A_STATUS, d); if (d[9]) fail("sticky RESET after CLEAR");
-        rd(8'h80, d); if (d != 2) fail("VERSION");
+        rd(8'h80, d); if (d != 3) fail("VERSION");
         rd(8'h84, d); if (d != ALL) fail("IDLE");
         rd(8'h88, d); if (d != 0) fail("UNCERTAIN");
         for (int i = 0; i < 32; i++) begin
@@ -523,6 +578,7 @@ module tb_ts #(parameter int PHASES = 12);
         wr(A_FALLING, 0);
         byteenable = 4'b0010; wr(A_CAL, 256); byteenable = 4'hf;
         rd(A_CAL, d); if (d != 32'h0) fail("invalid CAL start");
+        skew_source();
         congestion();
         back_to_back();
         calibration_tables();

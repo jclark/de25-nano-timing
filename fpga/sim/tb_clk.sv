@@ -124,7 +124,7 @@ module tb_clk #(parameter int PHASES = 12);
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .cal_run, .cal_in,
+        .skew_mode(), .cal_run, .cal_in,
         .clk_f, .cnt_f, .sample_data, .hit, .falling(direction), .tick, .bin,
         .pll_locked(ts_lk),
         .tin(tin), .cnt_out(), .irq(irq),

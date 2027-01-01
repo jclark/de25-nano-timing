@@ -11,11 +11,9 @@ The kernel must have the [fractional PTP patch](../install.md#reading-timestamps
 ## Running a calibration
 
 Use one Dupont jumper, 10–20 cm long, with a female socket on each end.
-One end stays on JP1 pin 6. The other goes on each input in turn.
-
-The Ethernet PHC and the MCTC counter must run from different oscillators, so that the edges move through the counter's tick.
-With nothing connected, both run from the same crystal on the board and the program cannot calibrate.
-Connect a 10 MHz oscillator to JP1 pin 3: the MCTC [uses it by default](../install.md#selecting-the-clock-reference), while the Ethernet PHC [stays on the board's crystal](../install.md#clocking-the-ethernet-phc) unless you have changed that.
+Leave one end on **JP2 pin 40**, the corner pin in the outer row at the ADC end.
+Move the other end to each input in turn. Disconnect other signals from those inputs and leave any 50 Ω termination off.
+Core 0.18 and module 0.17 use the FPGA's ring oscillator, so you can leave the 10 MHz inputs empty.
 
 Copy this directory to the board and run
 
@@ -31,9 +29,24 @@ The program sees which input the signal arrives at. It tells you if the jumper i
 `--dry-run` simulates the board, on any computer and without root. There is no real jumper: click a pin on the drawing to connect a pretend one there.
 Run `./skew.py --help` for the other options.
 
-The program takes over JP1 pin 6, the Ethernet PHC's periodic output 1, and turns that output off when it ends.
-Restart any program that generates a PPS there.
-Inputs that another program has enabled are left alone and cannot be measured.
+The program leaves busy inputs alone and needs channel 20 free. Stop the calibration on the page or press Ctrl-C in the terminal when finished.
+Closing the browser leaves the program running. After a crash, first make sure nobody is using channels 0–15 or 20.
+Then restart with `--reclaim`. Starting a calibration with this option disables capture on all those channels and clears any previous ring selection.
+
+## Signal sources
+
+The page shows which pin to use. By default the program selects the ring when the driver offers it and falls back to Ethernet on older systems.
+
+| Option | Fixed end | Signal |
+|---|---|---|
+| `--source ring` | JP2 pin 40 | Divided ring oscillator with a varying division ratio |
+| `--source fixed` | JP2 pin 40 | Same oscillator divided by 131072 for comparison |
+| `--source ethernet` | JP1 pin 6 | Ethernet PHC periodic output 1, about 500 Hz |
+
+For Ethernet the two clocks must run from different oscillators. For example, connect a 10 MHz oscillator to JP1 pin 3.
+The MCTC [uses it by default](../install.md#selecting-the-clock-reference) while the [Ethernet PHC](../install.md#clocking-the-ethernet-phc) stays on the board crystal.
+This method takes over the Ethernet output and turns it off at the end. Restart any program generating a PPS there.
+The ring methods leave both periodic outputs alone.
 
 ## Calibration file
 
@@ -50,14 +63,15 @@ It applies to one board and one FPGA image, and `load` refuses a file made with 
 
 ## Method
 
-The Ethernet PHC generates a square wave of about 500 Hz on JP1 pin 6.
-The jumper takes it to one input at a time, and channel 20 timestamps the same edges inside the FPGA.
+The jumper carries the signal to one input at a time, and channel 20 timestamps the same edges inside the FPGA.
 The mean difference between the two is the delay of that path. Subtracting the reference input's mean leaves the skew, since the output, the jumper and channel 20 are common to all.
 Only rising edges are timed. The delay of a falling edge depends much more on the cable, and the [bin calibration](../how-it-works.md#bin-calibration) counts rising edges.
 The reference is measured again at the end. The skew is taken from the mean of its two measurements, and their difference shows how repeatable the numbers are.
 
 Rounding to the sampler's bins averages out only if the edges fall evenly over the whole 2.5 ns tick.
-The program chooses an output period that achieves this and checks it in every measurement.
+The program measures the ring pulse rate on channel 20 and checks the distribution of paired edges against both channels' calibrated bin widths.
+It collects more edges if coverage is poor. For Ethernet it chooses a period and checks the phase step as well.
+Even bin counts cannot rule out a bias within bins. The [accuracy checks](../plan/skew-calibration.md#accuracy-checks) compare the sources on the same FPGA image.
 It also checks for missing edges and for a delay that varies or shifts, which usually means a loose contact.
 
 ## Front ends

@@ -144,6 +144,8 @@ struct reset_control { int refs, asserted; };
 #define dev_get_drvdata(d) ((d)->data)
 #define resource_size(r) ((r)->size)
 #define dev_name(dev) "mctc"
+#define DEVICE_ATTR_RW(n) struct device_attribute dev_attr_##n = { { #n, 0644 }, n##_show, n##_store }
+#define sysfs_emit(buf, ...) sysfs_emit_at(buf, 0, __VA_ARGS__)
 #define sysfs_attr_init(a) ((void)(a))
 #define IS_ERR(p) ((uintptr_t)(p) >= (uintptr_t)-4095L)
 #define PTR_ERR(p) ((long)(p))
@@ -208,7 +210,7 @@ void ptp_clock_unregister(struct ptp_clock *);
 int platform_get_irq(struct platform_device *, int);
 int devm_request_irq(struct device *, int, irqreturn_t (*)(int, void *), int, const char *, void *);
 int devm_add_action_or_reset(struct device *, void (*)(void *), void *);
-int devm_device_add_group(struct device *, struct attribute_group *);
+int devm_device_add_group(struct device *, const struct attribute_group *);
 void schedule_delayed_work(struct delayed_work *, int);
 void cancel_delayed_work_sync(struct delayed_work *);
 void *devm_kcalloc(struct device *, size_t, size_t, int);

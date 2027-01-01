@@ -1,3 +1,4 @@
+import TsSpec.SkewDriver
 import TsSpec.Micro.Late
 import TsSpec.Micro.Readback
 import TsSpec.Micro.Divide
@@ -17,6 +18,8 @@ open Lean TsSpec.Driver
 
 run_cmd do
   let checked := [
+    ``Skew.authorized, ``Skew.landed, ``Skew.blocked, ``Skew.applied, ``Skew.stopped,
+    ``Probe.skew_supported,
     ``TsSpec.Micro.Divide.quotient,
     ``TsSpec.CalPort.decimal_exact, ``TsSpec.CalPort.exact_readback, ``TsSpec.CalPort.atomic, ``TsSpec.CalPort.independent,
     ``Manual.publish, ``TsSpec.CalPort.rejected, ``TsSpec.CalPort.refused_values, ``TsSpec.CalPort.automatic, ``TsSpec.CalPort.public_event,

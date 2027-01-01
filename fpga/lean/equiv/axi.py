@@ -69,7 +69,8 @@ endmodule
     cmd = ('read_slang --top hook --keep-hierarchy '
            f'-I../ext ../work/micro/hook.sv {sources}; proc; opt_clean; write_json "{net}"')
     subprocess.run(['yosys', '-q', '-m', 'slang', '-p', cmd], check=True)
-    top = json.loads(net.read_text())['modules']['hook']
+    modules = json.loads(net.read_text())['modules']
+    top = modules['hook']
     cells = top['cells']
 
     def pins(instance, kind):
@@ -80,6 +81,11 @@ endmodule
 
     adapter = pins('u_ts_axi', axi['top'])
     ts = pins('u_ts', 'ts')
+    core = modules[cells['u_ts']['type']]
+    source = core['cells']['g_skew.u_skew']
+    if (source['type'].split('$')[0] != 'ts_skew' or
+            source['connections']['mode'] != core['ports']['skew_mode']['bits']):
+        raise ValueError('skew selection must drive both mode bits')
     bridge = pins('fabric', 'baseline')
     if set(adapter) != set(axi['inputs']) | set(axi['outputs']) | set(axi['clocks']):
         raise ValueError('incomplete AXI hook port list')
@@ -122,8 +128,14 @@ endmodule
     connect('jp2_6_pps', external('jp2_6_pps'), ts.get('pout'))
     # Yosys lists bits least significant first, in channel order.
     refs = [external(f'jp{header}_{pin}_10m')[0] for header in (1, 2) for pin in (1, 3)]
+    divider = pins('u_ts_skew_div', 'ts_skew_div')
+    connect('jp2_40_skew', external('jp2_40_skew'), divider['level'])
+    connect('ethernet', external('jp1_6_ptp_pps'), divider['ethernet'])
+    connect('skew_mode', ts['skew_mode'], divider['run'] + divider['fixed_div'])
+    connect('burst', ts['cal_run'], divider['burst'])
+    connect('ring_clk', ts['cal_in'], divider['ring_clk'])
     connect('tin', ts['tin'], external('jp1_14_ptp_trig') + external('jp1_ts') +
-            external('jp2_ts') + refs + external('jp1_6_ptp_pps'))
+            external('jp2_ts') + refs + divider['sample'])
     ctrl = pins('u_tsclk', 'tsclk')
     connect('clk50', ctrl['clk50'], external('ts_clk50'))
     connect('rst_n', ctrl['rst_n'], external('sys_clk_100_reset_n'))
@@ -140,9 +152,9 @@ endmodule
         raise ValueError('unused reference flags must be zero')
 
     ring = pins('u_ts_ring', 'ts_ring_agilex5')
-    for port, signal in [('run', 'cal_run'), ('out', 'cal_in')]:
+    for port, signal in [('run', 'power'), ('out', 'ring_clk')]:
         bits = ring[port]
-        if len(bits) != 1 or not isinstance(bits[0], int) or bits != ts[signal] or bits[0] in used:
+        if len(bits) != 1 or not isinstance(bits[0], int) or bits != divider[signal] or bits[0] in used:
             raise ValueError(f'wrong calibration source wiring at {port}')
         used.update(bits)
     print('Hook: AXI, clocks, reset, IRQ, sampler, calibration, hub and pin wiring match', flush=True)

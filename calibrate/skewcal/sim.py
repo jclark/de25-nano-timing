@@ -20,7 +20,9 @@ class SimBoard:
     dry_run = True
     build = {"version": "dry-run", "fpga_sha256": "none"}
 
-    def __init__(self):
+    def __init__(self, source="ring"):
+        self.source = source
+        self.stopped = False
         rng = random.Random(25)
         self.delay = {ch: 13300 + rng.gauss(0, 90) for ch in INPUTS}
         self.centers = {}
@@ -59,7 +61,12 @@ class SimBoard:
     def release(self):
         self.channels = []
 
+    def prepare(self):
+        if self.source != "ethernet":
+            self.period = 2_650_000
+
     def output(self, period_ns):
+        assert self.source == "ethernet"
         self.period = period_ns
 
     def rate(self):
@@ -74,11 +81,16 @@ class SimBoard:
     def read(self, timeout):
         time.sleep(timeout)
         now, events = time.monotonic(), []
-        if self.period and self.channels:
+        if self.period and self.channels and not self.stopped:
             period = self.period / 1e9
             for n in range(math.ceil(self.last / period), math.ceil(now / period)):
-                # The two clocks differ by 3.7 ppm.
-                t = n * self.period * 1000 + n * self.period * 37 // 10000
+                t = n * self.period * 1000
+                if self.source == "ethernet":
+                    t += n * self.period * 37 // 10000  # 3.7 ppm
+                else:
+                    # Independent phase noise and varying ring cycle count.
+                    t += random.randrange(-2000, 2001) * 2500 if self.source == "ring" else 0
+                    t += random.randrange(2500)
                 events.append((INTERNAL, self._stamp(INTERNAL, t + jitter())))
                 if self.jumper in self.channels:
                     bounce = n * period - self.jumper_since < 0.5
@@ -90,4 +102,5 @@ class SimBoard:
         return events
 
     def close(self):
-        pass
+        self.release()
+        self.period = 0

@@ -23,7 +23,8 @@ def render(results, board, now):
                      "measurement." % results["repeat"]["change"])
     if board.dry_run:
         lines += ["# DRY RUN: these numbers are invented.", "dry-run yes"]
-    lines += ["core-version " + board.build["version"],
+    lines += ["source " + board.source,
+              "core-version " + board.build["version"],
               "fpga-sha256 " + board.build["fpga_sha256"],
               "reference channel%d" % results["reference"]]
     for row in results["channels"]:

@@ -25,8 +25,8 @@ for site in sites:
 if calls != expected:
     sys.exit(f'Polling registers or timeouts differ from Lean: {calls} vs {expected}')
 
-parts = re.findall(r'^#define MCTC_(?:ENABLE|FALLING|IDLE|UNCERTAIN|MISSED|NOW_LO|NOW_HI|CLKSEL|CAL\w*|MAX_VALUES|PEROUT(?:_\w+)?)\b.*', source, re.M)
-for name in ('read', 'write', 'write_edges', 'channels_off', 'mark_bad', 'failed',
+parts = re.findall(r'^#define MCTC_(?:SKEW|ENABLE|FALLING|IDLE|UNCERTAIN|MISSED|NOW_LO|NOW_HI|CLKSEL|CAL\w*|MAX_VALUES|PEROUT(?:_\w+)?)\b.*', source, re.M)
+for name in ('read', 'write', 'write_edges', 'select_source', 'release_source', 'channels_off', 'mark_bad', 'failed',
              'now', 'enable', 'check_missed', 'irq', 'time', 'cyc2ns', 'reanchor', 'ns2cyc',
              'pout_disarm', 'pout_edge', 'ns2cnt', 'pout_arm', 'pout_program', 'pout_off',
              'pout_stop', 'pout_step_begin', 'pout_changed', 'pout_service', 'pout_irq',

@@ -529,12 +529,13 @@ void discovery(void)
 		rc = -ENODEV;
 		if (id == 0x4d435431) {
 			rd(128, version);
-			if (version == 2) {
+			if (version == 2 || version == 3) {
 				rd(4, info);
 				if (nch && nch <= 32 && log && log <= 12 && refs <= 4) {
 					rd(0x1c, internal);
 					rc = -EINVAL;
-					if (!((u64)internal >> nch)) {
+					if (!((u64)internal >> nch) && (!(info & BIT(23)) ||
+					    (version == 3 && (internal & BIT(nch - 1))))) {
 						rd(8, freq);
 						rc = -ERANGE;
 						if (freq >= 1000000 && freq <= 1000000000) {
@@ -549,6 +550,7 @@ void discovery(void)
 		}
 	}
 	sleep_end = length;
+	if (rc == -ENOMEM && (info & BIT(23))) rd(0xbc, 0);
 	int result = mctc_probe(&p);
 	assert(pos == length && !locked && result == rc);
 	assert((allocations > 1) == (rc == -ENOMEM));
@@ -682,6 +684,7 @@ void shutdown(void)
 {
 	unsigned caps, up, down;
 	struct mctc m = { .base = base, .ready = true, .check.pending = 1,
+		.has_skew = caps & 8, .nch = 21,
 		.has_falling = caps & 1, .has_pout = caps & 2, .pout_on = caps & 4,
 		.rising = up, .falling = down, .enabled = up | down };
 	struct platform_device p = { .dev.data = &m };
@@ -689,6 +692,23 @@ void shutdown(void)
 	if (m.pout_on) wr(0x6c, 0);
 	wr(16, 0);
 	masks(m.has_falling, 0, 0);
+	if (m.has_skew) {
+		bool active = caps & 16, late = caps & 32, stopped = caps & 64;
+		rd(0xbc, active);
+		if (active) {
+			rd(0x84, late ? 0 : BIT(20));
+			if (late) {
+				rd(0x20, 0);
+				rd(12, stopped ? 129 : 1);
+				rd(0xbc, !stopped);
+				if (!stopped) rd(0x84, BIT(20));
+			}
+			if (!late || !stopped) {
+				expect(0xbc, 0, true);
+				rd(0xbc, 0);
+			}
+		}
+	}
 	if (m.has_pout) wr(0x6c, 0);
 	mctc_shutdown(&p);
 	assert(cancelled == 1 && !m.check.pending);
@@ -737,4 +757,43 @@ void pulse(void)
 		assert(m.pout_next == 500000 && m.pout_cyc == target && m.pout_wcyc == width);
 		assert(target + width > target && target > anchor);
 	}
+}
+
+void udelay(unsigned n) { assert(locked && n == 1); }
+
+void source(void)
+{
+	unsigned n, nch;
+	u32 mode, actual;
+	__CPROVER_assume(n < 256 && nch >= 1 && nch <= 32);
+	__CPROVER_assume(mode == 0 || mode == 1 || mode == 3);
+	__CPROVER_assume((actual == mode) == !!(n & 64));
+	u32 last = BIT(nch - 1);
+	struct mctc m = { .base = base, .nch = nch, .ready = n & 1, .has_skew = true,
+		.enabled = n & 4 ? last : 0, .calibrating = n & 8 ? 1 : 0 };
+	if (n & 1) {
+		rd(12, n & 2 ? 1 : 0);
+		if (!(n & 2)) {
+			masks(false, 0, 0);
+			rd(0xbc, 0);
+		} else if (!(n & 12)) {
+			rd(0x98, n & 16 ? 512 : 0);
+			if (!(n & 16)) {
+				rd(0x84, n & 32 ? last : 0);
+				if (n & 32) {
+					expect(0xbc, mode, true);
+					rd(0xbc, actual);
+					rd(12, n & 128 ? 1 : 0);
+					if (!(n & 128)) {
+						masks(false, 0, 0);
+						rd(0xbc, 0);
+					}
+				}
+			}
+		}
+	}
+	int result = mctc_set_source(&m, mode);
+	assert(locked && m.lock);
+	release(&m.lock);
+	assert(pos == length && result == source_contract[n]);
 }

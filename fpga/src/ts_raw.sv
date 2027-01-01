@@ -56,7 +56,7 @@ module ts_raw #(
     output logic [4:0]      chsel,
     output logic [15:0]     calbin,
     output logic [31:0]     evt,
-    output logic            cal_busy, cal_done, ready,
+    output logic            cal_busy, cal_done, ready, skew_fault,
     output logic [18:0]     cal_count [BINS]
 );
     localparam int MW = (NCH + 3) / 4;        // MISSED words
@@ -158,6 +158,7 @@ module ts_raw #(
     logic [31:0] now_lo, now_hi, pout_status;
     logic [63:0] evt_ts, pt_s, pw_s;
     logic [4:0] cal_ch;
+    assign skew_fault = lost || lost_now || now_bad;
     assign ready = lock_m[1] && !clk_busy;
 
     ts_capture #(.NCH(NCH), .BIN_W(BIN_W), .DIV_W(DIV_W), .PRE(PRE)) u_capture (

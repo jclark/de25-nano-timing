@@ -49,13 +49,16 @@ names are also the command-line arguments.
 | [Calibration](TsSpec/Micro/Calibration.lean) | `ts_cal`, two channels, four 19-bit counters | START sets the mask. The raw measurement engine clears its busy flag within 65,577 system edges after acceptance. A successful finish publishes the frozen counts through `Bus.finishCal`. |
 | [Periodic](TsSpec/Micro/Periodic.lean) | `ts_perout`, output enabled | Pipelined 64-bit comparison, status word, a reported start racing with clearing PEND, and cancellation. |
 | [Reference](TsSpec/Micro/Reference.lean) | `tsclk`, four references, production counters | A missing reference is rejected. An active switch completes within 1,048,644 rising 50 MHz edges without reset, including at most one fallback. This excludes startup, request transfer and return to the bus. Lock may change arbitrarily. |
-| [Port](TsSpec/Micro/Port.lean) | `ts`, two channels and four bins | Raw event to fraction, command decode, status and channel reservation. |
+| [Skew](TsSpec/Micro/Skew.lean) | `ts_skew` | Idle and calibration guards, registered readback and fault priority. |
+| [SkewDiv](TsSpec/Micro/SkewDiv.lean) | `ts_skew_div`, one fast edge per rising ring edge | Preload bound, all 255 nonzero preloads before repeating, toggle at terminal count and asynchronous clear even when the ring stops. |
+| [SkewPort](TsSpec/Micro/SkewPort.lean) | `ts`, two channels and four bins with skew source | Child wiring, discovery, source selection, readback and exclusion of calibration and clock writes. |
+| [Port](TsSpec/Micro/Port.lean) | `ts`, two channels and four bins without skew source | Raw event to fraction, command decode, status and channel reservation. |
 | [Centers](TsSpec/Micro/Centers.lean) | `ts_centers`, two channels and four bins at 400 MHz | Equal centres and Q16 fractions, writes to the inactive bank. |
 | [CalControl](TsSpec/Micro/CalControl.lean), [Banks](TsSpec/Micro/Banks.lean) | `ts_cal_control`, `ts_banks` | Loss of readiness aborts a command. The other channel keeps its bank. |
 | [Divide](TsSpec/Micro/Divide.lean) | `ts_divide` | After 64 steps the quotient equals unsigned division for every nonzero 42-bit divisor. |
 | [Fabric](TsSpec/Micro/Fabric.lean) | `ts_raw`, two channels with dividers, two FIFO slots, four bins, four references, periodic output enabled | Register decoding, byte writes, registered response, clock result publication, IRQ and child wiring. Each child output is an arbitrary input. |
 | [Integrated](TsSpec/Micro/Integrated.lean) | The same `ts_raw` flattened with all five children, full-word transfers, idle cycles and reset | [`cycle`](TsSpec/Micro/Contract.lean) compares every aligned offset, stalls and idle cycles with the bus specification, including concurrent activity. |
-| [Public](TsSpec/Micro/Public.lean) | Flattened `ts` including that raw engine, calibration port, controller, divider and both banks at 400 MHz | [`cycle`](TsSpec/Micro/Interface.lean) covers the public bus. [`transaction`](TsSpec/Micro/Transaction.lean) relates START, DEFAULT and REPLACE to `CalPort.execute` through completion. |
+| [Public](TsSpec/Micro/Public.lean) | Flattened `ts` without skew source including that raw engine, calibration port, controller, divider and both banks at 400 MHz | [`cycle`](TsSpec/Micro/Interface.lean) covers the public bus. [`transaction`](TsSpec/Micro/Transaction.lean) relates START, DEFAULT and REPLACE to `CalPort.execute` through completion. |
 
 The disable and cancellation bounds use four fast edges per system
 period and fixed inputs. The last fast edge coincides with or follows
@@ -101,7 +104,8 @@ It checks individual nets between the subsystem, the adapter and the
 21-channel core, including clocks, reset and IRQ. It checks the oscillator,
 the counter and clock exported to the SMTG hub, all clock controller
 connections, the order of the four references and 21 timestamp inputs,
-and the periodic output on JP2. The check ends at the hook ports.
+the divider's two destinations (the last input and JP2 pin 40) and the
+periodic output on JP2 pin 6. The check ends at the hook ports.
 
 [Memory.Load](TsSpec/Memory.lean) requires ordered same-device readback.
 The HPS can see B while the write is still in the peripheral bridge.

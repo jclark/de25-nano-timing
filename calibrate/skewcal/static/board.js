@@ -52,10 +52,12 @@ function makeBoard(L) {
   // the board where there are no pins, beside the headers.
   function jumperPath(r, p) {
     const a = SOURCE.x, b = p.x, t = -TIP;
-    if (p.header === "JP1") return curve(r, [[a, t], [a, t - 3.5], [b + 4.5, t - 2.2], [b + 3.5, t - 6.5],
+    // Mirror the wire vertically when the fixed socket is on JP2.
+    const route = pts => curve(r, SOURCE.header === "JP1" ? pts : pts.map(([x, y]) => [x, H - y]));
+    if (p.header === SOURCE.header) return route([[a, t], [a, t - 3.5], [b + 4.5, t - 2.2], [b + 3.5, t - 6.5],
       [b + 2.8, t - 10], [a - 3, t - 10.5], [a - 3.5, t - 6.5], [a - 4, t - 2.8], [b, t - 4.5], [b, t]]);
     const e = H + TIP;
-    return curve(r, [[a, t], [a, t - 6], [20.4, t - 6.5], [20.4, 1], [20.4, 16], [25, 24], [23.4, 36],
+    return route([[a, t], [a, t - 6], [20.4, t - 6.5], [20.4, 1], [20.4, 16], [25, 24], [23.4, 36],
       [22, 47], [20.4, 52], [20.4, 66], [20.4, e + 7], [b, e + 6.5], [b, e]]);
   }
   const jumper = (r, p, detail, moving) => {
@@ -113,7 +115,7 @@ function makeBoard(L) {
   // Whole board. o.at: the input the jumper is on. o.to: the next one.
   // o.chosen and o.busy: sets of channels.
   function full(r, o) {
-    const b = box(r, -3.5, -17, W + 7, H + 28);
+    const b = box(r, -3.5, SOURCE.header === "JP1" ? -17 : -11, W + 7, H + 28);
     let s = base(r, o, false);
     const now = o.at || o.to;
     if (now) s += jumper(r, now, false, o.at && o.to);

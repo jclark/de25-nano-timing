@@ -194,7 +194,7 @@ if __name__ == '__main__':
     Path('cross').mkdir(exist_ok=True)
     Path('cross/mctc_main.c').write_text(code.replace(
         'goto retry;', 'do { release(g); goto retry; } while (0);'))
-    jobs = ['enable', 'calibration', 'pop', 'interrupt', 'interrupt-frac', 'missed',
+    jobs = ['source', 'enable', 'calibration', 'pop', 'interrupt', 'interrupt-frac', 'missed',
             'timestamp', 'timestamp-frac', 'snapshot', 'cycles', 'adjust', 'request', 'disarm',
             'discovery', 'mdio', 'cross', 'crosscycles', 'pulse', 'shutdown', 'enable-mutant']
     entries = set(re.findall(r'^void (\w+)\(void\)\n\{', (here / 'proof.c').read_text(), re.M))

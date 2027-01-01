@@ -22,10 +22,16 @@ def Header.depthBits (x : Header) := (x.info.extractLsb' 8 8).toNat
 def Header.refs (x : Header) := (x.info.extractLsb' 16 4).toNat
 
 def check (x : Header) : Bool := decide (
-  256 ≤ x.size ∧ x.id = 0x4d435431 ∧ x.version = 2 ∧
+  256 ≤ x.size ∧ x.id = 0x4d435431 ∧ (x.version = 2 ∨ x.version = 3) ∧
+  (x.info.getLsbD 23 → x.version = 3 ∧ x.internal.getLsbD (x.channels - 1)) ∧
   0 < x.channels ∧ x.channels ≤ 32 ∧ 0 < x.depthBits ∧ x.depthBits ≤ 12 ∧
   x.refs ≤ 4 ∧ x.internal &&& ~~~(BitVec.ofNat 32 (2^x.channels-1)) = 0 ∧
   1000000 ≤ x.freq.toNat ∧ x.freq.toNat ≤ 1000000000)
+
+theorem skew_supported {x : Header} (ok : check x) (cap : x.info.getLsbD 23) :
+    x.version = 3 ∧ x.internal.getLsbD (x.channels - 1) := by
+  simp only [check,decide_eq_true_eq] at ok
+  exact ok.2.2.2.1 cap
 
 /-- Generic Linux discovery. Name words are read in little-endian byte order.
 Every byte after the name must be zero.
@@ -69,6 +75,7 @@ def describeBins (x : Header) (ch : Nat → Word) : Option Device :=
     some {
       channels := x.channels, logDepth := x.depthBits, freq := x.freq
       refs := x.refs, falling := x.info.getLsbD 20, perout := x.info.getLsbD 21
+      version := x.version, skewSource := x.info.getLsbD 23
       internal := x.internal, bins
       calibrates := fun i => (ch i).getLsbD 16
       channelsOK := by have := h.1; simp only [check,decide_eq_true_eq] at this; omega

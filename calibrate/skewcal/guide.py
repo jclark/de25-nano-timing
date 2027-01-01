@@ -12,10 +12,10 @@ The words name the pins. Showing where they are is left to the drawing.
 from .layout import input_name, input_pin
 
 
-def move(start, to):
+def move(start, to, pin):
     """Heading for taking the jumper from one input to another."""
     if start in (None, to):
-        return "Connect JP1 pin 6 to " + input_name(to)
+        return "Connect %s to %s" % (pin, input_name(to))
     a, b = input_pin(start), input_pin(to)
     there = "pin %d" % b["n"] if a["header"] == b["header"] else input_name(to)
     return "Move the end on %s to %s" % (input_name(start), there)
@@ -25,8 +25,8 @@ def describe(state):
     out = {"title": "", "text": [], "tone": "wait", "message": "", "progress": None}
     phase = state["phase"]
     if phase == "starting":
-        out.update(title="Checking the clocks", message="This takes a few seconds.",
-                   text=["Starting the signal on JP1 pin 6. Do not connect the jumper yet."])
+        out.update(title="Checking the signal", message="This takes a few seconds.",
+                   text=["Starting the signal on %s. Do not connect the jumper yet." % state["pin"]])
     if phase not in ("connect", "measure", "check"):
         return out
     step = state["steps"][state["current"]]
@@ -49,9 +49,11 @@ def describe(state):
                    text=["Let go of the jumper. Measuring starts in a moment."],
                    progress=state["settle"])
         return out
-    out["title"] = move(state["from"], ch)
+    out["title"] = move(state["from"], ch, state["pin"])
     out["text"] = (["Push one end of the jumper onto each pin."] if state["from"] in (None, ch)
-                   else ["Leave the other end on JP1 pin 6."])
+                   else ["Leave the other end on %s." % state["pin"]])
+    if state["from"] is None and state["source"] != "ethernet":
+        out["text"] = ["Pin 40 is the end pin on the outer row of JP2, next to the small ADC header."]
     if step["kind"] == "repeat":
         out["text"].append("This is the first input again. Measuring it twice shows how "
                            "repeatable the results are.")

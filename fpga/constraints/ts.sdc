@@ -1,4 +1,4 @@
-# Timestamper (src/ts.sv) and its clock controller (src/tsclk.sv). Three clocks are unrelated:
+# Timestamper (src/ts.sv) and its clock controller (src/tsclk.sv). Unrelated clocks:
 # the counter clock (400 MHz from the timestamper's PLL), the system clock (100 MHz) and the
 # controller's 50 MHz (ts_clk50). Every crossing between them is one of:
 # - a synchroniser: its first stage is cut by register name (as for the HDMI block);
@@ -67,9 +67,15 @@ set_false_path -to [get_registers {*u_ts|u_raw|u_capture|ping_m1 *u_ts|u_raw|u_c
 set_false_path -from [get_registers {*u_ts|u_raw|u_capture|disabled_f[*]}] -to $SYS_CLK
 set_false_path -to   [get_registers {*u_ts|u_raw|u_snapshot|snap_ack_m1}]
 set_false_path -to   [get_registers {*u_ts|u_raw|lock_m[0]}]
-# Break only the oscillator loop for timing analysis. The gate feeds
-# asynchronous sampler inputs, never a register clock.
+# Break only the oscillator loop for timing analysis. The last delay cell
+# drives the asynchronous sampler inputs and the skew divider.
 set_disable_timing [get_cells {u_ts_ring|ring_gate}]
+# Budget 200 MHz for the ring (nominal period about 20 ns). Only the
+# reset synchronizer and the first fixed-mode stage accept async inputs.
+# Time the release of level's clear, and the full divider, on this clock.
+create_clock -name ts_ring -period 5.000 [get_pins -compatibility_mode {*u_ts_ring|g_delay*62*.delay_cell|combout}]
+set_false_path -from $SYS_CLK -to [get_registers {*u_ts_skew_div|release_n[*] *u_ts_skew_div|fixed_sync[0]}]
+set_false_path -to [get_ports {jp2_40_skew}]
 # Calibration: one-hot selection settles 16 system clocks before the gate.
 # Counts are held when the gate closes, 16 system clocks before readout.
 set_false_path -to [get_registers {*u_ts|u_raw|u_cal|cal_sel_m1[*]}]

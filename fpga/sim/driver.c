@@ -42,7 +42,7 @@ struct mctc_channel {
 struct mctc {
     struct ptp_clock_info info;
     char *base;
-    bool has_pout, pout_on, ready, has_falling, bad;
+    bool has_skew, has_pout, pout_on, ready, has_falling, bad;
     unsigned rising, falling, enabled, calibrating, nch, fifo_depth;
     u64 anchor_ns, anchor_cyc, mult, base_mult, generation;
     u32 anchor_frac;
@@ -116,6 +116,7 @@ static void release(int *g) { spin_unlock(NULL); }
 #define acquireGuard(x) acquire()
 #define guard(kind) int held __attribute__((cleanup(release))) = acquireGuard
 #define scoped_guard(kind, x) for (int g __attribute__((cleanup(release))) = acquire(); g; g = 0)
+#define udelay(n) assert(locked && (n) == 1)
 #include "production.inc"
 
 int main(void)

@@ -18,6 +18,8 @@ check failed. What is checked:
              known ones listed below with the reason they are expected
   sdc        no unexpected Design Assistant clock findings (CLK-*)
   ring       the calibration oscillator is the sole loop, with all its delay cells
+  skew_pin   JP2 pin 40 is a 3.3 V output on BV16
+  skew       (with --window6) one divider register drives pin 40 and channel 20
   plls       every PLL is at the site known to work on the board (PLL_SITES): a PLL whose
              reference comes from the fabric did not lock at every site
   regions    the samplers' placement regions in assignments.qsf are the fitter's, and (with
@@ -45,6 +47,7 @@ SPREAD_WARN = 350   # ps, at the worst corner
 # This design's clocks: name -> (period ns, rise ns).
 CLOCKS = {
     'ts_clk50': (20.0, 0.0),
+    'ts_ring': (5.0, 0.0),
     **{'ts_ref%d' % i: (100.0, 0.0) for i in range(1, 5)},
     # Quartus reports rising edges truncated to whole picoseconds.
     **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i:
@@ -53,7 +56,7 @@ CLOCKS = {
 }
 # What names this design's logic (in the fitter's ignored assignments), and its constraint
 # files (the Design Assistant gives each ignored constraint's file).
-OURS = re.compile(r'u_ts\||u_ts_axi\||u_ts_bridge\||u_sampler\||u_tsclk|ts_pll|u_uart[123]')
+OURS = re.compile(r'u_ts_skew_div\||u_ts_ring\||jp2_40_skew|u_ts\||u_ts_axi\||u_ts_bridge\||u_sampler\||u_tsclk|ts_pll|u_uart[123]')
 OUR_SDC = set(os.listdir(os.path.join(HERE, 'constraints')))
 # Ignored or overridden, and expected: (pattern, why).
 KNOWN_IGNORED = [
@@ -124,8 +127,9 @@ def timing(summary, sta):
     """Cross-check the short summary against each analysis panel."""
     sysclk = 'u_baseline_top|u_shell_subsys|u_clks_and_rsts|clks_and_rsts|u_sys_pll|iopll_0_outclk0'
     pll = 'u_baseline_top|ts_pll|altera_iopll_inst_outclk'
-    logic = {sysclk, 'ts_clk50', pll + '0', pll + str(1 + PHASES // 4)}
-    required = {'Setup': logic, 'Hold': logic, 'Recovery': {sysclk}, 'Removal': {sysclk},
+    logic = {sysclk, 'ts_clk50', 'ts_ring', pll + '0', pll + str(1 + PHASES // 4)}
+    required = {'Setup': logic, 'Hold': logic, 'Recovery': {sysclk, 'ts_ring'},
+                'Removal': {sysclk, 'ts_ring'},
                 'Minimum Pulse Width': set(CLOCKS) | {sysclk}}
     worst, errors = {}, []
     rows = re.findall(r"^Type  : (.+?) '([^'\n]+)'\nSlack : (-?\d+\.\d+)$", summary, re.M)
@@ -194,6 +198,7 @@ def synchronizers():
         ('u_ts|u_raw|u_perout|', 'pack_m1 pfr_m1 plv_m1 parm_m1 pen_m1'),
         ('u_ts|u_raw|u_cal|', 'cal_ack_m1 cal_gate_m1'),
         ('u_tsclk|', 'rs[0] rq[0] tl[0]'),
+        ('u_ts_skew_div|', 'fixed_sync[0] release_n[0]'),
     ]:
         names.update(prefix + node for node in nodes.split())
     for bus, width in [('u_ts|u_raw|cst_m1', 2), ('u_ts|u_raw|rok_m1', 4), ('u_ts|u_raw|cur_m1', 3),
@@ -375,6 +380,15 @@ def crossings(design, w6):
     if corners.keys() != reports or len(parts) != 1 + 2*len(reports):
         check('crossings', False, 'missing, duplicate or unknown timing corner')
         return
+    destinations = ['jp2_40_skew'] + [f'u_sampler|g_c.u_cap_c|r[{k}][0]' for k in range(PHASES)]
+    expected = sorted('ts_ring\tu_ts_skew_div|level\t' + dest for dest in destinations)
+    for corner in corners:
+        path = os.path.join(design, 'rptw6', f'{corner}_skew.tsv')
+        if not os.path.isfile(path) or sorted(read(path).splitlines()) != expected:
+            check('skew', False, f'{corner}: check divider routes to pin 40 and channel 20')
+            break
+    else:
+        check('skew', True, f'one divider output to pin 40 and {PHASES} samplers at all corners')
     for name, paths, bound in [('gray', 'gray_f.*miss_m1', '2.400'),
                                ('notice', 'pfire_f.*parm_f.*pfr_m1.*pack_m1', '5.000'),
                                ('clock_result', 'ts_done.*ts_mux.*ts_fail.*cd_m1.*cur_m1.*fail_m1', '5.000')]:
@@ -500,6 +514,11 @@ def main(argv):
                     ['-logically_exclusive', HDMI_GROUP, '-asynchronous'] and
                     len(r) >= 4 and re.fullmatch(r'hdmi_io\.sdc:\d+', r[3])):
                 known_clk.append(f'{k} {HDMI_GROUP}')
+            # The divider clock originates at the last LUT of the on-chip ring.
+            elif (k == 'CLK-30032' and len(r) >= 3 and
+                  r[0] == '[get_pins -compatibility_mode {*u_ts_ring|g_delay*62*.delay_cell|combout}]' and
+                  re.fullmatch(r'ts\.sdc:\d+', r[2])):
+                known_clk.append(f'{k} {r[0]}')
             elif any(k == rk and any(rf in c for c in r) for rk, rf, _ in KNOWN_CLK_RULES):
                 known_clk.append('%s %s' % (k, ' '.join(r)[:80]))
             else:
@@ -517,6 +536,10 @@ def main(argv):
     ok = len(loops) == 1 and len(loops[0]) >= 3 and set(loops[0][2].split()) == ring
     check('ring', ok, 'gate and 62 delay cells' if ok else
           'expected just the 63-cell calibration loop, found %s' % [r[:2] for r in loops])
+
+    pins = re.findall(r'^jp2_40_skew\s+:\s+(\w+)\s+:\s+(\w+)\s+:\s+([^:]+?)\s+:',
+                      read(rpt + 'pin'), re.M)
+    check('skew_pin', pins == [('BV16', 'output', '3.3-V LVCMOS')], str(pins))
 
     # PLL sites, from the fitter's PLL Usage Summary.
     fitr = read(rpt + 'fit.rpt')

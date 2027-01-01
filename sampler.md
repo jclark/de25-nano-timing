@@ -12,6 +12,10 @@ source and switches the selected channel to `cal_in`, its asynchronous
 output. The sampler sees both real and calibration edges on the same
 input. You can replace the source independently of the sampler. Update
 the source list, loop timing constraint and synthesis check to match it.
+For skew calibration the oscillator also clocks [a divider](fpga/src/ts_skew_div.sv).
+Its output goes to the header and the last channel's normal data input.
+A replacement oscillator must meet the divider's clock and pulse width
+constraints. A design without this output can leave `HAS_SKEW` clear.
 
 ## Signals at the boundary
 

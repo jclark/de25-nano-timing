@@ -65,7 +65,8 @@ The [timestamp interface][signals] (§5.1.5.5, table 107) exposes
 PPS output 1 to the FPGA. Software programs its period and width
 (§5.1.6.9.4, `MAC_PPS_Control.PPSCMD1`). The base connects EMAC0
 output 1 to JP1 pin 6. [Channel 20](fpga/ext/logic.svh) observes it
-before the output pin and cable. Auxiliary input 0 serves the hub.
+before the output pin and cable unless the skew source is selected.
+Auxiliary input 0 serves the hub.
 With `tsn0.ppstrig_sel` set, input 1 can capture rising edges from JP1
 pin 14. MCTC channel 0 samples that pin independently on either edge.
 

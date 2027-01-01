@@ -38,7 +38,7 @@ module bin_test #(parameter int BINS = 8) (
     bit [W-1:0] bin [1];
 
     ts #(.NCH(1), .BINS(BINS), .INTERNAL(0)) core (
-        .cal_run(), .cal_in(1'b0),
+        .skew_mode(), .cal_run(), .cal_in(1'b0),
         .clk_s, .rst_s_n(rst_n), .avs_address(addr), .avs_read(rd), .avs_write(wr),
         .avs_writedata(data), .avs_byteenable(4'hf), .avs_readdata(result),
         .avs_readdatavalid(valid), .avs_waitrequest(), .clk_f, .cnt_f(),

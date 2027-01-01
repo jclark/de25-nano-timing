@@ -17,7 +17,7 @@ fabric = dict(
                    was_lost='s.wasLost', chsel='s.ch', calbin='s.index', en_s='s.enable',
                    fall_s='s.falling', div_s='s.dividers', irq_en='s.irqEnable', irq='s.irq',
                    avs_readdatavalid='s.valid', avs_readdata='s.result'),
-    outputs=dict(idle='i.idle', chsel='s.ch', calbin='s.index', evt='i.evt',
+    outputs=dict(skew_fault='s.lost || lostNow s || i.nowBad', idle='i.idle', chsel='s.ch', calbin='s.index', evt='i.evt',
                  cal_busy='i.calBusy', cal_done='i.calDone', ready='lock s && !busy s', cal_count='i.counts',
                  cnt_f='s.counter', cnt_out='s.counter', clk_req='s.request', clk_sel='s.selection',
                  avs_readdata='s.result', avs_readdatavalid='s.valid', avs_waitrequest='i.stall',

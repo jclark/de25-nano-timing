@@ -5,7 +5,7 @@
 project_open top -revision baseline_a55
 # Include the first stages in the MTBF estimate for this analysis only.
 # Automatic identification alone omits them from the design MTBF.
-foreach node {u_ts|u_raw|*_m1* u_ts|u_raw|lock_m* u_tsclk|m1* u_tsclk|rq* u_tsclk|tl* u_tsclk|rs*} {
+foreach node {u_ts|u_raw|*_m1* u_ts|u_raw|lock_m* u_tsclk|m1* u_tsclk|rq* u_tsclk|tl* u_tsclk|rs* u_ts_skew_div|fixed_sync* u_ts_skew_div|release_n*} {
   set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION "FORCED IF ASYNCHRONOUS" -to $node
 }
 create_timing_netlist
@@ -89,6 +89,12 @@ set chans {
   {16 jp1_1_10m a 8} {17 jp1_3_10m a 9} {18 jp2_1_10m b 8} {19 jp2_3_10m b 9}
 }
 foreach c $chans { set_input_delay -clock $clk 0 [get_ports [lindex $c 1]] }
+# Also give the asynchronous output a timing endpoint for tracing the
+# divided edge to both the pad and the internal sampler after fitting.
+set skew_pin [get_ports jp2_40_skew]
+set skew_level [get_registers {*u_ts_skew_div|level}]
+set skew_samplers [get_registers {*u_sampler|g_c.u_cap_c|r[*][0]}]
+set_output_delay -clock [get_clocks ts_ring] 0 $skew_pin
 update_timing_netlist
 file mkdir rptw6
 # The timing models, for ../build-info.py: the name used for the reports, then Quartus's
@@ -105,6 +111,15 @@ foreach_in_collection oc [get_available_operating_conditions] {
     lappend row [get_operating_conditions_info $oc -$p]
   }
   puts $models [join $row "\t"]
+  set out [open "rptw6/${name}_skew.tsv" w]
+  foreach dest [list $skew_pin $skew_samplers] {
+    set paths [get_timing_paths -setup -false_path -from $skew_level -to $dest -pairs_only -npaths 0]
+    foreach_in_collection p $paths {
+      puts $out [join [list [get_clock_info -name [get_path_info -from_clock $p]] \
+          [get_node_info -name [get_path_info -from $p]] [get_node_info -name [get_path_info -to $p]]] "\t"]
+    }
+  }
+  close $out
   report_metastability -nchains 1000 -file "rptw6/${name}_chains.rpt"
   report_max_skew -detail summary -stdout
   if {[get_collection_size $clk] != 1 || [get_collection_size $sys] != 1} {

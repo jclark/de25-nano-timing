@@ -9,9 +9,9 @@ import threading
 import time
 import traceback
 
-from . import CalError, calfile
+from . import CalError, calfile, layout
 from .layout import INPUTS, INTERNAL
-from .measure import Q32, coverage, match, problems, summarize
+from .measure import Q32, coverage, match, paired, problems, ring_period, summarize, unevenness, MAX_UNEVEN
 
 # Output periods to choose from. One can keep the edges at the same few places
 # within a counter tick, if the two clocks differ by an unlucky amount.
@@ -31,6 +31,7 @@ class Session:
     """
 
     def __init__(self, board, pairs, outdir):
+        self.ring = board.source != "ethernet"
         self.board, self.pairs, self.outdir = board, pairs, outdir
         self.lock = threading.Lock()
         self.commands = queue.Queue()
@@ -54,6 +55,7 @@ class Session:
         self.text = None
         self.recent = {}
         self.period = PERIODS_NS[0]
+        self.first = 0
 
     # -- commands
 
@@ -109,11 +111,15 @@ class Session:
             return "No such step."
         if self.phase not in ("connect", "check", "done"):
             return "Wait for the measurement to finish."
-        self.steps[i]["result"], self.steps[i]["skipped"] = None, False
         if self.phase == "done":
-            self.listen()
-            self.board.output(self.period)
-        self.go(i)
+            self.busy = self.board.in_use()
+            if INTERNAL in self.busy or self.steps[i]["channel"] in self.busy:
+                return "A channel needed for this measurement is in use."
+            self.first = i
+            self.phase = "starting"
+        else:
+            self.go(i)
+        self.steps[i]["result"], self.steps[i]["skipped"] = None, False
 
     def cmd_accept(self, _):
         if self.phase != "check":
@@ -133,6 +139,7 @@ class Session:
     def listen(self):
         channels = [c for c in INPUTS if c not in self.busy]
         self.board.listen([INTERNAL, *channels])
+        self.last_ref = time.monotonic()
         self.recent = {c: collections.deque() for c in (INTERNAL, *channels)}
 
     def coverage(self, times):
@@ -145,7 +152,17 @@ class Session:
         return times
 
     def begin(self):
-        """Start the output and choose a period that covers the whole tick."""
+        """Measure the ring rate or choose an Ethernet period."""
+        self.board.prepare()
+        if self.ring:
+            self.listen()
+            times = self.collect(0.5)
+            try:
+                self.period = ring_period(times)
+            except ValueError as e:
+                raise CalError("Channel 20 cannot see the ring output on JP2 pin 40. " + str(e))
+            self.go(self.first)
+            return
         best, seen = None, False
         for period in PERIODS_NS:
             self.board.output(period)
@@ -167,7 +184,7 @@ class Session:
         self.period = best[1]
         self.board.output(self.period)
         self.listen()
-        self.go(0)
+        self.go(self.first)
 
     def go(self, i):
         self.cur, self.phase = i, "connect"
@@ -239,6 +256,10 @@ class Session:
             return
         events = self.board.read(0.05)
         with self.lock:
+            if any(ch == INTERNAL for ch, _ in events):
+                self.last_ref = time.monotonic()
+            elif time.monotonic() - self.last_ref > 1.0:
+                raise CalError("Channel 20 stopped receiving calibration pulses.")
             self.note(events)
             status, ch = self.locate()
             # Touching a connector makes the signal come and go. Report bad
@@ -290,24 +311,37 @@ class Session:
             return self.go(self.cur)
         # The last edge may have been read on one channel only.
         self.count = min(len(self.ref), len(self.ext))
-        if self.count < self.pairs:
+        if max(len(self.ref), len(self.ext)) < self.pairs:
             return
-        cover = self.coverage(self.ref)
+        if self.checked and max(len(self.ref), len(self.ext)) < self.checked + self.pairs // 2:
+            return
+        pairs = paired(self.ref, self.ext)
+        expected = max(len(self.ref), len(self.ext))
+        if self.ring and self.ref:
+            # A dropped block of events can leave both channels equally short.
+            expected = max(expected, 1 + (self.ref[-1] - self.ref[0]) / Q32 / self.period)
+        if len(pairs) < 0.9 * expected:
+            self.notice = "Too many edges were missing. Push both sockets fully on."
+            return self.go(self.cur)
+        if len(pairs) < self.pairs:
+            return
+        if self.ring:
+            rate = self.board.rate()
+            # Only pairs used for the mean count towards phase coverage.
+            cover = max(unevenness(times, self.board.bins(c), rate)
+                        for c, times in zip((INTERNAL, ch), zip(*pairs))) / MAX_UNEVEN
+        else:
+            cover = self.coverage(self.ref)
         if cover > 1:
-            if self.count < 3 * self.pairs and self.count < self.checked + self.pairs // 2:
-                return
-            self.checked = self.count
+            self.checked = max(len(self.ref), len(self.ext))
             if self.count < 3 * self.pairs:
                 return
-            if self.retry < len(PERIODS_NS) - 1:
+            if not self.ring and self.retry < len(PERIODS_NS) - 1:
                 k = PERIODS_NS.index(self.period)
                 self.period = PERIODS_NS[(k + 1) % len(PERIODS_NS)]
                 self.board.output(self.period)
                 return self.measure(self.retry + 1)
-        diffs = match(self.ref, self.ext)
-        if len(diffs) < self.pairs * 0.9:
-            self.notice = "Too many edges were missing. Push both sockets fully on."
-            return self.go(self.cur)
+        diffs = [b - a for a, b in pairs]
         r = summarize(diffs, cover)
         r["skew_in_use"] = self.board.skew_ps(ch)
         r["warnings"] = problems(r)
@@ -361,6 +395,7 @@ class Session:
         """Everything a front end shows, as plain data. guide.py puts it in words."""
         with self.lock:
             return {
+                "source": self.board.source, "pin": layout.source_name(self.board.source),
                 "dry_run": self.board.dry_run, "host": socket.gethostname(),
                 "core": self.board.build["version"], "phase": self.phase,
                 "error": self.error, "notice": self.notice, "busy": self.busy,
@@ -406,6 +441,9 @@ class Session:
 
     def fail(self, message):
         with self.lock:
-            self.board.close()
+            try:
+                self.board.close()
+            except (CalError, OSError) as e:
+                message += " Failed to release the source. Check skew_source. " + str(e)
             self.reset()
             self.error = message

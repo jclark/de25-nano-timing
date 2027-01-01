@@ -5,7 +5,7 @@ port = dict(
     top='ts', params='--keep-hierarchy -G NCH=2 -G FIFO_AW=1 -G HAS_PEROUT=1 -G NREF=4 -G PRESCALE=3',
     inputs=dict(avs_address='i.addr', avs_write='i.wr', rst_s_n='i.resetN',
                 avs_writedata='i.data', avs_byteenable='i.bytes'),
-    outputs=dict(avs_readdata='result s i'),
+    outputs=dict(avs_readdata='result s i', skew_mode='0#2'),
     registers=dict(reply='s.reply', described='s.described', histogram='s.histogram', status='s.flags'),
     unfold='step, command, rawWrite, rawData, result, requested, write, sel, Registers.EVT, '
            'Registers.CAL, Registers.CAL_COUNT, Registers.CAL_LO, Registers.CAL_HI, Registers.CAL_NAME0, '
@@ -21,7 +21,7 @@ def compact(module, name, positions):
     net['bits'] = [net['bits'][i] for i in positions]
 
 
-def port_boundary(module, inputs, outputs):
+def port_boundary(module, inputs, outputs, skew):
     compact(module, 'status', [0, 1, 2, 3, 4, 9, 10])
     raw = module['cells']['u_raw']
     # Require direct passthrough for all remaining pins, including sampler
@@ -30,11 +30,18 @@ def port_boundary(module, inputs, outputs):
         pin = module['ports'].pop(name)
         if raw['connections'].pop(name) != pin['bits'] or raw['port_directions'][name] != pin['direction']:
             raise ValueError(f'wrong raw passthrough for {name}')
+    if skew:
+        boundary(module, inputs, outputs, {
+            'g_skew.u_skew': ('ts_skew', dict(
+                healthy='i.ready && !i.fault', idle='i.idle.getLsbD 1', busy='i.busy || i.counting',
+                wr='write i Registers.SKEW && i.bytes.getLsbD 0', data="i.data.extractLsb' 0 2",
+                mode='i.mode', readback='i.readback'))
+        })
     boundary(module, inputs, outputs, {
         'u_raw': ('ts_raw', dict(avs_address='i.addr', avs_write='rawWrite i', avs_writedata='rawData i',
                                 avs_byteenable='i.bytes', avs_readdata='i.raw', chsel='i.ch',
                                 calbin='i.index', idle='i.idle', evt='i.evt', cal_busy='i.counting',
-                                cal_done='i.measured', cal_count='i.counts', ready='i.ready')),
+                                skew_fault='i.fault', cal_done='i.measured', cal_count='i.counts', ready='i.ready')),
         'u_centers': ('ts_centers', dict(
             ready='i.ready', command='command i', requested='requested i',
             idle='(i.idle &&& (1#2 <<< requested i)) != 0', counting='i.counting',

@@ -1,4 +1,4 @@
-# Multi-channel timestamping clock register interface, version 0.2
+# Multi-channel timestamping clock register interface, version 0.3
 
 The [DE25-Nano design](how-it-works.md#register-map) implements this
 version. Older prototypes used a different ID and different time units.
@@ -38,7 +38,7 @@ of a register without read side effects, such as STATUS, before relying
 on its completion. Serialise access to each multiword operation and
 each index and its data. One owner controls the device.
 
-Write zero to reserved bits. In 0.2 reserved bits and unused offsets
+Write zero to reserved bits. Reserved bits and unused offsets
 read zero and ignore writes. Read-only registers ignore writes.
 Write-only registers read zero. Absent optional blocks read zero and
 ignore writes. A channel mask uses bit n for channel n. Bits for
@@ -47,7 +47,7 @@ nonexistent channels read zero and ignore writes.
 | Offset | Register | Access | Fields |
 |---|---|---|---|
 | 00 | ID | R | 0x4D435431 (MCT1) |
-| 04 | INFO | R | 7:0 channels, 15:8 log₂ FIFO depth, 19:16 external reference count, 20 falling edges, 21 periodic output, 22 calibration |
+| 04 | INFO | R | 7:0 channels, 15:8 log₂ FIFO depth, 19:16 external reference count, 20 falling edges, 21 periodic output, 22 calibration, 23 skew source |
 | 08 | FREQ | R | Nominal counter frequency in Hz, 1 to 2³² − 1 |
 | 0C | STATUS | R | 0 LOCKED, 1 SWITCHING, 2 SWITCH_FAIL, 3 LOCK_LOST, 6:4 active reference, 7 NOW_FAILED, 8 MEASURED, 9 RESET, 28:16 FIFO level |
 | 10 | CTRL | RW | 0 interrupt enable |
@@ -69,7 +69,7 @@ nonexistent channels read zero and ignore writes.
 | 6C | PEROUT | RW | Output control and status |
 | 70, 74 | TARGET_LO, TARGET_HI | RW | Output target, low word first |
 | 78, 7C | WIDTH_LO, WIDTH_HI | RW | Pulse width, low word first |
-| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000002 |
+| 80 | VERSION | R | 31:16 major, 15:0 minor, 0x00000003 with skew source, otherwise 0x00000002 |
 | 84 | IDLE | R | Mask of channels acknowledged disabled |
 | 88 | UNCERTAIN | R | Mask of channels whose missed counts may be incomplete |
 | 8C | CHSEL | RW | 4:0 channel for CHINFO, DIV and calibration array |
@@ -80,13 +80,15 @@ nonexistent channels read zero and ignore writes.
 | A0 | CAL_COUNT | R | Number of calibration edges in the selected bin |
 | A4, A8 | CAL_LO, CAL_HI | RW | Active value on read, staging on write, Q32 ns |
 | AC–B8 | CAL_NAME0..3 | R | Calibration name, NUL padded, low byte first |
+| BC | SKEW | RW | 0 enable skew source on the last channel, 1 fixed divider |
 
 MCT1 identifies the register family. VERSION gives the interface version.
 Check the mapping covers 256 bytes, then read ID and VERSION in order.
 Reject a short mapping, unknown ID or unsupported version before
 writing anything. Ignore unknown read bits.
 
-Before 1.0, require an exact version match (currently 0.2). From 1.0
+Before 1.0, require an explicitly supported version. The driver supports
+0.2 and 0.3. Only 0.3 can advertise the skew source. From 1.0
 onward, a change requiring driver participation needs a new major
 version. Minor revisions within a stable major version may add optional
 features in reserved space while preserving all defined operations and
@@ -113,7 +115,7 @@ values. The Linux driver accepts up to 128 values for one sysfs page.
 
 Reset leaves the interrupt disabled and low, both edge masks zero,
 the FIFO empty, both read latches zero, MISSED and UNCERTAIN zero,
-CHSEL, all dividers, CAL and CALBIN zero, calibration idle with default arrays, and the
+CHSEL, SKEW, all dividers, CAL and CALBIN zero, calibration idle with default arrays, and the
 output low with all its registers zero. It returns to reference 0 (SWITCHING stays set until any outstanding
 request and the return complete) and clears switch failure, LOCK_LOST and NOW_FAILED. RESET is set even
 on power-up. Live status, including IDLE and LOCKED, reflects actual
@@ -280,6 +282,30 @@ table change takes effect after that pop. No pop can combine entries
 from two tables. Software still discards events outside the current
 enable interval.
 
+## Skew source
+
+INFO bit 23 advertises SKEW. Require the last channel to be internal.
+This register selects the signal used to measure input delays. The driver
+applies the resulting corrections in software.
+
+| Value | Output | Last channel |
+|---|---|---|
+| 0 | Low | Normal input |
+| 1 | Divided ring with varying divisor | Same divided signal |
+| 3 | Divided ring with fixed divisor | Same divided signal |
+
+A low-byte write with bit 0 clear also clears bit 1. Writes take effect
+only when the last channel is IDLE, CAL is idle, the counter is locked,
+no clock switch is in progress and LOCK_LOST and NOW_FAILED are clear.
+Read back the selected mode and allow the sampler to settle before enabling
+capture. The reference driver waits 1 µs. Disable both edges on that channel
+and wait for IDLE before changing or releasing the source.
+
+While enabled, the hardware ignores CLKSEL writes and CAL commands
+(START, DEFAULT and REPLACE). PEROUT remains independent. Reset, loss of
+lock, switching or a sticky clock or snapshot fault clears SKEW even if
+the last channel is enabled. Stopping the output needs no further ring edges.
+
 ## Clock references
 
 Reference 0 is the default clock source. With no external references,
@@ -292,8 +318,8 @@ unused bytes are zero. REFFREQ must be nonzero. MEASURED marks the
 first completed presence measurement. REFOK is updated thereafter.
 Presence is an indication of input rate, with lock checked separately.
 
-Write CLKSEL only with both edge masks clear, calibration idle and the
-output disabled. When locked, also wait for all channels to be idle.
+Write CLKSEL only with both edge masks clear, calibration idle and both
+outputs disabled. When locked, also wait for all channels to be idle.
 Ignore writes that violate these conditions, out-of-range requests
 and requests while switching.
 An accepted request records the selection and sets SWITCHING until

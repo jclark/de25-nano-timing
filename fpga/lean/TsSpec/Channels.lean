@@ -4,7 +4,7 @@ namespace TsSpec.Bus
 open TsSpec.Registers
 
 theorem discovery (d : Device) (s : State) :
-    (read d s ID).1 = 0x4d435431 ∧ (read d s VERSION).1 = 2 ∧
+    (read d s ID).1 = 0x4d435431 ∧ (read d s VERSION).1 = d.version ∧
     (read d s FREQ).1 = d.freq ∧ (read d s INFO).1 = d.info ∧
     ((read d s INFO).1.extractLsb' 0 8).toNat = d.channels ∧
     2 ^ ((read d s INFO).1.extractLsb' 8 8).toNat = d.depth :=

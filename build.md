@@ -86,14 +86,16 @@ The `.deb` package is created only if no check fails:
 
 | Check | Failure condition |
 |---|---|
-| `timing` | Negative slack, missing analyses for the system, controller, reference or sampler clocks, or disagreement between the five timing tables and the short summary |
+| `timing` | Negative slack, missing analyses for the system, controller, reference, ring or sampler clocks, or disagreement between the five timing tables and the short summary |
 | `clocks` | An expected clock is missing, or has the wrong frequency or phase |
 | `critical-warnings` | Any Quartus report contains a critical warning |
 | `sta-warnings` | (Warning only) The timing analyser reports a warning not on the expected list |
 | `ignored` | An assignment or constraint from this design is ignored or overridden, beyond the known cases listed in `check.py` |
-| `sdc` | A clock finding other than the counter PLL input definition or the HDLCD base’s exact pair of logically exclusive video clock groups |
+| `sdc` | A clock finding other than the counter PLL input definition, the ring clock on the last delay cell or the HDLCD base’s exact pair of logically exclusive video clock groups |
 | `hdmi` | On the HDLCD base, either pixel rate or forwarded clock is missing or wrong, or any of the 27 outputs lacks passing setup and hold results at all four corners |
 | `ring` | Synthesis reports any combinational loop other than the 63 cells of the calibration oscillator, or fails to retain that loop |
+| `skew_pin` | JP2 pin 40 differs from the 3.3 V LVCMOS output on BV16 |
+| `skew` | At any corner, a different register drives pin 40 or one of the twelve first-stage samplers on channel 20, or a path is missing |
 | `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
 | `gray` | Missing or failing post-fit 2.4 ns skew check across the 21 four-bit missed counters |
 | `fifo` | A request or event data path is missing, or the held timestamp, bin or edge direction has no positive setup margin at the earliest FIFO write |
@@ -145,7 +147,8 @@ Bump it whenever a changed core image leaves the build machine.
 | `fpga/src/ts.sv` | Public registers, calibration commands and event fraction |
 | `fpga/src/ts_raw.sv` | Raw FIFO and register engine, counter and calibration input switch |
 | `fpga/src/ts_centers.sv`, `ts_cal_control.sv`, `ts_divide.sv`, `ts_banks.sv` | Shared calculation, validation, lookup and atomic publication |
-| `fpga/src/agilex5/ts_ring_agilex5.sv` | Agilex 5 ring oscillator for bin calibration |
+| `fpga/src/agilex5/ts_ring_agilex5.sv` | Agilex 5 ring oscillator for bin and skew calibration |
+| `fpga/src/ts_skew.sv`, `fpga/src/ts_skew_div.sv` | Source selection, ring enable and divided output |
 | `fpga/src/ts_multiphase.sv` | Multiphase sampling, channel grouping, sample alignment and latency-corrected tick and bin |
 | `fpga/src/ts_capture.sv`, `ts_fifo.sv` | Held transfers, missed counts and queue |
 | `fpga/src/ts_snapshot.sv`, `ts_cal.sv`, `ts_perout.sv` | Snapshot, calibration and output handshakes |
@@ -222,7 +225,11 @@ A burst of 2048 transitions one tick apart exercises multiple missed edges per s
 The congestion test keeps all 21 channels competing for one free slot at a time and checks two complete rounds through the registers.
 With different calibration tables active on channels 4 and 20, the bench checks the readback and the EVT fraction for every bin on both channels.
 The bin calibration test supplies edges in known, unequal proportions in all twelve bins, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
-The bench drives simulated edges directly on `cal_in` and checks `cal_run`. The routed ring needs a board to measure its frequency and phase distribution.
+The bench drives simulated edges directly on `cal_in` and checks `cal_run`.
+It counts ring edges for both divider modes, loops the output back into an external channel and checks both timestamps reach the FIFO.
+It also checks that a stop with no further ring clocks clears the output.
+Timing analysis budgets 5 ns per ring cycle, including reset release and minimum pulse widths.
+The actual frequency and phase distribution need to be measured on a board.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
 Before that, it checks that both edges of 1 us pulses are timestamped.
 It also tests arming while the previous pulse is high, cancellation, targets in the past and disabling the output.
@@ -269,7 +276,8 @@ Use `fpga/formal/check.py --list` to check the inventory alone.
   It checks that only the selected channel switches to `cal_in` and all others keep their own inputs.
   It uses the full burst length with two channels and allows any response from the counter side.
   It checks acceptance even with a previous acknowledgement high and failure if it persists at gate opening.
-  Its covers include competing writes, counting while another channel is enabled, reset and loss of lock.
+  It checks the idle and fault guards on the skew source and mutual exclusion with bin calibration.
+  Its covers include both divider selections, competing writes in both orders, counting while another channel is enabled, reset and loss of lock.
 - `tsclk.sby` proves clock controller properties by unbounded k-induction: the PLL reference mux changes only while the PLL is held in reset (with the required wait before and after), `ts_done` toggles once per request, a successful switch ends on the requested reference with a settled PLL lock, a failed switch stays on the previous reference or falls back to reference 0, the PLL input always matches the mux selection (with reference 0 from the divide-by-5 counter), and a steady input is reported not present.
   Its `bmc` task bounds how long a switch can take, and its `cover` task shows every outcome can happen.
 - `ts10m.sby` checks the timestamper across independent clocks, with the counter clock stopped or running during switches and a system reset at any cycle.
@@ -296,7 +304,7 @@ This requires Lean 4 (via `elan`, using the version in `fpga/lean/lean-toolchain
 It fails on any error, warning or unfinished proof.
 
 - `TsSpec/Edge.lean` proves detection for rising transitions at least one tick apart, and the one-period falling case. Its one-sample error bound needs one tick plus two sample intervals between transitions.
-- `TsSpec/Registers.lean` defines the [0.2 byte offsets](interface.md#access-and-discovery), checks the layout and proves the packed header round trip.
+- `TsSpec/Registers.lean` defines the [0.3 byte offsets](interface.md#access-and-discovery), checks the layout and proves the packed header round trip.
 - `TsSpec/Device.lean` and `TsSpec/Bus.lean` define the device description and the state seen by the driver. `Bus.read` and `Bus.write` take an offset and return a 32-bit word and the next state. Only EVT and NOW_LO reads and writes to the listed controls, including CLEAR, can change state. Each read of REFOK, REFINFO or REFFREQ can return an arbitrary word in this model.
 - `TsSpec/Channels.lean` relates ID, VERSION, FREQ, INFO and indexed CHINFO reads to the device constants. Raw events carry a bin within the sampler range. It proves IDLE behaviour, the disable acknowledgement, idle-only divider programming and the spacing of selected edges.
 - `TsSpec/ClockBus.lean` proves snapshot word pairing, timeout, rejection of late replies, sticky NOW_FAILED and recovery. It also proves switch guards, SWITCHING and the publication of the active reference, lock and failure on completion.

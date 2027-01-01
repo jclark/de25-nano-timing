@@ -11,6 +11,7 @@
     input  wire [7:0]   jp2_ts,           // JP2 pins 14, 16, ..., 28
     output wire [8:0]   jp1_gnd,           // JP1 pins 5, 13, 15, ..., 27
     output wire [8:0]   jp2_gnd,           // JP2 pins 5, 13, 15, ..., 27
+    output wire         jp2_40_skew,       // JP2 pin 40, divided calibration ring
     output wire         jp2_6_pps,         // JP2 pin 6
     //
     // Soft UARTs for the GNSS receiver blocks (16550, in fabric_subsys): uart1 on JP1's 3.3 V

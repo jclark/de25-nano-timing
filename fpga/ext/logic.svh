@@ -89,7 +89,8 @@ tsclk #(.NREF(4)) u_tsclk (
     // Timestamper. Channels 0-7 on JP1 (channel 0: the GNSS PPS on pin 14, which also
     // goes to the MAC's timestamp input), 8-15 on JP2, in pin order. Channels 16-19: the 10 MHz
     // references 1-4 (JP1 pins 1, 3, JP2 pins 1, 3), each with a divider (timestamps every Nth
-    // edge). Channel 20 is internal: the MAC's PPS output, on its way to JP1 pin 6. The
+    // edge). Channel 20 is internal: the MAC's PPS output, on its way to JP1 pin 6, or
+    // the divided ring on JP2 pin 40 during skew calibration. The
     // timestamper's own periodic output goes to JP2 pin 6; it is not a channel.
     // Twelve bins per tick of the 400 MHz counter: both edges of six sampler clocks.
     assign jp1_gnd = '0;
@@ -99,7 +100,13 @@ tsclk #(.NREF(4)) u_tsclk (
     wire [63:0] ts_tick [TS_NCH], ts_cnt_f;
     wire [$clog2(TS_BINS)-1:0] ts_bin [TS_NCH];
     wire ts_cal_run, ts_cal_in;
-    ts_ring_agilex5 u_ts_ring (.run(ts_cal_run), .out(ts_cal_in));
+    wire [1:0] ts_skew_mode;
+    wire ts_ring_on, ts_internal;
+    ts_ring_agilex5 u_ts_ring (.run(ts_ring_on), .out(ts_cal_in));
+    ts_skew_div u_ts_skew_div (
+        .ring_clk(ts_cal_in), .run(ts_skew_mode[0]), .fixed_div(ts_skew_mode[1]),
+        .burst(ts_cal_run), .ethernet(jp1_6_ptp_pps),
+        .power(ts_ring_on), .level(jp2_40_skew), .sample(ts_internal));
 
     ts_multiphase #(.NCH(TS_NCH), .PHASES(TS_BINS), .CAP_B(32'h000c_ff00), .CAP_C(32'h0010_0000)) u_sampler (
         .clk_f(ts_clk), .clk_f90(ts_sclk[TS_BINS/4]), .clk_s(ts_sclk),
@@ -108,7 +115,7 @@ tsclk #(.NREF(4)) u_tsclk (
 
     ts #(.NCH(TS_NCH), .BINS(TS_BINS), .FREQ_HZ(400_000_000), .INTERNAL(32'h0010_0000),
          .NREF(4), .REF_INFO(32'h9352_9150), // references 1-4: channels 16-19; external, oscillator, external, oscillator
-         .PRESCALE(32'h000f_0000), .HAS_PEROUT(1'b1)) u_ts (
+         .PRESCALE(32'h000f_0000), .HAS_PEROUT(1'b1), .HAS_SKEW(1'b1)) u_ts (
         .clk_s             (sys_clk_100),
         .rst_s_n           (sys_clk_100_reset_n),
         .avs_address       (ts_csr_address),
@@ -119,6 +126,7 @@ tsclk #(.NREF(4)) u_tsclk (
         .avs_readdata      (ts_csr_readdata),
         .avs_readdatavalid (ts_csr_readdatavalid),
         .avs_waitrequest   (ts_csr_waitrequest),
+        .skew_mode         (ts_skew_mode),
         .cal_run           (ts_cal_run),
         .cal_in            (ts_cal_in),
         .clk_f             (ts_clk),
@@ -129,7 +137,7 @@ tsclk #(.NREF(4)) u_tsclk (
         .tick              (ts_tick),
         .bin               (ts_bin),
         .pll_locked        (ts_pll_locked),
-        .tin               ({jp1_6_ptp_pps,
+        .tin               ({ts_internal,
                              jp2_3_10m, jp2_1_10m, jp1_3_10m, jp1_1_10m,
                              jp2_ts, jp1_ts, jp1_14_ptp_trig}),
         .cnt_out           (ts_cnt),

@@ -61,8 +61,10 @@ function setup() {
     <h2>Before you start</h2>
     <ol class="prep">
       <li><b>Turn the drawing</b> until it matches the board in front of you.</li>
+      <li>${state.source === "ethernet" ? "Use independent clocks for Ethernet and the MCTC." :
+        "The FPGA supplies the signal. You don’t need a 10 MHz reference."}</li>
       <li>Get <b>one Dupont jumper</b>, 10–20 cm long, with a female socket on each end.</li>
-      <li><b>Unplug everything</b> from JP1 pin 6 and from the inputs you are going to measure.</li>
+      <li><b>Unplug everything</b> from <b>${esc(state.pin)}</b> and from the inputs you are going to measure.</li>
       <li>The jumper carries a 3.3 V signal. <b>Keep it off the red pins.</b> Connecting it to 5 V can damage the FPGA.</li>
     </ol>
     <h3>Inputs to measure</h3>

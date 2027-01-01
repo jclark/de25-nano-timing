@@ -1,6 +1,6 @@
 # Plan
 
-The FPGA and Linux driver implement [MCTC interface 0.2](interface.md).
+The FPGA and Linux driver implement [MCTC interface 0.3](interface.md).
 The remaining checks on the board are in [TODO.md](TODO.md).
 
 ## Open work
@@ -11,7 +11,7 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   device ordering rules.
 - [Skew calibration](plan/skew-calibration.md).
   Measure the relative delay of each input and check the build's estimates.
-  Verify the corrections with a common edge.
+  Compare the divided ring with the Ethernet PHC on the same FPGA image.
 - Suspend and resume. The driver currently
   [invalidates the clock](how-it-works.md#linux-driver) on reset or loss of
   lock. Decide when a resume can keep the old time mapping and how to

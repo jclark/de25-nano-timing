@@ -106,7 +106,7 @@ module ts10m_fv (
     logic        readdatavalid, waitrequest, irq;
     ts #(.NCH(NCH), .FIFO_AW(FIFO_AW), .INTERNAL(32'd0), .NREF(NREF), .REF_INFO(32'h0000_8140),
          .PRESCALE(32'h2), .DIV_W(DIV_W), .NOW_TO(NOW_TO)) dut (
-        .cal_run(), .cal_in(1'b0),
+        .skew_mode(), .cal_run(), .cal_in(1'b0),
         .clk_s(clk_s), .rst_s_n(rst_s_n),
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),

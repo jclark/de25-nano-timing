@@ -52,6 +52,7 @@
 #include <linux/bits.h>
 #include <linux/cleanup.h>
 #include <linux/ctype.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -116,6 +117,9 @@
 #define MCTC_CAL_NAME1		0xb0
 #define MCTC_CAL_NAME2		0xb4
 #define MCTC_CAL_NAME3		0xb8
+#define MCTC_SKEW		0xbc	/* calibration source, not the per-input correction */
+#define MCTC_SKEW_RUN		BIT(0)
+#define MCTC_SKEW_FIXED		BIT(1)
 /* Leave room for a line of signed decimal values in a 4 KiB sysfs page. */
 #define MCTC_MAX_VALUES		128
 
@@ -123,6 +127,7 @@
 #define MCTC_INFO_NCH		GENMASK(7, 0)
 #define MCTC_INFO_FIFO_LOG2	GENMASK(15, 8)
 #define MCTC_INFO_NREF		GENMASK(19, 16)
+#define MCTC_INFO_SKEW		BIT(23)
 #define MCTC_INFO_CAL		BIT(22)
 #define MCTC_INFO_PEROUT	BIT(21)
 #define MCTC_INFO_FALLING	BIT(20)	/* FALLING and EVT_FALLING exist */
@@ -215,6 +220,7 @@ struct mctc {
 	u32 enabled;		/* channels on: rising | falling */
 	u32 rising;		/* ENABLE */
 	u32 falling;		/* FALLING */
+	bool has_skew;		/* selectable source for the last internal input */
 	bool has_falling;	/* the hardware timestamps falling edges */
 	u8 missed[MCTC_MAX_CHANNELS];
 	u64 since[MCTC_MAX_CHANNELS];	/* count at which the channel was enabled */
@@ -267,6 +273,44 @@ static void mctc_write_edges(struct mctc *mctc)
 		mctc_write(mctc, MCTC_FALLING, mctc->falling);
 }
 
+/* With the lock held or before registration. The last input must have
+ * stopped in the counter domain. Leave time for the sampler pipeline
+ * after the readback and before another callback can enable capture.
+ */
+static int mctc_select_source(struct mctc *mctc, u32 mode)
+{
+	u32 idle, actual;
+
+	if (readl_poll_timeout_atomic(mctc->base + MCTC_IDLE, idle,
+				      idle & BIT(mctc->nch - 1), 1, 200))
+		return -ETIMEDOUT;
+	writel(mode, mctc->base + MCTC_SKEW);
+	actual = mctc_read(mctc, MCTC_SKEW);
+	udelay(1);
+	return actual == mode ? 0 : -EIO;
+}
+
+static int mctc_release_source(struct mctc *mctc)
+{
+	int ret;
+
+	if (!mctc->has_skew || !mctc_read(mctc, MCTC_SKEW))
+		return 0;
+	ret = mctc_select_source(mctc, 0);
+	if (ret != -ETIMEDOUT)
+		return ret;
+
+	/* Teardown or probe, with both masks clear. A stopped counter cannot
+	 * acknowledge disable. A bounded snapshot then sets NOW_FAILED, which
+	 * clears SKEW in hardware. If the counter resumed, retry once.
+	 */
+	mctc_read(mctc, MCTC_NOW_LO);
+	mctc_read(mctc, MCTC_STATUS);
+	if (!mctc_read(mctc, MCTC_SKEW))
+		return 0;
+	return mctc_select_source(mctc, 0);
+}
+
 /* Called with mctc->lock held. */
 static void mctc_channels_off(struct mctc *mctc)
 {
@@ -274,6 +318,8 @@ static void mctc_channels_off(struct mctc *mctc)
 	mctc->rising = 0;
 	mctc->falling = 0;
 	mctc_write_edges(mctc);
+	if (mctc_release_source(mctc))
+		dev_err(mctc->dev, "could not release skew source\n");
 }
 
 /*
@@ -1412,6 +1458,7 @@ static int mctc_apply(struct mctc *mctc, unsigned int ch, bool probing, u32 comm
 		if ((!probing && !mctc->ready) || mctc_failed(mctc))
 			return -EIO;
 		if (mctc->calibrating || (mctc->enabled & BIT(ch)) ||
+		    (mctc->has_skew && mctc_read(mctc, MCTC_SKEW)) ||
 		    (mctc_read(mctc, MCTC_CAL) & MCTC_CAL_BUSY))
 			return -EBUSY;
 		if (readl_poll_timeout_atomic(mctc->base + MCTC_IDLE, st,
@@ -1565,6 +1612,66 @@ static ssize_t calibration_store(struct device *dev, struct device_attribute *at
 	return ret ? ret : len;
 }
 
+static ssize_t skew_source_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mctc *mctc = dev_get_drvdata(dev);
+	u32 mode;
+
+	scoped_guard(spinlock_irqsave, &mctc->lock) {
+		mode = mctc_read(mctc, MCTC_SKEW);
+	}
+	return sysfs_emit(buf, "%s\n", !mode ? "off" : mode & MCTC_SKEW_FIXED ? "fixed" : "ring");
+}
+
+static int mctc_set_source(struct mctc *mctc, u32 mode)
+{
+	int ret;
+
+	guard(spinlock_irqsave)(&mctc->lock);
+	if (!mctc->ready || mctc_failed(mctc))
+		return -EIO;
+	if ((mctc->enabled & BIT(mctc->nch - 1)) || mctc->calibrating ||
+	    (mctc_read(mctc, MCTC_CAL) & MCTC_CAL_BUSY))
+		return -EBUSY;
+	ret = mctc_select_source(mctc, mode);
+	if (ret == -ETIMEDOUT)
+		return ret;
+	return mctc_failed(mctc) ? -EIO : ret;
+}
+
+static ssize_t skew_source_store(struct device *dev, struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct mctc *mctc = dev_get_drvdata(dev);
+	u32 mode;
+	int ret;
+
+	if (sysfs_streq(buf, "off"))
+		mode = 0;
+	else if (sysfs_streq(buf, "ring"))
+		mode = MCTC_SKEW_RUN;
+	else if (sysfs_streq(buf, "fixed"))
+		mode = MCTC_SKEW_RUN | MCTC_SKEW_FIXED;
+	else
+		return -EINVAL;
+
+	ret = mctc_set_source(mctc, mode);
+	if (ret)
+		return ret;
+	return count;
+}
+
+static DEVICE_ATTR_RW(skew_source);
+
+static struct attribute *mctc_source_attrs[] = {
+	&dev_attr_skew_source.attr,
+	NULL,
+};
+
+static const struct attribute_group mctc_source_group = {
+	.attrs = mctc_source_attrs,
+};
+
 static ssize_t skew_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct mctc_channel *chan = container_of(attr, struct mctc_channel, skew_attr);
@@ -1697,7 +1804,7 @@ static int mctc_probe(struct platform_device *pdev)
 	unsigned int irq, nref, ch;
 	struct mctc *mctc;
 	struct resource *res;
-	u32 val, freq;
+	u32 val, freq, version;
 	int ret;
 
 	mctc = devm_kzalloc(dev, sizeof(*mctc), GFP_KERNEL);
@@ -1718,10 +1825,10 @@ static int mctc_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -ENODEV, "ID %#010x, not an MCTC\n",
 				     val);
 
-	val = mctc_read(mctc, MCTC_VERSION);
+	version = mctc_read(mctc, MCTC_VERSION);
 	/* Before 1.0 even a minor revision can break compatibility. */
-	if (val != 0x00000002)
-		return dev_err_probe(dev, -ENODEV, "unsupported VERSION %#x, need 0.2\n", val);
+	if (version != 2 && version != 3)
+		return dev_err_probe(dev, -ENODEV, "unsupported VERSION %#x, need 0.2 or 0.3\n", version);
 	val = mctc_read(mctc, MCTC_INFO);
 	nref = FIELD_GET(MCTC_INFO_NREF, val);
 	mctc->nch = FIELD_GET(MCTC_INFO_NCH, val);
@@ -1743,6 +1850,12 @@ static int mctc_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -EINVAL, "invalid INTERNAL %#x for %u channels\n",
 				     mctc->internal, mctc->nch);
 
+	if (val & MCTC_INFO_SKEW) {
+		if (version != 3 || !(mctc->internal & BIT(mctc->nch - 1)))
+			return dev_err_probe(dev, -EINVAL, "invalid skew source\n");
+		mctc->has_skew = true;
+	}
+
 	freq = mctc_read(mctc, MCTC_FREQ);
 	if (freq < 1000000 || freq > NSEC_PER_SEC)
 		return dev_err_probe(dev, -ERANGE, "unsupported FREQ %u\n", freq);
@@ -1761,6 +1874,11 @@ static int mctc_probe(struct platform_device *pdev)
 	mctc_write_edges(mctc);
 	if (mctc->has_pout)
 		mctc_write(mctc, MCTC_PEROUT, 0);
+	scoped_guard(spinlock_irqsave, &mctc->lock) {
+		ret = mctc_release_source(mctc);
+	}
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot release skew source\n");
 	ret = mctc_channels_init(mctc, val & MCTC_INFO_CAL);
 	if (ret)
 		return ret;
@@ -1865,6 +1983,11 @@ static int mctc_probe(struct platform_device *pdev)
 	if (mctc->has_pout)
 		dev_info(dev, "one periodic output\n");
 	platform_set_drvdata(pdev, mctc);
+	if (mctc->has_skew) {
+		ret = devm_device_add_group(dev, &mctc_source_group);
+		if (ret)
+			return ret;
+	}
 	for (ch = 0; ch < mctc->nch; ch++) {
 		ret = devm_device_add_group(dev, &mctc->channels[ch].group);
 		if (ret)

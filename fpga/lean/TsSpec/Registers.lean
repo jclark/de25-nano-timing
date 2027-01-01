@@ -1,7 +1,7 @@
 import TsSpec.Event
 
 /-!
-# MCTC 0.2 layout (interface.md)
+# MCTC 0.3 layout (interface.md)
 
 Byte offsets and access modes. The raw FIFO uses a bin. The public
 EVT port substitutes its calibrated fraction at pop.
@@ -60,6 +60,8 @@ structure Register where
 @[match_pattern] def CAL_NAME2 : Nat := 0xb4
 @[match_pattern] def CAL_NAME3 : Nat := 0xb8
 
+@[match_pattern] def SKEW : Nat := 0xbc
+
 def rawLayout : List Register :=
   [⟨"ID", ID, .ro⟩,
    ⟨"INFO", INFO, .ro⟩,
@@ -103,10 +105,11 @@ def layout := rawLayout ++
    ⟨"CAL_NAME0", CAL_NAME0, .ro⟩,
    ⟨"CAL_NAME1", CAL_NAME1, .ro⟩,
    ⟨"CAL_NAME2", CAL_NAME2, .ro⟩,
-   ⟨"CAL_NAME3", CAL_NAME3, .ro⟩]
+   ⟨"CAL_NAME3", CAL_NAME3, .ro⟩,
+   ⟨"SKEW", SKEW, .rw⟩]
 
 /-- Every register occupies one distinct aligned word in the 256-byte block. -/
-theorem offsets : layout.map Register.offset = (List.range 47).map (4 * ·) := by
+theorem offsets : layout.map Register.offset = (List.range 48).map (4 * ·) := by
   decide
 
 theorem fits : ∀ r ∈ layout, r.offset % 4 = 0 ∧ r.offset + 4 ≤ 256 := by

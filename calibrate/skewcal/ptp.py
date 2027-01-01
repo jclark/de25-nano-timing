@@ -37,10 +37,19 @@ class Board:
 
     dry_run = False
 
-    def __init__(self, reclaim=False):
+    def __init__(self, reclaim=False, source=None):
         try:
             self.mctc = os.open(MCTC_DEV, os.O_RDWR | os.O_NONBLOCK)
-            self.emac = os.open(EMAC_DEV, os.O_RDWR)
+            try:
+                self.source_fd = os.open(SYSFS + "/skew_source", os.O_RDWR)
+            except FileNotFoundError:
+                self.source_fd = None
+            self.source = source or ("ring" if self.source_fd is not None else "ethernet")
+            if self.source == "ethernet":
+                self.emac = os.open(EMAC_DEV, os.O_RDWR)
+            elif self.source_fd is None:
+                raise CalError("This core and driver do not provide a ring output. "
+                               "Use --source ethernet with independent clocks.")
         except OSError as e:
             raise CalError("cannot open %s: %s. Run as root, with the timing core "
                            "loaded." % (e.filename, e.strerror))
@@ -51,7 +60,7 @@ class Board:
             self.skew_fd[ch] = os.open("%s/channel%d/skew" % (SYSFS, ch), os.O_RDWR)
         self.reclaim = reclaim
         self.enabled = []
-        self.output_on = False
+        self.output_on = self.ring_on = False
         self.libc = ctypes.CDLL(None, use_errno=True)
         self.build = read_build()
 
@@ -102,12 +111,44 @@ class Board:
             self.enabled.append(ch)
 
     def release(self):
-        for ch in self.enabled:
+        errors = []
+        for ch in self.enabled.copy():
             try:
                 self._extts(ch, 0)
-            except OSError:
-                pass
-        self.enabled = []
+                self.enabled.remove(ch)
+            except OSError as e:
+                errors.append("channel %d: %s" % (ch, e.strerror))
+        if errors:
+            raise CalError("Cannot stop capture on " + ", ".join(errors))
+
+    def set_source(self, mode):
+        try:
+            data = (mode + "\n").encode()
+            if os.pwrite(self.source_fd, data, 0) != len(data):
+                raise CalError("Incomplete skew source write.")
+            # A failed readback still leaves us responsible for a successful start.
+            self.ring_on = mode != "off"
+            if os.pread(self.source_fd, 32, 0).decode().strip() != mode:
+                raise CalError("The skew source changed unexpectedly.")
+        except OSError as e:
+            raise CalError("Cannot set skew source to %s: %s." % (mode, e.strerror))
+
+    def prepare(self):
+        """Always select the source with channel 20 disabled."""
+        if self.reclaim:
+            for ch in (INTERNAL, *INPUTS):
+                self._extts(ch, 0)
+            if self.source_fd is not None:
+                self.set_source("off")
+            self.reclaim = False
+        if self.source_fd is None:
+            return
+        previous = os.pread(self.source_fd, 32, 0).decode().strip()
+        if previous != "off":
+            raise CalError("The skew output is already on. Stop its owner or use --reclaim "
+                           "after a crash.")
+        if self.source != "ethernet":
+            self.set_source(self.source)
 
     def output(self, period_ns):
         """Square wave from the Ethernet PHC on JP1 pin 6. Zero turns it off."""
@@ -148,9 +189,13 @@ class Board:
         return 1 + struct.unpack_from("@l", buf, 16)[0] / 65536e6
 
     def close(self):
-        self.release()
-        if self.output_on:
-            self.output(0)
+        try:
+            self.release()
+        finally:
+            if self.ring_on:
+                self.set_source("off")
+            if self.output_on:
+                self.output(0)
 
 
 def read_build():

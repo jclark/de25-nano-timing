@@ -40,7 +40,7 @@ The "Ethernet PHC" is the PTP hardware clock of the board's Ethernet port (`EMAC
 |---|---|---|---|
 | 10 MHz in (external input), channel 16 | 1 | 2 | fake ground |
 | 10 MHz in (oscillator input), channel 17 | 3 | 4 | fake ground |
-| fake ground | 5 | 6 | PPS out: the Ethernet PHC's periodic output (also internal channel 20) |
+| fake ground | 5 | 6 | PPS out: the Ethernet PHC's periodic output (normally internal channel 20) |
 | free | 7 | 8 | UART TX, `/dev/ttyS1` |
 | free | 9 | 10 | UART RX, `/dev/ttyS1` |
 | **5 V** | 11 | 12 | **GND** |
@@ -82,7 +82,7 @@ The "Ethernet PHC" is the PTP hardware clock of the board's Ethernet port (`EMAC
 | free | 33 | 34 | UART RX, `/dev/ttyS4` |
 | free | 35 | 36 | I2C SCL (`10c02b00.i2c`) |
 | free | 37 | 38 | I2C SDA |
-| free | 39 | 40 | free |
+| free | 39 | 40 | Skew calibration output (low when off) |
 
 ### Pin definitions
 
@@ -122,7 +122,7 @@ Each channel timestamps rising edges, falling edges or both, as the program that
 | 8 to 15 | JP2 pins 14, 16, 18, 20, 22, 24, 26, 28 | External PPS inputs |
 | 16, 17 | JP1 pins 1, 3 | 10 MHz inputs (external, oscillator); timestamps every Nth edge, 1 Hz by default |
 | 18, 19 | JP2 pins 1, 3 | 10 MHz inputs (external, oscillator); timestamps every Nth edge, 1 Hz by default |
-| 20 | internal | The Ethernet PHC's periodic output, tapped inside the FPGA on its way to JP1 pin 6 |
+| 20 | internal | The Ethernet PHC's periodic output, tapped inside the FPGA on its way to JP1 pin 6, or the divided ring oscillator on JP2 pin 40 during skew calibration |
 
 ## Connecting a GNSS receiver
 
@@ -161,10 +161,15 @@ Pin 6 of each header is a periodic output, with a fake ground on pin 5 beside it
 - JP2 pin 6 is the MCTC periodic output, configured through the MCTC PTP clock (period, start time or phase, and pulse width; see [Generating a PPS output](install.md#generating-a-pps-output)).
   It stays low until a program enables it, and its edges fall on a 2.5 ns grid.
 
+The [skew calibration program](calibrate/README.md) uses a separate output on **JP2 pin 40**.
+It is the last pin in the outer row at the ADC end. Leave one end of a 10–20 cm female-to-female Dupont jumper there.
+Move the other end to the inputs on even pins 14 through 28 of each header.
+Pin 40 is driven low when idle. Leave it clear of other drivers.
+
 ### Measuring outputs against inputs
 
 You can connect pin 6 of either header to any timestamping input pin with a jumper wire so the MCTC timestamps that output externally.
-For JP1 pin 6, channel 20 timestamps the same signal inside the FPGA, so the difference between the internal channel and the input channel is the combined delay of the output pin, the jumper wire and the input pin.
+With the skew output off, channel 20 timestamps the signal on JP1 pin 6 inside the FPGA, so the difference between the internal channel and the input channel is the combined delay of the output pin, the jumper wire and the input pin.
 For JP2 pin 6 there is no internal channel: the MCTC's periodic output rises at times of the MCTC clock that you chose (whole seconds, for a 1 Hz output with no phase), so the input channel's timestamp minus that time is the whole delay from the output register through the output pin, the jumper wire and the input pin.
 
 ## Limitations

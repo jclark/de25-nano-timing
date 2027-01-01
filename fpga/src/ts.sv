@@ -1,11 +1,11 @@
-// MCTC 0.2. See interface.md for the bus protocol. Offsets in bytes,
+// MCTC 0.3 (0.2 without the skew source). See interface.md for the bus protocol. Offsets in bytes,
 // little-endian, one 32-bit word per access. Tick = one clk_f period.
 // The sampler returns latency-corrected events on clk_f (sampler.md).
 // ts_capture and ts_cal use the same stream before selection and division.
 // Snapshot and periodic output have independent handshakes and do not use the FIFO.
 //
 //   00     ID                    R  0x4D435431 (MCT1)
-//   04     INFO                  R  7:0 channels, 15:8 log₂ FIFO depth, 19:16 external reference count, 20 falling edges, 21 periodic output, 22 calibration
+//   04     INFO                  R  7:0 channels, 15:8 log₂ FIFO depth, 19:16 external reference count, 20 falling edges, 21 periodic output, 22 calibration, 23 skew source
 //   08     FREQ                  R  Nominal counter frequency in Hz, 1 to 2³² − 1
 //   0C     STATUS                R  0 LOCKED, 1 SWITCHING, 2 SWITCH_FAIL, 3 LOCK_LOST, 6:4 active reference, 7 NOW_FAILED, 8 MEASURED, 9 RESET, 28:16 FIFO level
 //   10     CTRL                  RW 0 interrupt enable
@@ -27,7 +27,7 @@
 //   6C     PEROUT                RW Output control and status
 //   70, 74 TARGET_LO, TARGET_HI  RW Output target, low word first
 //   78, 7C WIDTH_LO, WIDTH_HI    RW Pulse width, low word first
-//   80     VERSION               R  31:16 major, 15:0 minor, 0x00000002
+//   80     VERSION               R  31:16 major, 15:0 minor, 0x00000003 with skew source, otherwise 0x00000002
 //   84     IDLE                  R  Mask of channels acknowledged disabled
 //   88     UNCERTAIN             R  Mask of channels whose missed counts may be incomplete
 //   8C     CHSEL                 RW 4:0 channel for CHINFO and DIV
@@ -38,6 +38,7 @@
 //   A0     CAL_COUNT             R  Number of calibration edges in the selected bin
 //   A4,A8  CAL_LO, CAL_HI        RW Active value on read, staging on write, Q32 ns
 //   AC–B8  CAL_NAME0..3         R  Calibration name, NUL padded, low byte first
+//   BC     SKEW                  RW 0 enable skew source on the last channel, 1 fixed divider
 // UNCERTAIN is zero here. The bounded clock ratio and Gray counters in
 // ts_capture guarantee that the system side can recover each increment.
 // PEROUT: 0 ARM, 1 EN, 2 BUSY, 3 FIRED, 4 LEVEL, 5 IE, 6 PEND (W1C
@@ -59,6 +60,7 @@ module ts #(
     parameter int DIV_W = 24,
     parameter int NOW_TO = 256,              // system clocks a NOW_LO read waits at most
     parameter bit HAS_PEROUT = 1'b0,         // there is a periodic output
+    parameter bit HAS_SKEW = 1'b0,           // skew signal on the last channel
     localparam int BIN_W = BINS > 1 ? $clog2(BINS) : 1
 ) (
     // System side
@@ -74,6 +76,7 @@ module ts #(
     output logic            avs_waitrequest,
     // External calibration source
     output logic            cal_run,          // enable on clk_s
+    output logic [1:0]      skew_mode,        // {fixed, run} on clk_s
     input  logic            cal_in,           // asynchronous data
     // Fast side
     input  logic            clk_f,            // counter clock, 0 degrees
@@ -100,7 +103,7 @@ module ts #(
     localparam logic [5:0] R_ENABLE = 6'h06, R_EVT = 6'h0a, R_CLKSEL = 6'h0d,
         R_FALLING = 6'h0f, R_CHSEL = 6'h23, R_CAL = 6'h26, R_CAL_COUNT = 6'h28,
         R_CAL_LO = 6'h29, R_CAL_HI = 6'h2a, R_CAL_NAME0 = 6'h2b, R_CAL_NAME1 = 6'h2c,
-        R_CAL_NAME2 = 6'h2d, R_CAL_NAME3 = 6'h2e;
+        R_CAL_NAME2 = 6'h2d, R_CAL_NAME3 = 6'h2e, R_SKEW = 6'h2f, R_INFO = 6'h01, R_VERSION = 6'h20;
     wire [5:0] reg_i = avs_address[7:2];
     logic [NCH-1:0] idle;
     logic [4:0] chsel, channel;
@@ -108,7 +111,19 @@ module ts #(
     logic [31:0] evt, raw_data;
     logic [18:0] cal_count [BINS];
     logic ready, cal_busy, cal_done, busy, done, accept;
-    wire [2:0] command = avs_write && reg_i == R_CAL && &avs_byteenable[1:0] ?
+    logic skew_fault;
+    wire [1:0] skew_readback;
+    if (HAS_SKEW) begin : g_skew
+        ts_skew u_skew (
+            .clk_s, .rst_s_n, .healthy(ready && !skew_fault), .idle(idle[NCH-1]),
+            .busy(busy || cal_busy),
+            .wr(avs_write && reg_i == R_SKEW && avs_byteenable[0]),
+            .data(avs_writedata[1:0]), .mode(skew_mode), .readback(skew_readback));
+    end else begin : g_no_skew
+        assign skew_mode = 0;
+        assign skew_readback = 0;
+    end
+    wire [2:0] command = !skew_mode[0] && avs_write && reg_i == R_CAL && &avs_byteenable[1:0] ?
         {avs_writedata[12:11], avs_writedata[8]} : 0;
     wire [4:0] requested = avs_writedata[4:0];
     wire [NCH-1:0] selected = NCH'(1) << requested;
@@ -117,7 +132,7 @@ module ts #(
     // channels' writes during both the burst and calculation.
     wire mask_write = busy && (reg_i == R_ENABLE || reg_i == R_FALLING);
     wire [31:0] raw_write_data = mask_write ? avs_writedata & ~(32'd1 << channel) : avs_writedata;
-    wire raw_write = avs_write && !(busy && reg_i == R_CLKSEL) &&
+    wire raw_write = avs_write && !((busy || skew_mode[0]) && reg_i == R_CLKSEL) &&
         (reg_i != R_CAL || (accept && command == 1));
 
     ts_raw #(.NCH(NCH), .FIFO_AW(FIFO_AW), .FREQ_HZ(FREQ_HZ), .INTERNAL(INTERNAL), .BINS(BINS), .NREF(NREF), .REF_INFO(REF_INFO),
@@ -151,6 +166,9 @@ module ts #(
     always_comb begin
         avs_readdata = raw_data;
         case (reply)
+            R_INFO: if (HAS_SKEW) avs_readdata[23] = 1;
+            R_VERSION: if (HAS_SKEW) avs_readdata = 3;
+            R_SKEW: if (HAS_SKEW) avs_readdata = {30'd0, skew_readback};
             R_EVT: if (raw_data[31]) avs_readdata[15:0] = fraction;
             R_CAL: avs_readdata = status;
             R_CAL_COUNT: if (!histogram || !status[10]) avs_readdata = 0;

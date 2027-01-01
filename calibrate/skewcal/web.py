@@ -46,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
             state["guide"] = guide.describe(state)
             return self.reply(200, state)
         if path == "/api/layout":
-            return self.reply(200, layout.export())
+            return self.reply(200, layout.export(self.session.board.source))
         if path == "/api/file":
             with self.session.lock:
                 text, info = self.session.text, self.session.file

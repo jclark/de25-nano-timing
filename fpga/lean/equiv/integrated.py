@@ -6,7 +6,8 @@ integrated = dict(
     inputs={**{k: x.replace('i.', 'i.p.') for k, x in fabric['inputs'].items()},
             'rst_s_n': 'i.resetN', 'avs_address': 'i.a.address', 'avs_read': 'i.active && !i.a.wr',
             'avs_write': 'i.active && i.a.wr', 'avs_writedata': 'i.a.value', 'avs_byteenable': '15#4'},
-    outputs=dict(idle='System.idle s i.p', chsel='s.reg.ch', calbin='s.reg.index',
+    outputs=dict(skew_fault='s.reg.lost || Fabric.lostNow s.reg || s.snap.failed',
+                 idle='System.idle s i.p', chsel='s.reg.ch', calbin='s.reg.index',
                  evt='Ring.header s.fifo', cal_busy='s.cal.busy', cal_done='s.cal.done',
                  ready='Fabric.lock s.reg && !Fabric.busy s.reg', cal_count='s.cal.packed',
                  cnt_f='s.reg.counter', cnt_out='s.reg.counter', clk_req='s.reg.request',
@@ -58,7 +59,8 @@ def bindings(module, jobs):
 # Flatten after local optimisation to retain the divider's full-width state.
 public = dict(integrated, top='ts', params=fabric['params'],
               outputs={k: v.replace('s.', 's.raw.', 1) for k, v in integrated['outputs'].items()
-                       if k not in ('idle', 'chsel', 'calbin', 'evt', 'cal_busy', 'cal_done', 'ready', 'cal_count')})
+                       if k not in ('skew_fault', 'idle', 'chsel', 'calbin', 'evt', 'cal_busy', 'cal_done', 'ready', 'cal_count')})
+public['outputs']['skew_mode'] = '0#2'
 public['outputs']['avs_readdata'] = 'result s i'
 public['outputs']['avs_waitrequest'] = 'i.active && Snapshot.stall s.raw.snap (System.snapIn s.raw i.a)'
 

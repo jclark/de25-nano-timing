@@ -13,8 +13,8 @@ MAX_SPREAD_PS = 500
 MAX_SHIFT_PS = 30               # between the halves of one measurement
 
 
-def match(ref, ext):
-    """Differences ext - ref of the edges both saw. Both lists are in order."""
+def paired(ref, ext):
+    """Corresponding rising edges. Both lists are in order."""
     out, i = [], 0
     for t in ext:
         while i < len(ref) and ref[i] < t - PAIR_WINDOW:
@@ -22,15 +22,29 @@ def match(ref, ext):
         if i == len(ref):
             break
         if ref[i] <= t + PAIR_WINDOW:
-            out.append(t - ref[i])
+            out.append((ref[i], t))
             i += 1
     return out
+
+
+def match(ref, ext):
+    return [b - a for a, b in paired(ref, ext)]
+
+
+def ring_period(times):
+    """Estimate the typical spacing, without assuming a steady phase step."""
+    if len(times) < 10:
+        raise ValueError("Too few edges to measure the ring rate.")
+    period = statistics.median(b - a for a, b in zip(times, times[1:])) / Q32
+    if period <= 0:
+        raise ValueError("Invalid ring period.")
+    return period
 
 
 def unevenness(times, centers, rate):
     """How far the edges are from covering the counter's tick evenly, 0 to 1.
 
-    Compares the share of edges in each bin of channel 20 with the bin's
+    Compares the share of edges in each bin of the channel with the bin's
     width. Only an even cover makes the rounding to bin centres average out.
     """
     if not times:

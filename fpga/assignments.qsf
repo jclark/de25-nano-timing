@@ -128,6 +128,9 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[7]
 # JP2 pin 27 (fake ground)
 set_location_assignment PIN_CE11 -to jp2_gnd[8]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_gnd[8]
+# JP2 pin 40, skew calibration output
+set_location_assignment PIN_BV16 -to jp2_40_skew
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to jp2_40_skew
 # The timestamper's periodic output
 # JP2 pin 6
 set_location_assignment PIN_CE14 -to jp2_6_pps
@@ -163,6 +166,8 @@ set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_sampler|g_a.u_ca
 set_instance_assignment -name PLACE_REGION "X119 Y8 X120 Y10" -to "u_sampler|g_b.u_cap_b"
 set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_sampler|g_b.u_cap_b"
 set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_sampler|g_b.u_cap_b"
+set_global_assignment -name SYSTEMVERILOG_FILE src/ts_skew.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/ts_skew_div.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/agilex5/ts_ring_agilex5.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_multiphase.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_capture.sv

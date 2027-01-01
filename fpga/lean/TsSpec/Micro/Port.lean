@@ -33,6 +33,7 @@ structure Input where
   channel : BitVec 5
   value : BitVec 64
   fraction : BitVec 16
+  fault : Bool
 
 def initial (_ : State) := True
 def sel (i : Input) (o : Nat) := (i.addr &&& 0xfc) == BitVec.ofNat 8 o

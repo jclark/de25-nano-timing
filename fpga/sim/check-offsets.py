@@ -43,9 +43,10 @@ if not decode or not re.search(r'reg_i\s*=\s*avs_address\[7:2\]', rtl):
     sys.exit('Unknown RTL register decode')
 cases = re.findall(r'\bR_(\w+)\s*:', decode[1])
 port_cases = re.findall(r'\bR_(\w+)\s*:', reply[1])
-if set(cases) & set(port_cases) != {'EVT', 'CAL', 'CAL_COUNT'}:
+overrides = {'EVT', 'CAL', 'CAL_COUNT', 'INFO', 'VERSION'}
+if set(cases) & set(port_cases) != overrides:
     sys.exit('Review overridden raw register replies')
-cases.extend(n for n in port_cases if n not in {'EVT', 'CAL', 'CAL_COUNT'})
+cases.extend(n for n in port_cases if n not in overrides)
 writes = set(re.findall(r'avs_write\s*&&\s*reg_i\s*==\s*R_(\w+)', rtl + port))
 for signal, name in [('rd_evt', 'EVT'), ('rd_now', 'NOW_LO')]:
     if not re.search(rf'{signal}\s*=\s*avs_read\s*&&\s*reg_i\s*==\s*R_{name}\s*;', rtl):

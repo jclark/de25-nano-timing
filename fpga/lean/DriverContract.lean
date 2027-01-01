@@ -1,3 +1,4 @@
+import TsSpec.SkewDriver
 import TsSpec.Ownership
 
 open TsSpec.Driver
@@ -18,4 +19,15 @@ def main : IO Unit := do
       | .snapshotFault => "SNAPSHOT_FAULT"
       | .install => "INSTALL"
     IO.println s!"{name},"
+  IO.println "};"
+  IO.println "static const int source_contract[] = {"
+  for n in [:256] do
+    let b := n.testBit
+    let v : Skew.View := ⟨b 0,b 1,b 2,b 3,b 4,b 5,if b 6 then 1 else 0,b 7⟩
+    let rc := match (Skew.store v 1).2 with
+      | .io => "-EIO"
+      | .timeout => "-ETIMEDOUT"
+      | .busy => "-EBUSY"
+      | .success => "0"
+    IO.println s!"{rc},"
   IO.println "};"

@@ -1,5 +1,5 @@
 // Agilex 5 calibration source. The output feeds the input switches as
-// asynchronous data. The loop constraint and synthesis check name its cells.
+// asynchronous data and clocks the skew divider. The loop constraint and synthesis check name its cells.
 module ts_ring_agilex5 (
     input  wire run,
     output wire out

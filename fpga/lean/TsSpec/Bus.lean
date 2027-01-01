@@ -133,7 +133,7 @@ def State.bank (s : State) (d : Device) (k : Nat) : Word :=
 def data (d : Device) (s : State) (o : Nat) (other : Word) : Word :=
   match o with
   | ID => 0x4d435431
-  | VERSION => 2
+  | VERSION => d.version
   | INFO => d.info
   | FREQ => d.freq
   | STATUS => s.status

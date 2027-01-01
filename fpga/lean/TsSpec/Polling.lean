@@ -7,7 +7,7 @@ open Bus
 The startup poll can wait for measurement and a previous switch.
 NOW uses an in-device timeout and needs no polling loop. -/
 def polls : List (List Job × Nat) :=
-  [([.cancel],200), ([.disable],200), ([.disable],1000), ([.switch],200000),
+  [([.disable],200), ([.cancel],200), ([.disable],200), ([.disable],1000), ([.switch],200000),
    ([.measure,.switch],300000), ([.switch],200000), ([.disable],200),
    ([.calibrate],200000), ([.disable],200), ([.calibrate],200000)]
 
