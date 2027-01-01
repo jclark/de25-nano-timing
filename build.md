@@ -244,9 +244,12 @@ A stand-in PLL model locks only on a 10 MHz signal with the right period and dut
 The formal checks use SymbiYosys (`sby`) with the `slang` plugin, ABC and Bitwuzla from OSS CAD Suite:
 
 ```
-cd fpga/formal
-for job in axi decode event arbiter cal tsclk ts10m pout; do sby -f "$job.sby" || exit 1; done
+fpga/formal/check.py
 ```
+
+The runner compares the harnesses and expanded task lists with the
+expected jobs, modes and event widths before running every task.
+Use `fpga/formal/check.py --list` to check the inventory alone.
 
 - `axi.sby` proves request pairing, arbitration, payload and response stability by induction at 8 and 10 address bits.
   It allows arbitrary register stalls and host backpressure, assumes initial reset and a one-cycle registered reply after acceptance.
