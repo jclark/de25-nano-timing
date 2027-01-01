@@ -25,6 +25,8 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   a PPS time difference by timing several edges from each input pulse
   with the twelve-phase sampler. Measure the added jitter first.
   A [short delay line](plan/delay-line.md) is a fallback.
+- [Repository restructuring](plan/restructure.md). Separate the shared code
+  from the DE25-Nano design, rename the repository and make room for other boards.
 - [Port to the MicroPhase PE300](plan/pe300.md). Move the gateware to an
   Artix-7 PCIe card, with cross-timestamps through PCIe PTM.
 
