@@ -390,6 +390,8 @@ These tests do not prove formal equivalence of the implementations to Lean.
 ### Driver verification
 
 Run the [driver model and proof audit](fpga/lean/driver.md) with Lean alone.
+The check also requires every Lean source under `fpga/lean/TsSpec/` to
+be imported, directly or indirectly, by `TsSpec.lean`.
 
 ```
 fpga/lean/check.sh
