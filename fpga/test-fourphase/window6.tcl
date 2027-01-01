@@ -40,6 +40,17 @@ set first [get_registers {*u_ts|u_raw|u_capture|req_m1*}]
 set snapshot [get_registers {*u_ts|u_raw|u_snapshot|now_f*}]
 set ack [get_registers {*u_ts|u_raw|u_snapshot|snap_ack_f*}]
 set ack_first [get_registers {*u_ts|u_raw|u_snapshot|snap_ack_m1*}]
+# DIV crosses in the other direction. Either edge enable can release
+# a channel from idle, so include both first stages on every divider.
+set dividers [get_registers {*u_ts|u_raw|div_s*}]
+set enables [get_registers {*u_ts|u_raw|en_s* *u_ts|u_raw|fall_s*}]
+set stages {}
+foreach ch {16 17 18 19} {
+  foreach signal {en fall} {
+    lappend stages [format {*u_ts|u_raw|u_capture|%s_m1[%d]} $signal $ch]
+  }
+}
+set enable_first [get_registers $stages]
 set sys [get_clocks {*u_sys_pll|iopll_0_outclk0}]
 proc held_paths {out kind src dst launch latch} {
   # One worst path per pair, without the default report length limit.
@@ -86,17 +97,24 @@ foreach_in_collection oc [get_available_operating_conditions] {
   if {[get_collection_size $clk] != 1 || [get_collection_size $sys] != 1} {
     error "expected one counter clock and one system clock"
   }
-  foreach_in_collection c $clk { set launch [get_clock_info -name $c] }
+  foreach_in_collection c $clk {
+    set counter_clock [get_clock_info -name $c]
+    if {[get_clock_info -period $c] != 2.5} { error "expected a 400 MHz counter clock" }
+  }
   foreach_in_collection c $sys {
-    set latch [get_clock_info -name $c]
+    set system_clock [get_clock_info -name $c]
     if {[get_clock_info -period $c] != 10.0} { error "expected a 100 MHz system clock" }
   }
   foreach {group bits toggle stage} [list fifo $payload $request $first now $snapshot $ack $ack_first] {
     set out [open "rptw6/${name}_${group}.tsv" w]
-    held_paths $out setup $bits $sys $launch $latch
-    held_paths $out hold $toggle $stage $launch $latch
+    held_paths $out setup $bits $sys $counter_clock $system_clock
+    held_paths $out hold $toggle $stage $counter_clock $system_clock
     close $out
   }
+  set out [open "rptw6/${name}_divider.tsv" w]
+  held_paths $out setup $dividers $clk $system_clock $counter_clock
+  held_paths $out hold $enables $enable_first $system_clock $counter_clock
+  close $out
   foreach c $chans {
     lassign $c ch p g i
     set reg [format {u_sampler|g_%s.u_cap_%s|r[%%d][%d]} $g $g $i]

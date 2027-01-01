@@ -300,6 +300,20 @@ the same margin calculation for each word, with its own worst setup
 slack and the common hold slack from `snap_ack_f` to `snap_ack_m1`.
 It checks the source and destination of every bit at every corner.
 
+The input dividers cross from the 100 MHz system clock to the 400 MHz
+counter clock. The [register block](../src/ts_raw.sv) accepts a DIV
+write only while the channel is idle. A write to ENABLE or FALLING
+can follow at the next system edge, 10 ns later. If counter edge one
+sees that enable at `en_m1` or `fall_m1`, edge two copies it to `en_f`
+or `fall_f`. The first hit that can load `pre_f` from `div_s` is on
+edge three, another 5 ns after edge one.
+
+For these writes the margin calculation therefore uses 15 ns in place
+of 20 ns. At each corner S is the worst setup slack across the 24 bits
+of each divider on channels 16–19. H is the worst hold slack across
+both enable paths for all four channels. The check assumes the channel
+has reached idle and no reset interrupts the operation.
+
 Quartus excludes automatically identified chains from its design MTBF.
 The script marks the first stages for analysis in memory and discards
 these assignments on close. [check.py](../check.py) checks every expected

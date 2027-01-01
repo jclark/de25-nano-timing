@@ -25,6 +25,7 @@ check failed. What is checked:
   gray       (with --window6) missed-count crossing meets the skew bound at each corner
   fifo       (with --window6) every held event bit arrives before the earliest FIFO write
   now        (with --window6) both snapshot words arrive before NOW_LO can complete
+  divider    (with --window6) all four dividers settle before the first enabled hit
   notice, clock_result (with --window6) periodic and reference result skew
   synchronizers (with --window6) first-stage slack and per-chain MTBF estimates
   spread     (with --window6) the sampling instants of each channel within SPREAD_WARN ps
@@ -192,12 +193,13 @@ def held_paths(text):
             raise ValueError('unexpected timing relationship: ' + line)
         yield kind, src, dst, float(slack)
 
-def held_margin(setup, hold):
+def held_margin(setup, hold, budget_ns):
     # Setup slack assumes a PERIOD gap between unrelated clocks. Remove
     # it. The zero-relationship hold slack bounds the earliest system
-    # edge that can see the toggle. Data is used two system edges later.
+    # edge that can see the control signal. The protocol supplies the
+    # minimum interval from the data write to its use, before skew.
     # Allow 1 ps per printed slack.
-    margin = 2 * 10.0 + hold[0] + setup[0] - PERIOD - 0.002
+    margin = budget_ns + hold[0] + setup[0] - PERIOD - 0.002
     return dict(margin_ns=round(margin, 3), setup=setup, hold=hold)
 
 def fifo_margin(text):
@@ -233,7 +235,22 @@ def fifo_margin(text):
             worst[kind] = (slack, src, dst)
     if pending:
         raise ValueError('missing FIFO path %s to %s' % min(pending))
-    return held_margin(worst['setup'], worst['hold'])
+    return held_margin(worst['setup'], worst['hold'], 2 * 10.0)
+
+def worst_paths(text, pending, label, *, duplicated_controls=False):
+    """Require exactly one report per expected pair and keep the worst in each group."""
+    worst = {}
+    for kind, src, dst, slack in held_paths(text):
+        name = src.removesuffix('~DUPLICATE') if duplicated_controls and kind == 'hold' else src
+        group = pending.pop((kind, name, dst), None)
+        if group is None:
+            raise ValueError(f'unexpected or duplicate {label} path: {src} to {dst}')
+        if group not in worst or slack < worst[group][0]:
+            worst[group] = (slack, src, dst)
+    if pending:
+        _, src, dst = min(pending)
+        raise ValueError(f'missing {label} path: {src} to {dst}')
+    return worst
 
 def now_margins(text):
     """NOW_LO returns the low bits and latches the high bits on the same edge."""
@@ -243,17 +260,24 @@ def now_margins(text):
     for i in range(32):
         pending['setup', snap + f'now_f[{i}]', raw + f'avs_readdata[{i}]'] = 'lo'
         pending['setup', snap + f'now_f[{i+32}]', snap + f'now_s[{i}]'] = 'hi'
-    worst = {}
-    for kind, src, dst, slack in held_paths(text):
-        word = pending.pop((kind, src, dst), None)
-        if word is None:
-            raise ValueError(f'unexpected or duplicate NOW path: {src} to {dst}')
-        if word not in worst or slack < worst[word][0]:
-            worst[word] = (slack, src, dst)
-    if pending:
-        _, src, dst = min(pending)
-        raise ValueError(f'missing NOW path: {src} to {dst}')
-    return {word: held_margin(worst[word], worst['ack']) for word in ('lo', 'hi')}
+    worst = worst_paths(text, pending, 'NOW')
+    return {word: held_margin(worst[word], worst['ack'], 2 * 10.0) for word in ('lo', 'hi')}
+
+def divider_margin(text):
+    """DIV is written while idle. Either ENABLE or FALLING can start capture."""
+    raw = 'u_ts|u_raw|'
+    capture = raw + 'u_capture|'
+    pending = {}
+    for ch in range(16, 20):
+        for bit in range(24):
+            index = f'[{ch}][{bit}]'
+            pending['setup', raw + 'div_s' + index, capture + 'pre_f' + index] = 'data'
+        for signal in ('en', 'fall'):
+            pending['hold', raw + f'{signal}_s[{ch}]', capture + f'{signal}_m1[{ch}]'] = 'enable'
+    worst = worst_paths(text, pending, 'divider', duplicated_controls=True)
+    # Separate writes cost at least one system cycle. After the first
+    # synchronizer stage sees the enable, two counter cycles precede use.
+    return held_margin(worst['data'], worst['enable'], 10.0 + 2 * PERIOD)
 
 def crossings(design, w6):
     parts = re.split(r'^Gray corner (\S+)$', w6, flags=re.M)
@@ -277,16 +301,18 @@ def crossings(design, w6):
         check(name, slack.keys() == reports and min(slack.values()) >= 0,
               'worst slack %.3f ns, %d corners' % (min(slack.values()), len(slack))
               if slack.keys() == reports else 'missing or duplicate skew report')
-    margins = data['fifo_timing'] = {}
-    for corner in corners:
-        try:
-            margins[corner] = fifo_margin(read(os.path.join(design, 'rptw6', corner + '_fifo.tsv')))
-        except (ValueError, OSError) as e:
-            check('fifo', False, f'{corner}: {e}')
-            break
-    else:
-        margin, corner = min((v['margin_ns'], c) for c, v in margins.items())
-        check('fifo', margin > 0, f'worst margin {margin:.3f} ns at {corner}, 21 channels')
+    for name, measure, count in [('fifo', fifo_margin, 21), ('divider', divider_margin, 4)]:
+        margins = data[name + '_timing'] = {}
+        for corner in corners:
+            try:
+                path = os.path.join(design, 'rptw6', f'{corner}_{name}.tsv')
+                margins[corner] = measure(read(path))
+            except (ValueError, OSError) as e:
+                check(name, False, f'{corner}: {e}')
+                break
+        else:
+            margin, corner = min((v['margin_ns'], c) for c, v in margins.items())
+            check(name, margin > 0, f'worst margin {margin:.3f} ns at {corner}, {count} channels')
     now = data['now_timing'] = {}
     for corner in corners:
         try:
