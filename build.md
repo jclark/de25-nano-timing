@@ -86,7 +86,7 @@ The `.deb` package is created only if no check fails:
 
 | Check | Failure condition |
 |---|---|
-| `timing` | Any clock has negative setup, hold, recovery, removal or pulse-width slack |
+| `timing` | Negative slack, missing analyses for the system, controller, reference or sampler clocks, or disagreement between the five timing tables and the short summary |
 | `clocks` | An expected clock is missing, or has the wrong frequency or phase |
 | `critical-warnings` | Any Quartus report contains a critical warning |
 | `sta-warnings` | (Warning only) The timing analyser reports a warning not on the expected list |

@@ -120,6 +120,45 @@ def table(text, title):
         return None
     return [[c.strip() for c in l.strip().strip(';').split(';')] for l in m.group(2).splitlines()]
 
+def timing(summary, sta):
+    """Cross-check the short summary against each analysis panel."""
+    sysclk = 'u_baseline_top|u_shell_subsys|u_clks_and_rsts|clks_and_rsts|u_sys_pll|iopll_0_outclk0'
+    pll = 'u_baseline_top|ts_pll|altera_iopll_inst_outclk'
+    logic = {sysclk, 'ts_clk50', pll + '0', pll + str(1 + PHASES // 4)}
+    required = {'Setup': logic, 'Hold': logic, 'Recovery': {sysclk}, 'Removal': {sysclk},
+                'Minimum Pulse Width': set(CLOCKS) | {sysclk}}
+    worst, errors = {}, []
+    rows = re.findall(r"^Type  : (.+?) '([^'\n]+)'\nSlack : (-?\d+\.\d+)$", summary, re.M)
+    if any(len(re.findall('^' + label, summary, re.M)) != len(rows) for label in ('Type', 'Slack')):
+        errors.append('malformed timing summary')
+    for kind, clk, slack in rows:
+        kind = re.sub(r'^(Slow|Fast) \S+ \S+ Model ', '', kind)
+        v = worst.setdefault(clk, {})
+        if kind in required and kind in v:
+            errors.append(f'duplicate {kind} for {clk}')
+        v[kind] = min(v.get(kind, float(slack)), float(slack))
+        if float(slack) < 0:
+            errors.append(f'{clk} {kind} {slack}')
+    for kind, clocks in required.items():
+        panel = {}
+        for row in table(sta, kind + ' Summary') or []:
+            if (len(row) < 4 or not re.fullmatch(r'-?\d+\.\d+', row[1])
+                    or row[0] in panel or row[3] != '0'):
+                errors.append(f'invalid or failing {kind} row for {row[0]}')
+                continue
+            panel[row[0]] = float(row[1])
+        values = {c: v[kind] for c, v in worst.items() if kind in v}
+        for clk in sorted(clocks | panel.keys() | values.keys()):
+            if clk not in panel or panel[clk] != values.get(clk):
+                errors.append(f'missing or inconsistent {kind} for {clk}')
+    data['slack'] = worst
+    if errors:
+        check('timing', False, ', '.join(errors[:5]))
+    else:
+        setup = min((v['Setup'], c) for c, v in worst.items() if 'Setup' in v)
+        check('timing', True, 'met; worst setup %.3f ns (%s)' % setup)
+    return worst
+
 def hdmi(design, clocks):
     """Check the reports produced by the HDLCD base's io.tcl after fitting."""
     pins = {f'hdmi_tx_d[{k}]' for k in range(24)} | {'hdmi_tx_de', 'hdmi_tx_hs', 'hdmi_tx_vs'}
@@ -404,22 +443,10 @@ def main(argv):
     if not os.path.exists(rpt + 'sta.rpt'):
         sys.exit('check.py: no timing report in %s' % design)
 
-    # Timing: the summary has each clock's worst slack per analysis.
-    worst = {}
-    for kind, clk, slack in re.findall(r"Type  : (.+?) '([^']+)'\nSlack : (-?[\d.]+)",
-                                       read(rpt + 'sta.summary')):
-        kind = re.sub(r'^(Slow|Fast) \S+ \S+ Model ', '', kind)   # Max Skew is per corner
-        v = worst.setdefault(clk, {})
-        v[kind] = min(v.get(kind, float(slack)), float(slack))
-    data['slack'] = worst
-    bad = ['%s %s %.3f' % (c, k, s) for c, v in worst.items() for k, s in v.items() if s < 0]
-    setup = min(((v['Setup'], c) for c, v in worst.items() if 'Setup' in v), default=None)
-    check('timing', worst and not bad,
-          'failing: ' + ', '.join(bad) if bad else
-          'met; worst setup %.3f ns (%s)' % setup if setup else 'no timing summary')
+    sta = read(rpt + 'sta.rpt')
+    worst = timing(read(rpt + 'sta.summary'), sta)
 
     # Clocks.
-    sta = read(rpt + 'sta.rpt')
     rows = table(sta, 'Clocks') or []
     have = {r[0]: (float(r[2]), float(r[4])) for r in rows if len(r) > 4}
     bad = ['%s %s' % (c, 'missing' if c not in have else 'period %.3f rise %.3f' % have[c])
