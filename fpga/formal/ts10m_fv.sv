@@ -105,7 +105,7 @@ module ts10m_fv (
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(!c_rst_eff),
+        .clk_f(clk_f), .clk_align(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(!c_rst_eff),
         .tin(tin), .cnt_out(), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(x_done), .clk_cur(x_cur),
         .clk_fail(x_fail), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1));
@@ -193,6 +193,7 @@ module ts10m_fv (
     logic             en1_d = 1'b0, d1_off = 1'b0;   // d1_off: the divider changed meanwhile
     wire edge1 = dut.v2[1][3] && !dut.last_f[1];
     always_ff @(posedge clk_f) begin
+        D1_due: assert (dut.due_f[1] == (dut.pre_f[1] == '0));
         en1_d <= dut.en_f[1];
         if (dut.en_f[1] && !en1_d) begin n1 <= dut.div_s[1]; d1_off <= 1'b0; end
         else if (dut.div_s[1] != n1) d1_off <= 1'b1;

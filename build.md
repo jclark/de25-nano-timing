@@ -46,6 +46,7 @@ The `.deb` package is created only if no check fails:
 | `sdc` | The Design Assistant flags any clock rule (`CLK-*`) |
 | `ring` | Synthesis reports any combinational loop other than the 63 cells of the calibration oscillator, or fails to retain that loop |
 | `regions` | The sampler placement regions differ from `fpga/assignments.qsf`, or a sampler is placed outside its region |
+| `order` | (Warning only) Adjacent sampler positions coincide or reverse at a timing corner, including the boundary between periods |
 | `spread` | (Warning only) A channel's four sampling instants spread over more than 450 ps at some timing corner |
 
 `fpga/check.py` also prints per-clock setup and hold slack and Design Assistant rule counts for comparing builds.
@@ -94,7 +95,7 @@ fpga/sim/run-ts.sh
 ```
 
 This drives pulses at random times on channels that timestamp rising edges, falling edges or both, and checks each timestamp to the quarter period and which edge it is marked as, along with missed-edge counts, the FIFO, the snapshot register, the interrupt and the counter output to the hub.
-The calibration test supplies edges in known, unequal proportions in the four steps, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
+The bin calibration test supplies edges in known, unequal proportions in the four bins, checks the counts on two channels and checks that a burst cannot take an enabled channel or inject events into the FIFO.
 It tests the digital logic with simulated oscillator edges. The routed ring needs a board to measure its frequency and phase distribution.
 It then runs the periodic output as the driver does, arming each pulse after the previous one and checking the clock cycle of every rising and falling edge and, with no channel enabled, the interrupt that each pulse raises.
 Before that, it checks that both edges of 1 us pulses are timestamped.
@@ -107,7 +108,7 @@ To test the clock controller (`tsclk.sv`) together with the timestamper:
 fpga/sim/run-clk.sh
 ```
 
-This tests the clock controller through the register bus as the driver uses it: 10 MHz presence detection, successful switches, failing switches (absent reference, off-frequency reference, chattering PLL lock, and reference 0 refusing to lock), loss of an active reference, `NOW_LO` timeouts, `CLEAR`, the channel dividers and a calibration interrupted by loss of lock.
+This tests the clock controller through the register bus as the driver uses it: 10 MHz presence detection, successful switches, failing switches (absent reference, off-frequency reference, chattering PLL lock, and reference 0 refusing to lock), loss of an active reference, `NOW_LO` timeouts, `CLEAR`, the channel dividers and a bin calibration interrupted by loss of lock.
 A stand-in PLL model locks only on a 10 MHz signal with the right period and duty cycle.
 
 ### Formal verification
@@ -115,10 +116,11 @@ A stand-in PLL model locks only on a 10 MHz signal with the right period and dut
 The formal checks use SymbiYosys (`sby`) with the `slang` plugin and Bitwuzla from OSS CAD Suite:
 
 ```
-cd fpga/formal && sby -f cal.sby && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
+cd fpga/formal && sby -f counter.sby && sby -f cal.sby && sby -f tsclk.sby && sby -f ts10m.sby && sby -f pout.sby
 ```
 
-- `cal.sby` proves by induction that a calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
+- `counter.sby` proves by induction that the split counter advances by one each cycle, the hub receives the same count in timestamp units and the periodic output compares three cycles ahead.
+- `cal.sby` proves by induction that bin calibration reserves just one disabled channel, keeps both of its enables off and runs the oscillator for a bounded time even if the counter clock stops.
   It uses the full burst length with two channels and allows any response from the counter side.
   Its covers include competing writes, counting while another channel is enabled, reset and loss of lock.
 - `tsclk.sby` proves clock controller properties by unbounded k-induction: the PLL reference mux changes only while the PLL is held in reset (with the required wait before and after), `ts_done` toggles once per request, a successful switch ends on the requested reference with a settled PLL lock, a failed switch stays on the previous reference or falls back to reference 0, the PLL input always matches the mux selection (with reference 0 from the divide-by-5 counter), and a steady input is reported not present.
@@ -146,7 +148,7 @@ It fails on any error, warning or unfinished proof.
 
 - `TsSpec/Edge.lean` proves that for every input, the four samples in a period produce one timestamp per rising edge accurate to the quarter period, and are off by at most one quarter (never dropping or duplicating an edge) when the sample closest to the edge goes the wrong way; and, for one period, the same for a falling edge.
 - `TsSpec/Window.lean` proves the band of frequencies `tsclk` accepts as 10 MHz and that its edge counter cannot overflow.
-- `TsSpec/Target.lean` proves the driver's conversion of a periodic output edge time into a hardware target: the result lies on the 2.5 ns grid, is within half a grid step of the exact count, and never moves earlier for a later time.
+- `TsSpec/Target.lean` proves the driver's conversion of a periodic output edge time into a hardware target: the result lies on the 2 ns grid, is within half a grid step of the exact count, and never moves earlier for a later time.
 
 These proofs check the algorithms as written in Lean, following `src/ts.sv`, `src/tsclk.sv` and the driver.
 Nothing connects the Lean definitions to the SystemVerilog or C code mechanically.

@@ -7,7 +7,7 @@ You do not need any external hardware to run it: all signals go to the board's t
 The `timing` core provides:
 
 - 16 timestamping inputs on the two 40-pin GPIO headers.
-  An edge on any input (rising, falling or both, chosen for each input) is timestamped against a single free-running counter in units of 625 ps.
+  An edge on any input (rising, falling or both, chosen for each input) is timestamped against a single free-running counter with a nominal resolution of 500 ps. Linux PTP reports whole nanoseconds.
 - A periodic output on JP2 pin 6, for a PPS signal or any period of 1 ms or more, with configurable pulse width.
   The periodic output of the Ethernet PHC (the PTP hardware clock of the board's Ethernet port, `EMAC0`'s PHC) on JP1 pin 6 is also timestamped inside the FPGA, on an internal channel.
 - Four 10 MHz inputs on pins 1 and 3 of each header.
@@ -27,15 +27,16 @@ Selecting it does not write to the board's flash.
 
 ## Status
 
-This is a working prototype, not a release.
+This branch experiments with four-phase sampling at 500 MHz. Validate the clock and the timestamp hub on hardware before relying on measurements.
 
 | Area | Current state |
 |---|---|
-| FPGA design | Builds on de25-nano-debian v0.3.1 or later (its `main` branch) with Quartus 26.3, with timing met. It runs on the base HPS image using `de25-fpga select timing` without reflashing. |
-| Driver (`ptp_jclark_mctc`) | Tested on a board with external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, and chrony using `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Built out of tree and packaged for one kernel release at a time. |
+| FPGA design | Builds on de25-nano-debian v0.3.1 or later (its `main` branch) with Quartus 26.3. Check timing and sampler order on each fit. It runs on the base HPS image using `de25-fpga select timing` without reflashing. |
+| Driver (`ptp_jclark_mctc`) | The 400 MHz predecessor was tested on a board with external timestamps from a GNSS PPS, `PTP_SYS_OFFSET_PRECISE`, and chrony using `refclock PHC ... extpps` holding the system clock within a few hundred nanoseconds of the PPS. Built out of tree and packaged for one kernel release at a time. |
 | Remaining hardware tests | See [TODO.md](TODO.md) for the inputs, periodic output and serial ports. |
-| Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, calibration control and periodic output, and Lean 4 proofs (`fpga/lean/`). |
-| Calibration | The driver measures the unequal steps on all 21 channels once at load. You can [recalibrate an idle channel](install.md#calibrating-an-input) before a measurement. Absolute accuracy and drift during warm-up still need measurement. Fixed offsets between channels remain uncorrected (see [Accuracy and calibration](how-it-works.md#accuracy-and-calibration)). |
+| Verification | Verilator simulation testbenches (`fpga/sim/`), SymbiYosys formal proofs (`fpga/formal/`) covering the clock controller, clock-domain crossings, bin calibration control and periodic output, and Lean 4 proofs (`fpga/lean/`). |
+| Bin calibration | The driver measures bin centres on all 21 channels once at load. You can [recalibrate an idle channel](install.md#bin-calibration) before a measurement. |
+| Skew calibration | [Skew between inputs](how-it-works.md#skew) remains uncorrected. |
 | Interfaces | The register map, device tree binding and names may still change. |
 
 ## Documentation

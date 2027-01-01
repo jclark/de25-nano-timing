@@ -35,7 +35,7 @@ software as here, programs each edge's counter value as it comes.)
   per arming; it falls when the counter equals target + width. The comparisons are
   pipelined, and the counter they use runs ahead by the pipeline's depth, so the output
   register changes on the clock edge that loads the target value into the counter.
-- The output register changes only on the counter clock: the edge is on a 2.5 ns grid (the
+- The output register changes only on the counter clock: the edge is on a 2 ns grid (the
   low two bits of the target are ignored). Finer placement (a double-rate output cell) is
   left until a measurement asks for it.
 - The fall uses a copy of target + width taken when the output rises, so the driver can

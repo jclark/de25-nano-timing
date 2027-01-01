@@ -17,7 +17,7 @@ Jobs that only need doing. Work that needs designing is in [PLAN.md](PLAN.md).
   - the driver loaded with a `clock` value that names an absent reference, and a pulled one;
   - the MCTC driver probing before EMAC0's driver;
   - with Signal Tap once: the counter PLL's lock output against its reset, the lock time
-    against the 10 ms limit, the 400 MHz while relocking.
+    against the 10 ms limit, the 500 MHz while relocking.
 - **Testing the existing PPS inputs**: only channels 0 and 8 have been tried, and falling
   edges on channel 8 only.
 - **Testing the periodic output** (JP2 pin 6), on a board:

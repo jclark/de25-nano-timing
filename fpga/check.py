@@ -21,6 +21,7 @@ check failed. What is checked:
              reference comes from the fabric did not lock at every site
   regions    the samplers' placement regions in assignments.qsf are the fitter's, and (with
              --window6) every sampler is inside its region
+  order      (with --window6) warn if consecutive sample times coincide or reverse
   spread     (with --window6) the four sampling instants of each channel within SPREAD_WARN ps
 """
 import json, os, re, sys
@@ -33,7 +34,8 @@ SPREAD_WARN = 450   # ps; past compiles gave 180 to 443 at the worst corner
 CLOCKS = {
     'ts_clk50': (20.0, 0.0),
     **{'ts_ref%d' % i: (100.0, 0.0) for i in range(1, 5)},
-    **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i: (2.5, 0.625 * (i % 2)) for i in range(4)},
+    **{'u_baseline_top|ts_pll|altera_iopll_inst_outclk%d' % i: (2.0, phase)
+       for i, phase in enumerate((0.0, 0.625, 0.0, 0.5))},
 }
 # What names this design's logic (in the fitter's ignored assignments), and its constraint
 # files (the Design Assistant gives each ignored constraint's file).
@@ -95,6 +97,16 @@ def table(text, title):
     if not m:
         return None
     return [[c.strip() for c in l.strip().strip(';').split(';')] for l in m.group(2).splitlines()]
+
+def sample_gaps(report):
+    """Gaps in phase order, in ps. The four offsets repeat after 2000 ps."""
+    gaps = {}
+    for corner, rows in re.findall(r'^== (\S+)(.*?)(?=^== |\Z)', report, re.M | re.S):
+        for row in re.finditer(r'^\s*ch(\d+)\s+([+-]\d+)\s+([+-]\d+)\s+([+-]\d+)\s+spread', rows, re.M):
+            ch, *offsets = map(int, row.groups())
+            d = [0, *offsets, 0]
+            gaps.setdefault(corner, {})[ch] = [500 + b - a for a, b in zip(d, d[1:])]
+    return gaps
 
 def main(argv):
     design, window6, json_out = DESIGN, None, None
@@ -236,6 +248,18 @@ def main(argv):
               ('over %d ps: ' % SPREAD_WARN + ', '.join(over)) if over else
               'worst %d ps (ch%d), %d channels' % (spread[worst_ch], worst_ch, len(spread))
               if spread else 'no spread table in %s' % window6, warn=bool(spread))
+
+        # Include the transfer from phase 3 to phase 0 of the next cycle.
+        gaps = sample_gaps(w6)
+        data['sample_gaps_ps'] = gaps
+        complete = gaps and all(set(rows) == set(range(20)) for rows in gaps.values())
+        if complete:
+            shortest = min((gap, ch, k, corner) for corner, rows in gaps.items()
+                           for ch, values in rows.items() for k, gap in enumerate(values))
+            check('order', shortest[0] > 0,
+                  'minimum gap %.1f ps (ch%d after phase %d, %s)' % shortest, warn=True)
+        else:
+            check('order', False, 'missing sampling offsets in %s' % window6)
 
     for r in results:
         print('%-4s  %-17s  %s' % (r['status'], r['check'], r['detail']))

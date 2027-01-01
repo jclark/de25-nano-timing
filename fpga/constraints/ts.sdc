@@ -1,5 +1,5 @@
 # Timestamper (src/ts.sv) and its clock controller (src/tsclk.sv). Three clocks are unrelated:
-# the counter clock (400 MHz from the timestamper's PLL), the system clock (100 MHz) and the
+# the counter clock (500 MHz from the timestamper's PLL), the system clock (100 MHz) and the
 # controller's 50 MHz (ts_clk50). Every crossing between them is one of:
 # - a synchroniser: its first stage is cut by register name (as for the HDMI block);
 # - a value read some clocks after the toggle that announces it: cut toward the other clock
@@ -8,7 +8,7 @@
 #   (set_net_delay) so that they reach their first stages within half a system clock.
 # The inputs (header pins, and the MAC's PPS output) are asynchronous: their first registers
 # are the four-phase samplers (ts_capv), the start of each channel's synchroniser. The
-# samplers' hops into the counter clock's domain (sampler clocks to ts_clk and ts_clk90) are
+# samplers' hops into the counter clock's domain (sampler clocks to ts_clk and ts_align) are
 # between outputs of one PLL and stay timed.
 set CNT_CLK [get_clocks {*ts_pll|altera_iopll_inst_outclk0}]
 set SYS_CLK [get_clocks {*u_sys_pll|iopll_0_outclk0}]

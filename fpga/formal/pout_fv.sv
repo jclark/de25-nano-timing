@@ -87,7 +87,7 @@ module pout_fv (
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(4'hf), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(lock),
+        .clk_f(clk_f), .clk_align(clk_f), .clk_a0(clk_f), .clk_a90(clk_f), .pll_locked(lock),
         .tin(tin), .cnt_out(), .pout(pout), .irq(irq),
         .clk_sel(clk_sel), .clk_req(clk_req), .clk_done(c_done), .clk_cur(3'd0),
         .clk_fail(1'b0), .clk_lost(1'b0), .ref_ok(7'd0), .ref_valid(1'b1));

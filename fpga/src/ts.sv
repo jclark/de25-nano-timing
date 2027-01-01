@@ -2,7 +2,7 @@
 // inputs against a free-running 64-bit counter on a fast clock, and hands them to Linux through
 // a FIFO behind Avalon-MM registers on the system clock.
 //
-// Fast side (clk_f, 400 MHz from its own PLL): the counter; per channel a four-phase sampler,
+// Fast side (clk_f, 500 MHz from its own PLL): the counter; per channel a four-phase sampler,
 // edge detect and a timestamp register. A captured timestamp is held until the system
 // side has taken it (toggle handshake); an edge that arrives while its channel is still held is
 // counted as missed. The counter also goes out (cnt_out) to the SMTG hubs.
@@ -10,13 +10,13 @@
 // Four-phase capture: each input is sampled four times a period, at 0, 90, 180 and 270 degrees,
 // by four flip-flops (in ts_capv, two instances: u_cap_a for the channels not in CAP_B, u_cap_b
 // for those in it, so that the .qsf can give each group a placement region near its pins) on two
-// sampler clocks (clk_a0, clk_a90: copies of clk_f and clk_f90 from the same PLL with nothing else
-// on them), both edges of each. The samples are moved into clk_f's domain with no hop shorter
-// than 180 degrees (270 -> 90 -> 0, 180 -> 0, 90 -> 0), go through two more stages, and the
+// sampler clocks clk_a0 and clk_a90 from the same PLL, both edges of each. Move the
+// 270 degree sample via 180 and 112.5 degrees, the 180 degree sample via 112.5 degrees.
+// Only alignment uses the 112.5 degree clock. The
 // four of one period give the edge's quarter: q = number of 0 samples. An edge is a period whose
 // last (270 degree) sample is 1 after one whose last sample was 0, so a sample that resolved the
 // wrong way near the edge can move the timestamp by a quarter but never makes two edges.
-// Timestamps, NOW and cnt_out are all in quarter periods (625 ps): 4 x counter + quarter.
+// Timestamps, NOW and cnt_out are all in quarter periods (500 ps): 4 x counter + quarter.
 // A falling edge is the same with every sample inverted: a period whose last sample is 0 after
 // one whose last sample was 1, its quarter the number of 1 samples. Channel n timestamps rising
 // edges while ENABLE[n] is set and falling edges while FALLING[n] is set (both: every edge), and
@@ -75,7 +75,7 @@
 //   0x00 ID        ro  0x4D435443 ("MCTC")
 //   0x04 INFO      ro  [7:0] NCH, [15:8] log2 FIFO depth, [19:16] NREF, [20] 1: falling edges can
 //                      be timestamped (FALLING, EVT[8]); other bits 0
-//   0x08 FREQ      ro  timestamp units per second: 4 x the counter clock (1600000000), whatever
+//   0x08 FREQ      ro  timestamp units per second: 4 x the counter clock (2000000000), whatever
 //                      the reference
 //   0x0C STATUS    ro  [0] counter PLL locked, [1] counter clock switch under way, [2] the last
 //                      switch failed (the reference was not present or the PLL did not lock;
@@ -133,7 +133,7 @@
 //                      switch aborts a burst without DONE.
 //   0xD8+4k CAL_COUNT[k] ro  rising edges in step k of the last completed burst, k = 0..3
 //   other offsets read 0.
-// A timestamp is 16 to 17 quarters (10.0 to 10.6 ns) later than the edge's (rising or falling)
+// A timestamp is 16 to 17 quarters (8.0 to 8.5 ns) later than the edge's (rising or falling)
 // arrival at the samplers, on the counter's own scale (value 4k from the clock edge that loads k, as NOW and the
 // hubs see it): a constant delay, the same on every channel. (The bench's form: 20 + the number
 // of sampling instants, every quarter period from the first clock edge, before the edge.)
@@ -142,7 +142,7 @@
 module ts #(
     parameter int NCH = 17,
     parameter int FIFO_AW = 6,
-    parameter int FREQ_HZ = 1_600_000_000,   // timestamp units per second: 4 x clk_f
+    parameter int FREQ_HZ = 2_000_000_000,   // timestamp units per second: 4 x clk_f
     parameter logic [31:0] INTERNAL = 32'h0001_0000,
     parameter logic [31:0] CAP_B = 32'h0000_0000, // channels sampled by u_cap_b, the rest by u_cap_a
     parameter int NREF = 0,                  // references besides 0 (0: no clock control)
@@ -167,7 +167,7 @@ module ts #(
     output logic            avs_waitrequest,
     // Fast side
     input  logic            clk_f,            // counter clock, 0 degrees
-    input  logic            clk_f90,          // same clock, 90 degrees
+    input  logic            clk_align,        // alignment only, 112.5 degrees
     input  logic            clk_a0,           // samplers only: 0 and (falling edge) 180 degrees
     input  logic            clk_a90,          // samplers only: 90 and (falling edge) 270 degrees
     input  logic            pll_locked,
@@ -206,12 +206,18 @@ module ts #(
     logic        pen_s = 1'b0;            // EN
 
     // ---------------------------------------------------------------- fast side
+    // Predict the low word's carry one cycle early. Both words and
+    // the copy for the timestamp hubs still advance on the same edge.
     logic [63:0] cnt_f = '0;
-    always_ff @(posedge clk_f) cnt_f <= cnt_f + 64'd1;
-    // A copy of the counter for the hubs (always equal to cnt_f), so that the path into the HPS
-    // starts on registers of its own; in timestamp units (quarter periods).
     logic [61:0] cnt_hub = '0;
-    always_ff @(posedge clk_f) cnt_hub <= cnt_f[61:0] + 62'd1;
+    logic carry_f = 1'b0;
+    always_ff @(posedge clk_f) begin
+        carry_f <= cnt_f[31:0] == 32'hffff_fffe;
+        cnt_f[31:0] <= cnt_f[31:0] + 1'b1;
+        cnt_f[63:32] <= cnt_f[63:32] + 32'(carry_f);
+        cnt_hub[31:0] <= cnt_f[31:0] + 1'b1;
+        cnt_hub[61:32] <= cnt_f[61:32] + 30'(carry_f);
+    end
     assign cnt_out = {cnt_hub, 2'b00};
 
     // Calibration. Keep the switch as one cell per channel: the route AFTER the
@@ -279,21 +285,27 @@ module ts #(
                 a2[i] = qa2[gpos(i)]; a3[i] = qa3[gpos(i)];
             end
     // Into clk_f's domain, all four samples of one period arriving on the same clock.
-    logic [NCH-1:0] b3 = '0;
-    always_ff @(posedge clk_f90) b3 <= a3;                    // 270 -> 90: 180 degrees
-    logic [NCH-1:0] a0d = '0, a0dd = '0, b1 = '0, b1d = '0, b2 = '0, b2d = '0, c3 = '0;
-    always_ff @(posedge clk_f) begin
-        a0d <= a0; a0dd <= a0d;                               //   0 -> 0: 360 degrees
-        b1 <= a1;  b1d <= b1;                                 //  90 -> 0: 270 degrees
-        b2 <= a2;  b2d <= b2;                                 // 180 -> 0: 180 degrees
-        c3 <= b3;                                             //  90 -> 0: 270 degrees
+    // The last sample goes via 180 and 112.5 degrees. The 180 degree sample
+    // takes the same route from 112.5 degrees onward, one cycle earlier.
+    // Both reach v1 three periods after phase 0, as do phases 0 and 90.
+    logic [NCH-1:0] m3 = '0, b3 = '0, b2 = '0;
+    always_ff @(negedge clk_f) m3 <= a3;
+    always_ff @(posedge clk_align) begin
+        b2 <= a2;
+        b3 <= m3;
     end
-    // v1, v2: the samples of one period in time order (bit 0 = 0 degrees), two more stages.
+    logic [NCH-1:0] a0d = '0, a0dd = '0, b1 = '0, b1d = '0, b2d = '0;
+    always_ff @(posedge clk_f) begin
+        a0d <= a0; a0dd <= a0d;
+        b1 <= a1;  b1d <= b1;
+        b2d <= b2;
+    end
+    // v1, v2: the samples of one period in time order (bit 0 = 0 degrees).
     logic [3:0]     v1 [NCH], v2 [NCH];
     logic [NCH-1:0] last_f = '0;          // the 270 degree sample of the period before v2's
     always_ff @(posedge clk_f)
         for (int i = 0; i < NCH; i++) begin
-            v1[i] <= {c3[i], b2d[i], b1d[i], a0dd[i]};
+            v1[i] <= {b3[i], b2d[i], b1d[i], a0dd[i]};
             v2[i] <= v1[i];
             last_f[i] <= v2[i][3];
         end
@@ -342,6 +354,9 @@ module ts #(
     logic [63:0]    now_f = '0;
     logic           snap_ack_f = 1'b0;
     logic [DIV_W-1:0] pre_f [NCH];        // edges still to pass before the next timestamp
+    // Keep the zero test off the high fan-out timestamp enable. On a
+    // decrement the next count is zero iff the current count is one.
+    logic [NCH-1:0] due_f = '1;
     initial for (int i = 0; i < NCH; i++) pre_f[i] = '0;
 
     always_ff @(posedge clk_f) begin
@@ -355,7 +370,7 @@ module ts #(
         // inverted.
         for (int i = 0; i < NCH; i++) begin
             if (v2[i][3] != last_f[i] && (last_f[i] ? fall_f[i] : en_f[i])) begin
-                if (!PRE[i] || pre_f[i] == '0) begin
+                if (!PRE[i] || due_f[i]) begin
                     if (req_f[i] == ack_f[i]) begin
                         ts_f[i]  <= {cnt_f[61:0], quarter(last_f[i] ? ~v2[i] : v2[i])};
                         edg_f[i] <= last_f[i];
@@ -363,11 +378,18 @@ module ts #(
                     end else begin
                         miss_f[i] <= ~miss_f[i];
                     end
-                    if (PRE[i]) pre_f[i] <= div_s[i];    // held still while the channel is enabled
-                end else
+                    if (PRE[i]) begin
+                        pre_f[i] <= div_s[i];    // held still while the channel is enabled
+                        due_f[i] <= div_s[i] == '0;
+                    end
+                end else begin
                     pre_f[i] <= pre_f[i] - 1'b1;
-            end else if (!en_f[i] && !fall_f[i])
+                    due_f[i] <= pre_f[i] == 1;
+                end
+            end else if (!en_f[i] && !fall_f[i]) begin
                 pre_f[i] <= '0;
+                due_f[i] <= 1'b1;
+            end
         end
 
         // The snapshot: the acknowledgement follows the request's level, so the two can be
@@ -382,7 +404,12 @@ module ts #(
     // parts, then all of them) and the output register one, so the output changes on the clock
     // edge that loads the compared value into cnt_f.
     logic [61:0] cnt_p = 62'd3;
-    always_ff @(posedge clk_f) cnt_p <= cnt_p + 62'd1;
+    logic carry_p = 1'b0;
+    always_ff @(posedge clk_f) begin
+        carry_p <= cnt_p[31:0] == 32'hffff_fffe;
+        cnt_p[31:0] <= cnt_p[31:0] + 1'b1;
+        cnt_p[61:32] <= cnt_p[61:32] + 30'(carry_p);
+    end
     function automatic logic [7:0] eq8(input logic [61:0] a, input logic [61:0] b);
         logic [63:0] x;
         x = {2'b00, a ^ b};

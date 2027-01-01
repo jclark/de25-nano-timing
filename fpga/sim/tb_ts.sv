@@ -22,13 +22,14 @@ module tb_ts;
     // Rising edges: channels 0 to 11 (and the idle ones); falling edges: 6 to 16.
     localparam logic [31:0] EN_M = 32'h001e_0fff, FL_M = 32'h0001_ffc0;
     localparam int MW = (NCH + 3) / 4;
-    localparam int TF2 = 1250;            // half period of the fast clock: 400 MHz
+    localparam int TF2 = 1000;            // half period of the fast clock: 500 MHz
     localparam int TS2 = 5019;            // half period of the system clock: about 99.6 MHz
 
     localparam int TQ = TF2 / 2;          // a quarter period
-    logic clk_f = 0, clk_f90 = 0, clk_s = 0, rst_s_n = 0;
+    logic clk_f = 0, clk_f90 = 0, clk_align = 0, clk_s = 0, rst_s_n = 0;
     always #TF2 clk_f = ~clk_f;
     initial begin #TQ; forever #TF2 clk_f90 = ~clk_f90; end
+    initial begin #(5*TQ/4); forever #TF2 clk_align = ~clk_align; end
     always #TS2 clk_s = ~clk_s;
 
     logic [7:0]  address = 0;
@@ -62,7 +63,7 @@ module tb_ts;
         .avs_address(m_address), .avs_read(m_read), .avs_write(m_write),
         .avs_writedata(m_writedata), .avs_byteenable(m_byteenable), .avs_readdata(m_readdata),
         .avs_readdatavalid(m_readdatavalid), .avs_waitrequest(m_waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
+        .clk_f(clk_f), .clk_align(clk_align), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 `else
@@ -71,7 +72,7 @@ module tb_ts;
         .avs_address(address), .avs_read(read), .avs_write(write), .avs_writedata(writedata),
         .avs_byteenable(byteenable), .avs_readdata(readdata), .avs_readdatavalid(readdatavalid),
         .avs_waitrequest(waitrequest),
-        .clk_f(clk_f), .clk_f90(clk_f90), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
+        .clk_f(clk_f), .clk_align(clk_align), .clk_a0(clk_f), .clk_a90(clk_f90), .pll_locked(1'b1), .tin(tin), .irq(irq), .pout(pout),
         .clk_sel(), .clk_req(), .clk_done(1'b0), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 `endif
@@ -358,7 +359,7 @@ module tb_ts;
         rd(A_CTRL, d); if (d != 0) fail($sformatf("CTRL %h after reset", d));
         rd(A_ENABLE, d); if (d != 0) fail($sformatf("ENABLE %h after reset", d));
         rd(A_INTERNAL, d); if (d != 32'h0010_0000) fail($sformatf("INTERNAL %h", d));
-        rd(A_FREQ, d); if (d != 1_600_000_000) fail($sformatf("FREQ %0d", d));
+        rd(A_FREQ, d); if (d != 2_000_000_000) fail($sformatf("FREQ %0d", d));
         rd(A_STATUS, d); if (d[0] != 1 || d[15:8] != 0) fail($sformatf("STATUS %h", d));
         rd(A_CLEAR, d); if (d != 0) fail($sformatf("CLEAR reads %h", d));
         rd(A_FALLING, d); if (d != 0) fail($sformatf("FALLING %h after reset", d));
@@ -428,8 +429,26 @@ module tb_ts;
         repeat (200) begin drain(); #1_000_000; end
         // Stop the edges, let the last ones through, and read everything.
         stop_edges = 1;
-        #4_000_000;
+        #8_000_000;    // longer than the generators' longest sleep
         drain();
+        // check_event discovers a skipped edge at the next received edge.
+        // End each stream with an isolated pulse so even a missed final
+        // random edge gets checked against MISSED. Require both markers
+        // on a channel configured for both edges.
+        begin
+            int before_marker [NCH];
+            for (int i = 0; i <= 16; i++) before_marker[i] = received[i];
+            @(posedge clk_f);
+            #100;
+            for (int i = 0; i <= 16; i++) drive(i, 1);
+            #1_000_000;
+            for (int i = 0; i <= 16; i++) drive(i, 0);
+            #1_000_000;
+            drain();
+            for (int i = 0; i <= 16; i++)
+                if (received[i] - before_marker[i] != int'(EN_M[i]) + int'(FL_M[i]))
+                    fail($sformatf("ch%0d: missing final marker", i));
+        end
         read_missed(nmiss);
         for (int i = 0; i < NCH; i++) begin
             if (qsize(i) != 0) fail($sformatf("ch%0d: %0d edges never arrived", i, qsize(i)));

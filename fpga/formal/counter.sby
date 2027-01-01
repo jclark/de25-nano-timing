@@ -1,0 +1,22 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_slang --top counter_fv counter_fv.sv ts.sv
+prep -top counter_fv
+flatten
+
+[files]
+counter_fv.sv
+../src/ts.sv

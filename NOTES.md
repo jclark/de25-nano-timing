@@ -5,8 +5,11 @@ This page explains why the design is the way it is, and records hardware finding
 
 ## Four-phase capture
 
-Without interpolation, the timestamp resolution is the 400 MHz clock period, 2.5 ns.
-Sampling each input on four phases of the clock reduces this to 625 ps.
+At 500 MHz the counter period is 2 ns and the four nominal bins are 500 ps each.
+The original 400 MHz design used 625 ps bins.
+At the higher rate, a half-cycle transfer leaves only 1 ns for routing and setup.
+Moving through intermediate phases keeps the same timestamp delay. The 112.5° alignment clock gives the transfer from 180° an extra 125 ps to allow for differences in clock arrival times.
+The prescaler also records whether the next edge is due. The timestamp enable can then use a single registered bit without testing the full prescaler for zero in the same cycle.
 The main difficulty is keeping the four sampling instants equally spaced: an input reaches four flip-flops over four different routes, and each flip-flop receives its clock over its own route.
 
 To compare variants, we used the centre of each sampler's setup and hold window for a rising edge at the pin, taken from Quartus's timing model (`fpga/test-fourphase/window6.sh`):
@@ -34,7 +37,7 @@ The design uses variant D, placing each header's samplers in a reserved two-LAB 
 
 Which channels end up worst changes with each compile's routing.
 In three compiles of the same source, one, three and four channels had a spread above 250 ps, and not the same channels each time.
-That is why [calibration](how-it-works.md#accuracy-and-calibration) measures the steps on the board.
+That is why [bin calibration](how-it-works.md#bin-calibration) measures bin widths on the board.
 The calibration switch must feed all four samples through one common output. If the fitter made a separate switch for each sample, the paths of the oscillator and of the signal could have different skews.
 The oscillator loop consists of a gated inverter and 62 delay cells, long enough to aim for several sampling periods per half cycle. The system clock limits how long it runs, independently of PLL lock.
 The timing constraints cut the loop at the gate. The build checks that synthesis retained every cell and introduced no other loop.

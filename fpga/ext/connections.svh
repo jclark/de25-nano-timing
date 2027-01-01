@@ -2,7 +2,7 @@
         .ts_ref_clk                           (ts_ref),
         .ts_pll_reset_reset                   (ts_pll_rst),
         .ts_clk_clk                           (ts_clk),
-        .ts_clk90_clk                         (ts_clk90),
+        .ts_align_clk                         (ts_align),
         .ts_sclk0_clk                         (ts_sclk0),
         .ts_sclk90_clk                        (ts_sclk90),
         .ts_pll_locked_export                 (ts_pll_locked),

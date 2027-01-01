@@ -159,7 +159,7 @@ Pin 6 of each header is a periodic output, with a fake ground on pin 5 beside it
 
 - JP1 pin 6 is the Ethernet PHC's periodic output, as on the base core.
 - JP2 pin 6 is the MCTC periodic output, configured through the MCTC PTP clock (period, start time or phase, and pulse width; see [Generating a PPS output](install.md#generating-a-pps-output)).
-  It stays low until a program enables it, and its edges fall on a 2.5 ns grid.
+  It stays low until a program enables it, and its edges fall on a 2 ns grid.
 
 ### Measuring outputs against inputs
 
