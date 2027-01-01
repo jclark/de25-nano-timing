@@ -1,5 +1,6 @@
 name = "ts_spec"
 defaultTargets = ["TsSpec"]
+buildDir = "../../build/lean"
 
 [[lean_lib]]
 name = "TsSpec"

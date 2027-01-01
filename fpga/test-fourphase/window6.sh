@@ -4,9 +4,10 @@
 # few minutes) and prints window6.py's table.
 # Usage: BASE=/path/to/de25-nano-debian [DESIGN=dir] fpga/test-fourphase/window6.sh
 set -eu
+export PYTHONDONTWRITEBYTECODE=1
 here=$(cd "$(dirname "$0")" && pwd)
 : "${BASE:?set BASE to a checkout of de25-nano-debian}"
-design=${DESIGN:-$here/../work/build/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55}
+design=${DESIGN:-$here/../../build/quartus/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55}
 [ -f "$design/output_files/baseline_a55.sof" ] || { echo "window6.sh: no built design in $design" >&2; exit 1; }
 TS_PHASES=$(cd "$here" && python3 -c 'import window6; print(window6.PHASES)')
 export TS_PHASES

@@ -2,8 +2,8 @@
 # Exercise Platform Designer's complete lightweight path after IP generation.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-out=$(realpath -m "$here/../work/peripheral")
-cd "${1:-$here/../work/build/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55}"
+out=$(realpath -m "$here/../../build/sim/peripheral")
+cd "${1:-$here/../../build/quartus/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55}"
 if (( $# )); then shift; fi
 mkdir -p "$out"
 python3 "$here/peripheral.py" > "$out/tb.sv"

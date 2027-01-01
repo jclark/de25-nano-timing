@@ -13,7 +13,7 @@ from axi import axi, wiring
 from calibration import port, port_boundary, centers, centers_boundary
 
 lean = Path(__file__).resolve().parents[1]
-work = lean.parent / 'work/micro'
+work = lean.parents[1] / 'build/verify/rtl'
 work.mkdir(exist_ok=True, parents=True)
 os.chdir(lean)
 os.environ['PATH'] = str(Path.home() / '.elan/bin') + ':' + os.environ['PATH']

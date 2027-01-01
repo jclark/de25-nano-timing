@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 HERE = Path(__file__).resolve().parent
+OUT = HERE.parents[1] / 'build/formal'
 PAIR = {'prove': 'prove', 'cover': 'cover'}
 JOBS = {
     'axi': {f'{mode}{width}': mode for width in (8, 10) for mode in PAIR} | {'core': 'cover'},
@@ -46,8 +47,9 @@ def main():
     args = parser.parse_args()
     inventory(HERE)
     if not args.list:
+        OUT.mkdir(parents=True, exist_ok=True)
         for job, tasks in JOBS.items():
-            subprocess.run(['sby', '-f', job + '.sby', *tasks], cwd=HERE, check=True)
+            subprocess.run(['sby', '-f', '--prefix', OUT / job, job + '.sby', *tasks], cwd=HERE, check=True)
 
 
 if __name__ == '__main__':

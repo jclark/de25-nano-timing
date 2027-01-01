@@ -2,12 +2,12 @@
 # Where do the four-phase samplers land next to the new layout's 16 input pins (wiring.md:
 # JP1 and JP2 pins 14, 16, ..., 28)? Variant D (variants/tic4p_D.sv, two sampler clocks, both
 # edges) widened to 16 channels (place17.sv), no placement regions. Native Quartus 26.3 on
-# the build machine; builds in ../work/place17. Afterwards: locations.txt, every sampler register's and every
+# the build machine; builds in build/trials/place17. Afterwards: locations.txt, every sampler register's and every
 # input pin's location, from which the .qsf's placement regions are chosen.
 set -u
 Q=$HOME/altera/26.3/quartus/bin
 src=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-w=$src/../work/place17
+w=$src/../../build/trials/place17
 rm -rf "$w"; mkdir -p "$w"; cd "$w"
 cp "$src/place17.sv" "$src/tic4p.sdc" .
 $HOME/altera/26.3/qsys/bin/ip-deploy --family="Agilex 5" --part=A5EB013BB23BE4SCS --component-name=altera_iopll \

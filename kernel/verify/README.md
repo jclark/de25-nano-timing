@@ -9,10 +9,9 @@ kernel/verify/run.sh
 Use the [Lean and replay tools](../../build.md#comparing-implementations),
 Python 3 with PyYAML, a 64-bit Linux host with GCC, gcov with JSON output,
 AddressSanitizer, UndefinedBehaviorSanitizer and CBMC 6 (tested with 6.6).
-The runner looks for `cbmc` on PATH. It also accepts the Ubuntu `cbmc`
-and `minisat` packages unpacked with `dpkg-deb -x` into `fpga/work/tools`.
+On Ubuntu, install the `cbmc` and `minisat` packages.
 Allow about half a minute with Lean already built. Outputs, including a
-trace for the first failing assertion of each job, go in `fpga/work/driver`.
+trace for the first failing assertion of each job, go in `build/verify/driver`.
 The [kernel build](../../build.md#kernel-module) checks the actual Linux
 types, macros, format strings and module linkage for the chosen kernel.
 

@@ -490,7 +490,7 @@ The two channels share the disable handshake. The comparison checks
 The checker requires mappings for all state bits
 and ports. Unsupported expressions in a checked path stop the check.
 
-Generated files in `fpga/work/micro/` contain the actual proof
+Generated files in `build/verify/rtl/` contain the actual proof
 obligations. Lean checks that the power-up constraints agree in both
 directions and that each next register value and output agrees for
 arbitrary mapped states, inputs and clock edges within each row's

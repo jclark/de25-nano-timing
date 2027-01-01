@@ -2,8 +2,8 @@
 # Build the MCTC's kernel module as a check, and its DKMS package.
 #
 # Usage: kernel/build.sh
-# Output: kernel/out/ptp_jclark_mctc.ko
-#         kernel/out/jclark-mctc-dkms_<version>_all.deb
+# Output: build/kernel/ptp_jclark_mctc.ko
+#         build/kernel/jclark-mctc-dkms_<version>_all.deb
 #
 # The package holds the driver's source, which dkms on the board compiles for every installed
 # kernel that has its headers, and again whenever a kernel or its headers are installed. It
@@ -12,11 +12,11 @@
 #
 # Before packaging, the module is compiled against the build tree of de25-nano-debian's kernel
 # (its Task K, kernel/build.sh), work/linux-obj, with the compiler that built that kernel; the
-# module is in kernel/out, for loading by hand on a board that runs that kernel.
+# module is in build/kernel, for loading by hand on a board that runs that kernel.
 #
 # The base is found as in fpga/build.sh:
 #   BASE        the path of a checkout of de25-nano-debian; or
-#   BASE_REPO   its main branch, cloned into fpga/work/de25-nano-debian (or brought up to
+#   BASE_REPO   its main branch, cloned into build/base (or brought up to
 #               date there)
 # KDIR in the environment names another kernel build tree instead, for a kernel built
 # elsewhere.
@@ -25,11 +25,12 @@
 # Docker, for the base's kernel container.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+out=$(dirname "$here")/build/kernel
 fail() { echo "kernel/build.sh: $*" >&2; exit 1; }
 [ $# -eq 0 ] || { sed -n '2,25p' "$0"; exit 2; }
 BASE_REPO=${BASE_REPO:-https://github.com/jclark/de25-nano-debian}
 if [ -z "${BASE:-}" ]; then
-    BASE=$here/../fpga/work/de25-nano-debian
+    BASE=$(dirname "$here")/build/base
     if [ -z "${KDIR:-}" ]; then
         if [ -d "$BASE/.git" ]; then
             git -C "$BASE" fetch -q "$BASE_REPO" main && git -C "$BASE" checkout -q --detach FETCH_HEAD ||
@@ -43,15 +44,16 @@ kdir=${KDIR:-$BASE/work/linux-obj}
 kdir=$(cd "$kdir" && pwd)
 release=$(cat "$kdir/include/config/kernel.release")
 version=$(cat "$here/VERSION")
-out=$here/out
-mkdir -p "$out"
+obj=$out/obj
+rm -rf "$obj"
+mkdir -p "$obj"
 
 # The source files of the module: those tracked in kernel/driver, but not the Makefile, which
-# dkms does not use, or .gitignore.
-sources=$(git -C "$here/driver" ls-files | grep -v -x -e Makefile -e .gitignore)
+# dkms does not use.
+sources=$(git -C "$here/driver" ls-files | grep -v -x Makefile)
 [ -n "$sources" ] || fail "no source files in $here/driver"
 
-build='make -C "$here/driver" KDIR="$kdir" clean >/dev/null && make -C "$here/driver" KDIR="$kdir"'
+build='make -C "$here/driver" KDIR="$kdir" OUT="$obj"'
 # The module must be compiled by the compiler that compiled the kernel, which the kernel's
 # configuration records. Use it if it is on this machine, and the base's kernel container
 # otherwise.
@@ -70,15 +72,15 @@ container() {
     docker build -q --pull --platform linux/amd64 -t de25-nano-kernel "$(cd "$BASE/kernel" && pwd)" >/dev/null
 }
 if [ $native = yes ]; then
-    here=$here kdir=$kdir ARCH=arm64 CROSS_COMPILE=$cross sh -euc "$build"
+    here=$here kdir=$kdir obj=$obj ARCH=arm64 CROSS_COMPILE=$cross sh -euc "$build"
 else
     echo "kernel/build.sh: building in the base's kernel container (the kernel's compiler, $want, is not on this machine)"
     container
     base=$(cd "$BASE" && pwd)
-    docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e HOME=/tmp -e here="$here" -e kdir="$kdir" \
-        -v "$base":"$base" -v "$kdir":"$kdir" -v "$here":"$here" -w "$here" de25-nano-kernel sh -euc "$build"
+    docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e HOME=/tmp -e here="$here" -e kdir="$kdir" -e obj="$obj" \
+        -v "$base":"$base" -v "$kdir":"$kdir" -v "$here":"$here":ro -v "$out":"$out" -w "$here" de25-nano-kernel sh -euc "$build"
 fi
-ko=$here/driver/ptp_jclark_mctc.ko
+ko=$obj/ptp_jclark_mctc.ko
 # The module's version string, read from the file itself (modinfo may not be on this machine).
 strings "$ko" | grep -q "^vermagic=$release " || fail "the module's vermagic is not $release"
 cp "$ko" "$out/"

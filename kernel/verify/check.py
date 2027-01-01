@@ -16,7 +16,7 @@ here = Path(__file__).resolve().parent
 root = here.parents[1]
 driver = here.parent / 'driver'
 lean = root / 'fpga/lean'
-work = root / 'fpga/work/driver'
+work = root / 'build/verify/driver'
 work.mkdir(parents=True, exist_ok=True)
 os.chdir(work)
 os.environ['TMPDIR'] = str(work)
@@ -130,7 +130,7 @@ def prove(job):
         result = subprocess.run([cbmc, *flags, '-I.', '--drop-unused-functions',
                                  '--unwind', '10', '--unwinding-assertions', '--trace',
                                  '--stop-on-fail', '--function', name, here / 'proof.c'],
-                                stdout=out, stderr=subprocess.STDOUT, timeout=180, env=solver_env)
+                                stdout=out, stderr=subprocess.STDOUT, timeout=180)
     output = log.read_text()
     if variant == 'mutant':
         ok = (result.returncode == 10 and 'VERIFICATION FAILED' in output
@@ -174,13 +174,9 @@ def mutate():
 
 
 if __name__ == '__main__':
-    tools = work.parent / 'tools/usr'
-    cbmc = shutil.which('cbmc') or tools / 'bin/cbmc'
-    solver_env = os.environ.copy()
-    if cbmc == tools / 'bin/cbmc':
-        require(cbmc.is_file(), 'Install CBMC 6 and its SAT solver')
-        solver_env['LD_LIBRARY_PATH'] = str(tools / 'lib') + os.pathsep + os.environ.get('LD_LIBRARY_PATH', '')
-    run(cbmc, '--version', env=solver_env)
+    cbmc = shutil.which('cbmc')
+    require(cbmc, 'Install CBMC 6')
+    run(cbmc, '--version')
     binding()
     prepare()
     builds = [host(frac, timer) for frac in (False, True) for timer in (False, True)]

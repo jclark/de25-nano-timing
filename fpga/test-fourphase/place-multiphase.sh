@@ -7,7 +7,7 @@
 #           in a column, box 2 x 2, six 2 x 3
 #   SKEW    the bound given to set_max_skew, in ns (default: no constraint)
 #   CUT     the pins' paths are false paths, as in the real design
-# Native Quartus 26.3 on the build machine; builds in ../work/multiphase. Prints window-multiphase.py's
+# Native Quartus 26.3 on the build machine; builds in build/trials/multiphase. Prints window-multiphase.py's
 # summary of the sampling instants.
 set -euo pipefail
 if [[ $# != 3 || ! $1 =~ ^(4|6|8|10|12)$ || ! $3 =~ ^[0-9]+$ ]]; then
@@ -31,8 +31,8 @@ src=$(cd "$(dirname "$0")" && pwd)
 root=${DE25_QUARTUS:-$HOME/altera/26.3}
 export PATH="$root/quartus/bin:$root/qsys/bin:$PATH"
 tag=${CUT:+-cut}${SKEW:+-sk$SKEW}
-mkdir -p "$src/../work/multiphase"
-w=$(mktemp -d "$src/../work/multiphase/$n-$lay$tag-s$seed.XXXXXX")
+mkdir -p "$src/../../build/trials/multiphase"
+w=$(mktemp -d "$src/../../build/trials/multiphase/$n-$lay$tag-s$seed.XXXXXX")
 echo "Trial in $w"
 cd "$w"
 cp "$src"/{place-multiphase.sv,window-multiphase.tcl,tic4p.sdc,../src/ts_multiphase.sv} .

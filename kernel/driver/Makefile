@@ -1,11 +1,14 @@
-# Out-of-tree build of the TIC PTP driver. KDIR is the build tree of the kernel it is for;
-# ../build.sh sets it, and makes the package.
+# Build the MCTC driver against the kernel build tree KDIR, with the results in OUT. ../build.sh
+# sets both, and makes the package. MO, which keeps the results out of this directory, needs
+# Linux 6.13 or later. DKMS does not use this file.
 KDIR ?= /lib/modules/$(shell uname -r)/build
+OUT ?= $(abspath $(CURDIR)/../../build/kernel/obj)
 
 all:
-	$(MAKE) -C $(KDIR) M=$(CURDIR) W=1 modules
+	mkdir -p $(OUT)
+	$(MAKE) -C $(KDIR) M=$(CURDIR) MO=$(OUT) W=1 modules
 
 clean:
-	$(MAKE) -C $(KDIR) M=$(CURDIR) clean
+	rm -rf $(OUT)
 
 .PHONY: all clean

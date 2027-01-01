@@ -1,11 +1,11 @@
 #!/bin/bash
 # Can one LAB hold a channel's four samplers (both edges of two clocks)? place17.sh with
 # channels 0 (JP1 pin 14) and 9 (JP2 pin 16) each in a reserved one-LAB region. Builds in
-# ../work/onelab; afterwards locations.txt (or the fitter's error in compile.log).
+# build/trials/onelab; afterwards locations.txt (or the fitter's error in compile.log).
 set -u
 Q=$HOME/altera/26.3/quartus/bin
 src=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-w=$src/../work/onelab
+w=$src/../../build/trials/onelab
 rm -rf "$w"; mkdir -p "$w"; cd "$w"
 cp "$src/place17.sv" "$src/tic4p.sdc" .
 $HOME/altera/26.3/qsys/bin/ip-deploy --family="Agilex 5" --part=A5EB013BB23BE4SCS --component-name=altera_iopll \

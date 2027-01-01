@@ -3,7 +3,7 @@
 compile, before packaging; a FAIL stops the build.
 
 Usage: fpga/check.py [--window6 FILE] [--json FILE] [DESIGN]
-  DESIGN     the built design (default: fpga/work/build/.../baseline-a55)
+  DESIGN     the built design (default: build/quartus/.../baseline-a55)
   --window6  the output of test-fourphase/window6.sh for this compile: adds the sampling
              spread per channel and where the samplers were placed
   --json     also write the results there
@@ -38,7 +38,7 @@ check failed. What is checked:
 import json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DESIGN = os.path.join(HERE, 'work/build/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55')
+DESIGN = os.path.join(HERE, '../build/quartus/agilex5-ed-hps-baseline/terasic-de25-nano-devkit/baseline-a55')
 sys.path.insert(0, os.path.join(HERE, 'test-fourphase'))
 from window6 import PHASES, PERIOD
 

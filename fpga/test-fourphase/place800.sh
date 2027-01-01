@@ -2,7 +2,7 @@
 # Do sampler clocks at 800 MHz close timing (plan/archive/external-timestamps.md)? place800.sv: place17.sv
 # with the samplers on two 800 MHz clocks, both edges, on the 16 header input pins, each
 # header's samplers in the design's placement region (assignments.qsf; REGIONS=0: none).
-# Native Quartus 26.3 on the build machine; builds in ../work/place800-V[-sSEED][-noreg].
+# Native Quartus 26.3 on the build machine; builds in build/trials/place800-V[-sSEED][-noreg].
 # Usage: [SEED=n] [REGIONS=0] place800.sh [a|b]   a: shortest hop 625 ps; b: 937.5 ps (HOP3, default)
 # Afterwards: the timing analyser's summaries (setup, hold, minimum pulse width) of the PLL's
 # clocks; their setup figures for the sampler clocks are of the paths from the pins, which are
@@ -12,7 +12,7 @@ set -u
 v=${1:-b}
 Q=$HOME/altera/26.3/quartus/bin
 src=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-w=$src/../work/place800-$v${SEED:+-s$SEED}
+w=$src/../../build/trials/place800-$v${SEED:+-s$SEED}
 [ "${REGIONS:-1}" = 0 ] && w=$w-noreg
 rm -rf "$w"; mkdir -p "$w"; cd "$w"
 cp "$src/place800.sv" "$src/tic4p.sdc" "$src/window800.tcl" .

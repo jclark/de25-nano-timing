@@ -4,6 +4,17 @@ This repository builds two Debian packages: the FPGA core image and the Linux ke
 Both are built against [de25-nano-debian](https://github.com/jclark/de25-nano-debian), which must be built first.
 This repository has no standalone FPGA build of its own.
 
+Everything that the builds and checks write goes in `build/`, which Git ignores.
+You can delete it, or any directory in it, at any time.
+
+| Directory | Contents |
+|---|---|
+| `build/fpga`, `build/kernel` | The packages and the files that go with them |
+| `build/quartus` | The Quartus build tree, several hundred megabytes |
+| `build/base` | A clone of de25-nano-debian, if you do not supply one |
+| `build/sim`, `build/formal`, `build/lean`, `build/verify` | Simulations, SymbiYosys runs, compiled proofs, and comparisons of the RTL and driver with the Lean model |
+| `build/trials` | Placement trials from `fpga/test-fourphase` |
+
 ## Core image
 
 ```mermaid
@@ -73,7 +84,7 @@ Point `BASE` at your de25-nano-debian checkout and run `fpga/build.sh`:
 BASE=/path/to/de25-nano-debian fpga/build.sh
 ```
 
-If `BASE` is not set, the script clones or updates de25-nano-debian's `main` branch under `fpga/work/`.
+If `BASE` is not set, the script clones or updates de25-nano-debian's `main` branch in `build/base`.
 You will still need to build U-Boot in that clone before the core build can finish.
 
 The compile takes about 25 minutes.
@@ -117,7 +128,7 @@ of every expected synchronizer and the margins and limiting paths for
 the held data crossings at every corner. See the
 [clock crossing assumptions](fpga/lean/microarchitecture.md#clock-crossings).
 
-Results go in `fpga/out/`:
+Results go in `build/fpga/`:
 
 | File | Description |
 |---|---|
@@ -132,8 +143,8 @@ Results go in `fpga/out/`:
 of the script describes the fields. To produce the file for an existing build, run `window6.sh`
 and then the script, from the checkout that the image was built from.
 
-The build tree is `fpga/work/build`.
-After modifying a source file, delete `fpga/work/build` and build again; the base build script refuses to reuse a build tree prepared from different sources.
+The build tree is `build/quartus`.
+After modifying a source file, delete `build/quartus` and build again; the base build script refuses to reuse a build tree prepared from different sources.
 
 The package version is in `fpga/VERSION`.
 Bump it whenever a changed core image leaves the build machine.
@@ -461,7 +472,7 @@ You need nothing beyond what de25-nano-debian's kernel build needed.
 BASE=/path/to/de25-nano-debian kernel/build.sh
 ```
 
-The build takes a few seconds and puts its outputs in `kernel/out/`:
+The build takes a few seconds and puts its outputs in `build/kernel/`:
 
 | File | Description |
 |---|---|

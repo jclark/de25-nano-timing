@@ -2,7 +2,7 @@
 # Check the actual driver reads against Lean with an RTL FIFO.
 set -eu
 cd "$(dirname "$0")"
-out=$PWD/../work/replay
+out=$PWD/../../build/verify/replay
 mkdir -p "$out"
 ../lean/check.sh
 (cd ../lean && PATH="$HOME/.elan/bin:$PATH" lake env lean --run Layout.lean) > "$out/layout"
