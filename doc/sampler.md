@@ -6,7 +6,7 @@ owns the input registers, phase alignment and decoder. The two are
 connected in [the board wiring](../board/de25-nano/ext/logic.svh). Neither instantiates
 the other. A sampler may have its own clocks and placement parameters.
 
-The board wiring also connects a separate [Agilex 5 ring oscillator](../fpga/src/agilex5/ts_ring_agilex5.sv)
+The board wiring also connects a separate [Agilex 5 ring oscillator](../fpga/src/altera/ts_ring_agilex5.sv)
 to the core. The core asserts `cal_run` on the system clock to enable the
 source and switches the selected channel to `cal_in`, its asynchronous
 output. The sampler sees both real and calibration edges on the same

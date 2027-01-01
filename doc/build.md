@@ -158,7 +158,7 @@ Bump it whenever a changed core image leaves the build machine.
 | `fpga/src/ts.sv` | Public registers, calibration commands and event fraction |
 | `fpga/src/ts_raw.sv` | Raw FIFO and register engine, counter and calibration input switch |
 | `fpga/src/ts_centers.sv`, `ts_cal_control.sv`, `ts_divide.sv`, `ts_banks.sv` | Shared calculation, validation, lookup and atomic publication |
-| `fpga/src/agilex5/ts_ring_agilex5.sv` | Agilex 5 ring oscillator for bin and skew calibration |
+| `fpga/src/altera/ts_ring_agilex5.sv` | Agilex 5 ring oscillator for bin and skew calibration |
 | `fpga/src/ts_skew.sv`, `fpga/src/ts_skew_div.sv` | Source selection, ring enable and divided output |
 | `fpga/src/ts_multiphase.sv` | Multiphase sampling, channel grouping, sample alignment and latency-corrected tick and bin |
 | `fpga/src/ts_capture.sv`, `ts_fifo.sv` | Held transfers, missed counts and queue |
@@ -374,7 +374,7 @@ lists the configurations and assumptions for each module.
 `fpga/lean/check-rtl.sh --list` checks the Lean proofs and lists the
 comparison jobs without running them. Even a named comparison checks
 the full job inventory against the SystemVerilog files directly under
-`fpga/src/`. The device-specific oscillator in `src/agilex5/` is a
+`fpga/src/`. The device-specific oscillator in `src/altera/` is a
 black box in the wiring check.
 
 ### Comparing implementations

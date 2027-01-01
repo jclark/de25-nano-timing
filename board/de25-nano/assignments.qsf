@@ -168,7 +168,7 @@ set_instance_assignment -name RESERVE_PLACE_REGION ON -to "u_sampler|g_b.u_cap_b
 set_instance_assignment -name CORE_ONLY_PLACE_REGION OFF -to "u_sampler|g_b.u_cap_b"
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_skew.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_skew_div.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/agilex5/ts_ring_agilex5.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/altera/ts_ring_agilex5.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_multiphase.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_capture.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/ts_fifo.sv
