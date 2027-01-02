@@ -282,6 +282,8 @@ Use `fpga/formal/check.py --list` to check the inventory alone.
 - `serial.sby` proves the four-bin and fourteen-bin serial decoder by induction.
   It checks adjacent valid words, ambiguity, bin, polarity and the original tick.
   Run `fpga/sim/run-serial.sh` to compare every window with Lean and Verilator.
+  The [Tang Mega sampler checks](../board/tang-mega/README.md#verification)
+  exercise PLL startup and lane alignment with the Gowin models.
 - `event.sby` runs induction and cover tasks for each bin width from 1 to 16 bits.
   It checks selection, held data and misses for one undivided channel with arbitrary events and acknowledgements.
   It separately proves the production FIFO against a shift queue with two channels and depth two.

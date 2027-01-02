@@ -44,6 +44,8 @@ names are also the command-line arguments.
 | [Axi](TsSpec/Micro/Axi.lean) | `ts_axi_lite_regs`, 8-bit byte address, 32-bit data, arbitrary strobes | AW and W pairing, arbitration, stalled requests, response order, payload and reset. |
 | [Sampler](TsSpec/Micro/Sampler.lean), `SamplerReduced` | `ts_multiphase`, one channel in group A with twelve or four phases respectively | Eight arbitrary periods of resolved samples give the expected edge, polarity, bin and tick for the second period, including borrow at wrap. |
 | [Msi](TsSpec/Micro/Msi.lean) | `ts_msi`, one message in flight | Sending consumes an arm. Writes take priority over IRQ. A mask or rearm survives an arbitrary wait for acknowledgement. |
+| [SerialStart](TsSpec/Micro/SerialStart.lean) | `ts_serial_start` | Loss of lock clears both enables even with a stopped clock. Reset release and clock start follow four and eight good system edges respectively. |
+| [IdesAlign](TsSpec/Micro/IdesAlign.lean) | `ts_ides_align` | Reassemble a tick from two IDES14 words, subtract two counts modulo 2⁶⁴ and mask old hits through reset. |
 | [Serial](TsSpec/Micro/Serdes.lean) | `ts_serdes_decode`, four and fourteen bins | One transition determines the tick, direction and bin. Multiple transitions are ambiguous. A gap breaks the pair of words. |
 | [Capture](TsSpec/Micro/Capture.lean) | `ts_capture`, one channel with a 24-bit divider, four bins | Selection, held payload, miss on a busy slot, Gray difference modulo 16, disable acknowledgement and divider reset. |
 | [Ring](TsSpec/Micro/Ring.lean) | `ts_fifo`, two channels, two slots, four bins | After reset the pointer difference stays in range. `refinement` proves the full state update agrees with the list model for valid occupancy and mutually exclusive CLEAR and EVT. |
@@ -71,6 +73,9 @@ level can then trigger another message on the next edge.
 The `Serial` job compares all sample windows with Lean using Verilator.
 The [induction check](../formal/serial_fv.sv) checks the pipeline on
 arbitrary sequences of samples, validity flags and tick values.
+The [Tang Mega simulation](../../board/tang-mega/README.md#verification)
+checks the assumed word order, phase and latency using vendor primitives.
+It runs separately so the shared checks need no device library.
 
 The disable and cancellation bounds use four fast edges per system
 period and fixed inputs. The last fast edge coincides with or follows

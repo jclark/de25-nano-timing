@@ -24,6 +24,18 @@ jobs['Msi'] = dict(
     inputs={k: 'i.' + k for k in ('reset', 'wr', 'arm', 'irq', 'ack')},
     registers={k: 's.' + k for k in ('armed', 'busy', 'req')},
     outputs={k: 's.' + k for k in ('armed', 'busy', 'req')}, unfold='step, send')
+jobs['SerialStart'] = dict(
+    top='ts_serial_start', clocks={'clk': 'e.sys'},
+    inputs=dict(raw_lock='i.rawLock'), registers=dict(settle='s.settle'),
+    outputs=dict(locked='qualified s', run='gate s'), unfold='step, qualified, gate')
+jobs['IdesAlign'] = dict(
+    top='ts_ides_align', clocks={'clk_f': 'e.fast'},
+    inputs=dict(locked='i.locked', q='i.q', cnt_f='i.cnt',
+                decoded_hit='i.hit', decoded_ambiguous='i.ambiguous'),
+    registers=dict(filled='s.filled', tail_bits='s.tailBits'),
+    outputs=dict(valid='valid s', hit='hit s i', ambiguous='ambiguous s i',
+                 samples='(align s i).bits', tag='(align s i).tick'),
+    unfold='step, align, valid, hit, ambiguous')
 jobs['Serial'] = dict(top='ts_serdes_decode')
 jobs['Skew'] = dict(
     top='ts_skew', clocks={'clk_s': 'e.sys'},
@@ -258,6 +270,7 @@ def inventory():
     required = {
         'ts': {'Port', 'SkewPort', 'Public'}, 'ts_raw': {'Fabric', 'Integrated'},
         'ts_msi': {'Msi'},
+        'ts_serial_start': {'SerialStart'}, 'ts_ides_align': {'IdesAlign'},
         'ts_serdes_decode': {'Serial'},
         'ts_multiphase': {'Sampler', 'SamplerReduced'}, 'tsclk': {'Reference'},
         'ts_axi_lite_regs': {'Axi'}, 'ts_centers': {'Centers'}, 'ts_banks': {'Banks'},
