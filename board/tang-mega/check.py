@@ -15,12 +15,12 @@ def require(ok, message):
         raise SystemExit(message)
 
 
-def check(project):
+def check(project, osides=False):
     image_id = (project / 'build-id').read_text().strip()
     require(re.fullmatch('[0-9a-f]{32}', image_id), 'bad image ID')
     with tempfile.TemporaryDirectory(dir=project.parent) as temp:
         fresh = Path(temp) / 'project'
-        prepare(fresh, image_id)
+        prepare(fresh, image_id, osides)
         for src in [fresh / 'build.tcl', fresh / 'pcie_dma_demo.gprj',
                     *(fresh / 'src').rglob('*')]:
             if src.is_file():
@@ -42,16 +42,21 @@ def check(project):
     ports = report.split('7. Pinout by Port Name')[-1].split('8. All Package Pins')[0]
     expected = dict(sys_clk_p='V22', pcie_rstn='W11', rst_n='AB13', pout='C18', skew_pad='A15')
     expected.update({"osc[0]": "E19", "osc[1]": "B20"})
-    expected.update({f'pps[{i}]': pin for i, pin in enumerate(pins)})
+    inputs = 'P19 P16 Y21 AA20 T18 AA19 AB20 C19'.split() if osides else pins
+    if osides:
+        expected['pmod_out'] = 'R18'
+    expected.update({f'pps[{i}]': pin for i, pin in enumerate(inputs)})
     for line in ports.splitlines():
         if '|' not in line or 'Port Name' in line:
             continue
-        name, _, pad, fixed, direction, _, _, standard, drive, pull, *_ = map(str.strip, line.split('|'))
-        if name.startswith('osc['):
+        fields = [field.strip() for field in line.split('|')]
+        name, _, pad, fixed, direction, _, _, standard, drive, pull = fields[:10]
+        require(fields[16] == '3.3', 'wrong bank voltage ' + name)
+        if name.startswith('osc[') or (osides and name.startswith('pps[')):
             require(pull == 'DOWN', 'undriven oscillator input ' + name)
-        require(drive == ('8' if name in ('pout', 'skew_pad') else 'OFF'), line)
+        require(drive == ('8' if name in ('pout', 'skew_pad', 'pmod_out') else 'OFF'), line)
         require(expected.pop(name, None) == pad.split('/')[0] and fixed == 'Y' and
-                direction == dict(pout='out', skew_pad='io').get(name, 'in') and standard == 'LVCMOS33',
+                direction == dict(pout='out', skew_pad='io', pmod_out='out').get(name, 'in') and standard == 'LVCMOS33',
                 'unexpected pin ' + line)
     require(not expected, f'missing pins {expected}')
     tr = (pnr / 'pcie_dma_demo.tr').read_text()
@@ -59,10 +64,18 @@ def check(project):
     require(re.search(r'TC_FALSE_PATH +Actived .*u_serdes_reinit/div_3_s0.*u_serdes_reinit/s_0_s0', tr),
             'missing reference monitor constraint')
     require(not re.search(r'^ +TC_\w+ +(?! *Actived)\w+', tr, re.M), 'inactive constraint')
-    for clk, rate in [('div_clk',100), ('f0',100), ('fast',700), ('serdes_refclk',100)]:
+    for clk, rate in [('div_clk',100), ('f0',100), ('serdes_refclk',100)]:
         require(re.search(rf' +{clk} +(?:Generated|Base) +[.0-9]+ +{rate}\.000MHz', tr), clk)
-    require(re.search(r'--IDES14 +\| 11\b', report) and re.search(r'fast +\| HCLK', report),
-                'missing input cells or HCLK')
+    if osides:
+        for i in range(4):
+            require(re.search(rf' phase{i} +Generated +2\.500 +400\.000MHz +{i*.625:.3f} +.*clocks/pll/CLKOUT{i}', tr),
+                    f'phase {i}')
+        require(re.search(r'--OSIDES64 +\| 4\b', report) and re.search(r'--IDES8 +\| 7\b', report),
+                'wrong sampler count')
+    else:
+        require(re.search(r' +fast +Generated +[.0-9]+ +700\.000MHz', tr), 'fast')
+        require(re.search(r'--IDES14 +\| 11\b', report) and re.search(r'fast +\| HCLK', report),
+                    'missing input cells or HCLK')
     for analysis in ('Setup Paths','Hold Paths','Recovery Paths','Removal Paths','Minimum Pulse Width'):
         table = tr.split(analysis + ' Table\n')[-1].split('\n\n')[0]
         slacks = re.findall(r'^ +\d+ +(-?\d+\.\d+) +', table, re.M)
@@ -72,12 +85,14 @@ def check(project):
         require(worst >= 0, 'negative slack')
     for kind in ('Setup','Hold'):
         require(f'<Numbers of {kind} Violated Endpoints>:0\n' in tr, kind)
-    check_routes(project, tr)
+    check_routes(project, tr, osides)
     digest = hashlib.sha256(image.read_bytes()).hexdigest()
     manifest = dict(image_id=image_id, sha256=digest, part='GW5AST-138C',
                     board='neo-dock-31005', pci_id='22c2:4d43', mctc=3, frequency=100000000,
-                    bins=14, inputs=pins + ['E19', 'B20'], perout='C18', skew='A15',
+                    bins=64 if osides else 14, inputs=inputs + ['E19', 'B20'], perout='C18', skew='A15',
                     internal=1, divmask=0x300, nref=0, automatic=False)
+    if osides:
+        manifest.update(perout_copy='R18', samples_per_tick=[64]*4 + [8]*7)
     record = project / 'manifest.json'
     if record.exists():
         require(json.loads(record.read_text()) == manifest, 'original manifest mismatch')
@@ -88,4 +103,6 @@ def check(project):
 
 
 if __name__ == '__main__':
-    check(Path(sys.argv[1]))
+    if sys.argv[2:] not in ([], ['--osides']):
+        sys.exit("usage: check.py PROJECT [--osides]")
+    check(Path(sys.argv[1]), bool(sys.argv[2:]))

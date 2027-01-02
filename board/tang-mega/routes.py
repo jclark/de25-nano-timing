@@ -2,7 +2,7 @@
 import re
 
 
-def check_routes(project, report):
+def check_routes(project, report, osides=False):
     lanes = 11
     vg = (project / 'impl/gwsynthesis/pcie_dma_demo.vg').read_text()
     sdf = (project / 'impl/pnr/pcie_dma_demo.sdf').read_text().replace('\\', '')
@@ -12,10 +12,18 @@ def check_routes(project, report):
         raise ValueError('sampling PLL loop filter')
     params = dict(re.findall(r'defparam pll\.(\w+)="?([0-9]+)"?;', vg))
     for key, n in dict(IDIV_SEL=1, FBDIV_SEL=1, FCLKIN=50,
-                       MDIV_SEL=14,
-                       ODIV0_SEL=1).items():
+                       MDIV_SEL=16 if osides else 14,
+                       ODIV0_SEL=2 if osides else 1).items():
         if int(params[key]) != n:
             raise ValueError(key)
+    if osides:
+        for i, code in enumerate((0, 12, 25, 37)):
+            if vg.count(f'defparam cell_in.C_STATIC_DLY_{i}={code};') != 4:
+                raise ValueError('OSIDES tap')
+            if int(params[f'ODIV{i}_SEL']) != 2 or any(
+                int(params.get(f'CLKOUT{i}_PE_{part}', 0)) != value
+                for part, value in [('COARSE', i // 2), ('FINE', 4 * (i % 2))]):
+                raise ValueError('PLL quadrature')
     nets = {dst: (src, delay) for src, dst, delay in re.findall(
         r'\(INTERCONNECT (\S+) (\S+) \(([^)]+)\)', sdf)}
     cells = dict(re.findall(r'\(INSTANCE (\S+)\)\n(.*?)\n  \)', sdf, re.S))
@@ -92,6 +100,10 @@ def check_routes(project, report):
             worst = max(worst, wire(name+'/CLK', a) + arc(name, 'CLK Q') + delay)
         return worst
 
+    def sampler(i):
+        group = ('fine.' if i < 4 else 'standard.') if osides else ''
+        return f'ch[{i}].{group}sampler/'
+
     def startup():
         def inverse(dst, src):
             inv = nets[dst][0].removesuffix('/O')
@@ -111,10 +123,11 @@ def check_routes(project, report):
         status = 'clocks/start/settle_3_s0'
         lock = status+'/Q'
         wire(core+'lock_m_0_s0/D', lock)
-        wire('clocks/pll/ENCLK0', source)
+        for j in range(4 if osides else 1):
+            wire(f'clocks/pll/ENCLK{j}', source)
         last = wire('clocks/divider/RESETN', lock)
         for i in range(lanes):
-            lane = f'ch[{i}].sampler/cell_in'
+            lane = sampler(i) + 'cell_in'
             last = max(last, inverse(lane+'/RESET', lock))
         # Charge all launch insertion and tCQ against the four periods
         # between release and enable. Take no credit for enable delay.
@@ -127,8 +140,17 @@ def check_routes(project, report):
         wire('clocks/pll/CLKIN', 'sys_clk_p_ibuf/O')
         startup()
         for bit in range(64):
-            wire(core + f'cnt_f_{bit}_s0/CLK', count)
-        payload = held(r"u_capture/(ts_f\[\d+\]_\d+|edg_f_\d+)", lanes*69)
+            node = core + f'cnt_f_{bit}_s0'
+            if osides and bit == 0 and node+'/CLK' not in nets:
+                # (count - 3)[0] and (count + 1)[0] toggle together.
+                # Synthesis can share the low bit with a fine lane tag.
+                dst = core + 'u_snapshot/now_f_0_s0/D'
+                node = nets[dst][0].removesuffix('/Q')
+                if node not in {sampler(i)+'align/tag_0_s0' for i in range(4)}:
+                    raise ValueError('counter bit zero')
+                wire(dst,node+'/Q')
+            wire(node+'/CLK', count)
+        payload = held(r"u_capture/(ts_f\[\d+\]_\d+|edg_f_\d+)", lanes*71 - 7*3 if osides else lanes*69)
         snapshot = held(r"u_snapshot/now_f_\d+", 64)
         idle = held(r"u_capture/disabled_f_\d+", lanes)
         divider = held(r"div_s\[[89]\]_\d+", 48, True)
@@ -146,9 +168,18 @@ def check_routes(project, report):
             arrivals = [crossing(cap+f'miss_m1[{ch}]_{bit}_s0', cap+f'gray_f[{ch}]_{bit}')
                         for bit in range(4)]
             skew = max(skew, max(arrivals)-min(arrivals))
-            cell = f'ch[{ch}].sampler/cell_in/'
-            wire('clocks/divider/HCLKIN', fast)
-            wire(cell+'FCLK', fast)
+            cell = sampler(ch) + 'cell_in/'
+            route = wire('clocks/divider/HCLKIN', fast)
+            if osides and ch < 4:
+                if route != (3,4,5)[corner]:
+                    raise ValueError('non-local divider')
+                for j, phase in enumerate(('P','QP','N','QN')):
+                    if wire(cell+'FCLK'+phase, pll+str(j)) != route:
+                        raise ValueError('unmatched fine clock')
+                for j in range(64):
+                    wire(sampler(ch)+f'align/b_{j}_s0/D', cell+f'Q{j}')
+            else:
+                wire(cell+'FCLK', fast)
             wire(cell+'PCLK', count)
             wire(cell+'D', f'pps_{ch}_ibuf/O' if ch < 8 else
                  f'osc_{ch-8}_ibuf/O' if ch < lanes-1 else 'skew_io/O')
@@ -169,9 +200,11 @@ def check_routes(project, report):
         crossing(output+'plv_m1_s0', output+'plv_f')
         if not nets['pout_obuf/I'][0].startswith(output+'pout_r_'):
             raise ValueError('merged output')
+        if osides:
+            wire('pmod_out_obuf/I', nets['pout_obuf/I'][0])
         notice = abs(crossing(output+'pfr_m1_s0', output+'pfire_f') -
                      crossing(output+'pack_m1_s0', output+'parm_f'))
         print('corner', corner, 'ps, Gray skew', skew, 'PEROUT skew', notice,
-              lanes, 'IDES14 routes')
+              lanes, 'OSIDES64/IDES8 routes' if osides else 'IDES14 routes')
         if skew >= 10000 or notice >= 5000:
             raise ValueError('routed sampling or CDC margin')

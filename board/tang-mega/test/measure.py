@@ -54,14 +54,19 @@ def summarize(streams, rates, seconds):
 
 
 class Loopback:
-    """J13 pin 40 to pin 16, one pulse per second, on an idle PHC."""
+    """Generate a pulse train and check every rising edge against its target."""
+
+    def __init__(self, channel=9, rate=1):
+        self.channel = channel
+        self.rate = rate
+        self.period = 10**9 // rate
 
     def start(self, fd):
         self.fd = fd
         self.clock = (~fd << 3) | 3
         self.target = time.clock_gettime_ns(self.clock) + 200000000
         request = struct.pack("=qIIqIIIIqII", *divmod(self.target, 10**9), 0,
-                              1, 0, 0, 0, 2, 0, 100000000, 0)
+                              *divmod(self.period, 10**9), 0, 0, 2, 0, self.period//10, 0)
         fcntl.ioctl(fd, 0x40383d0c, request)  # PTP_PEROUT_REQUEST2
 
     def stop(self):
@@ -70,10 +75,10 @@ class Loopback:
     def check(self, edges, count):
         if len(edges) != count:
             raise ValueError(f"expected {count} pulses, got {len(edges)}")
-        errors = [(t-self.target*Q-i*SECOND)/Q for i, t in enumerate(edges)]
+        errors = [(t-(self.target+i*self.period)*Q)/Q for i, t in enumerate(edges)]
         if max(map(abs, errors)) > 30:
             raise ValueError("loopback outside 30 ns of target")
-        return dict(min_ns=min(errors), max_ns=max(errors))
+        return dict(min_ns=min(errors), max_ns=max(errors), stddev_ns=statistics.pstdev(errors))
 
 
 def capture(dev, rates, seconds, fractional, loop=None):
@@ -139,7 +144,8 @@ def capture(dev, rates, seconds, fractional, loop=None):
                 pulse.callback(loop.stop)
                 next_edge = loop.target + seconds*10**9
                 deadline = time.monotonic() + seconds*1.01 + 2
-                while (left := next_edge-600000000-time.clock_gettime_ns(loop.clock)) > 0:
+                stop = next_edge - loop.period*3//5
+                while (left := stop-time.clock_gettime_ns(loop.clock)) > 0:
                     if time.monotonic() > deadline:
                         raise ValueError("PHC timeout")
                     collect(time.monotonic()+min(1, left/1e9))
@@ -158,6 +164,8 @@ def main():
     second.add_argument("--b", type=int, choices=(1, 1000))
     second.add_argument("--loopback", action="store_true",
                         help="drive J13 pin 40 and bypass division on pin 16 for a jumper")
+    second.add_argument("--pmod-hz", type=int, choices=(1, 10, 100, 1000),
+                        help="OSIDES image only, J9 pin 5 to pin 7")
     parser.add_argument("--seconds", type=int, default=10)
     parser.add_argument("--fractional", action="store_true")
     parser.add_argument("--save", type=Path)
@@ -173,9 +181,15 @@ def main():
     if args.b:
         rates[9] = args.b
     loop = Loopback() if args.loopback else None
+    if args.pmod_hz:
+        if args.pps == 1:
+            parser.error("J9 loopback already uses channel 1")
+        loop = Loopback(1, args.pmod_hz)
     if loop:
-        rates[9] = 1
+        rates[loop.channel] = loop.rate
     dev = Path("/sys/bus/pci/devices")/args.bdf
+    if args.pmod_hz and len((dev/"channel1/bin_centers").read_text().split()) != 64:
+        parser.error("expected the OSIDES image")
     streams = capture(dev, rates, args.seconds, args.fractional, loop)
     if args.save:
         with args.save.open("x") as out:
@@ -185,7 +199,8 @@ def main():
             json.dump(data, out)
     result = summarize(streams, rates, args.seconds)
     if loop:
-        result[9]["loopback_error"] = loop.check(streams[9], args.seconds)
+        result[loop.channel]["loopback_error"] = loop.check(
+            streams[loop.channel], args.seconds*loop.rate)
     if args.pps is not None:
         print("PHC ppm against PPS", (result[args.pps]["period_ns"] - 1e9)/1000)
     print(json.dumps(result, indent=2))

@@ -1,5 +1,9 @@
 # Tang Mega 138K NEO Dock
 
+For the experimental [OSIDES64 image](osides/README.md), use its
+separate wiring table. **J9 pin 5 becomes a PEROUT output** and the
+input numbers change. This page describes the regular image.
+
 The 138C uses its onboard 50 MHz oscillator for continuous 700 MHz
 DDR sampling and a common 100 MHz counter. Eight J9 inputs and two
 prescaled J13 inputs share a 64-entry FIFO. A dedicated calibration

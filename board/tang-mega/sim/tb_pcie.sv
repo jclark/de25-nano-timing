@@ -1,7 +1,6 @@
 `timescale 1ns/1ps
-module tb_pcie #(parameter integer N=17);
+module tb_pcie #(parameter integer N=17, BINS=14);
     bit clk, stopped, fast;
-    localparam BINS=14;
     localparam bit SKEW = N != 8, AUTO = N == 17;
     localparam EDGES = N < 16 ? 12 : 6;
     bit locked;
@@ -26,7 +25,7 @@ module tb_pcie #(parameter integer N=17);
     bit cal_in;
     bit [N-1:0] stimulus;
 `ifdef DIRECT
-    bit [3:0] cal_bin;
+    bit [$clog2(BINS)-1:0] cal_bin;
     bit pulse;
     assign #0.3 tin = stimulus | {N{pout || pulse}};
 `else
@@ -42,7 +41,7 @@ module tb_pcie #(parameter integer N=17);
 `ifdef NETLIST
     pcie_top dut (.*);
 `else
-    pcie_top #(.N(N)) dut (.*);
+    pcie_top #(.N(N), .BINS(BINS)) dut (.*);
 `endif
     int interrupts, replies, reads;
     always @(posedge clk) begin
@@ -114,7 +113,7 @@ module tb_pcie #(parameter integer N=17);
         reg [31:0] status;
         integer left;
         begin
-            left=128;
+            left=BINS*8+16; // One divider pass per bin for a manual table.
             do begin
                 fetch('h98,status);
                 left--;
@@ -138,7 +137,7 @@ module tb_pcie #(parameter integer N=17);
             repeat (50) @(negedge clk);
             pulse=1; @(negedge clk); pulse=0;
             for (int k=0;k<BINS;k++) begin
-                cal_bin=k[3:0];
+                cal_bin=k[$clog2(BINS)-1:0];
                 repeat (320) begin
                     cal_in=1; repeat (2) @(negedge clk);
                     cal_in=0; repeat (2) @(negedge clk);
@@ -377,6 +376,9 @@ module tb_pcie #(parameter integer N=17);
                 fetch('h28,v);
                 ch=(v>>16)&255;
                 if (v[31:30] !== {1'b1,i[0]} || ch>=N || seen[ch]) $fatal(1,"event %h",v);
+`ifdef DIRECT
+                if (BINS==64 && v[15:0]!==16'hfe00) $fatal(1,"bin 63 fraction %h",v);
+`endif
                 seen[ch]=1;
                 fetch('h20,v);
                 fetch('h2c,v);

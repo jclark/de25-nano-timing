@@ -31,8 +31,9 @@ static uint64_t tick(void)
 
 int main(int argc, char **argv)
 {
-	if (argc != 2 || strlen(argv[1]) != 32)
-		errx(1, "usage: bar IMAGE_ID");
+	if ((argc != 2 && argc != 3) || strlen(argv[1]) != 32 ||
+	    (argc == 3 && strcmp(argv[2], "--osides")))
+		errx(1, "usage: bar IMAGE_ID [--osides]");
 	if (access("driver", F_OK) == 0) errx(1, "driver bound");
 	int fd = open("resource0", O_RDONLY | O_SYNC);
 	if (fd < 0) err(1, "resource0");
@@ -58,7 +59,7 @@ int main(int argc, char **argv)
 	check(0x64, 0);
 	check(0x68, 0x300);
 	check(0xbc, 0);
-	check(0x90, 14);
+	check(0x90, argc == 3 ? 64 : 14);
 	uint64_t a = tick();
 	usleep(10000);
 	uint64_t b = tick();

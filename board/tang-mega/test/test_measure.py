@@ -29,13 +29,22 @@ class Measurements(unittest.TestCase):
         loop = Loopback()
         loop.target = 1730000000999999999
         edges = [loop.target*Q + n*SECOND + 8*Q + Q//4 for n in range(6)]
-        self.assertEqual(loop.check(edges, 6), dict(min_ns=8.25, max_ns=8.25))
+        self.assertEqual(loop.check(edges, 6), dict(min_ns=8.25, max_ns=8.25, stddev_ns=0))
         for count in (5, 7):
             with self.assertRaisesRegex(ValueError, "pulses"):
                 loop.check(edges, count)
         edges[0] += 22*Q
         with self.assertRaisesRegex(ValueError, "target"):
             loop.check(edges, 6)
+
+    def test_pmod(self):
+        loop = Loopback(1, 1000)
+        loop.target = 1730000000999999999
+        edges = [(loop.target + n*1000000 + 7)*Q + (n%2)*Q//4 for n in range(1000)]
+        self.assertEqual(loop.check(edges, 1000),
+                         dict(min_ns=7, max_ns=7.25, stddev_ns=0.125))
+        with self.assertRaisesRegex(ValueError, "pulses"):
+            loop.check(edges[1:], 1000)
 
     def test_slip(self):
         for offset in (100, -100, 1000000):

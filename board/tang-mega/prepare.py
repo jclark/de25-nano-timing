@@ -10,6 +10,7 @@ import sys
 here = Path(__file__).resolve().parent
 root = here.parents[1]
 pins = 'P19 R19 T21 U21 P16 R17 R18 T18'.split()
+osides_pins = 'P19 P16 Y21 AA20 T18 AA19 AB20 C19'.split()
 
 
 def replace(text, old, new):
@@ -18,7 +19,7 @@ def replace(text, old, new):
     return text.replace(old, new)
 
 
-def prepare(out, image_id):
+def prepare(out, image_id, osides=False):
     vendor = Path(os.environ['SIPEED_138K']).resolve()
     shutil.copytree(vendor / 'pcie_gen2(5G)', out)
     (out / 'build-id').write_text(image_id + '\n')
@@ -41,7 +42,10 @@ def prepare(out, image_id):
     top = src / 'top.v'
     text = top.read_text()
     ports = 'input [1:0] osc, input [7:0] pps, output pout, inout skew_pad'
-    endpoint = (here / 'endpoint.vh').read_text()
+    profile = here / 'osides' if osides else here
+    if osides:
+        ports += ', output pmod_out'
+    endpoint = (profile / 'endpoint.vh').read_text()
     endpoint = replace(endpoint, '@BUILD_ID@', image_id)
     text = replace(text, 'output [3:0]    led', ports)
     text = text[:text.index('//leds')] + text[text.index('/****************** PCIE IP TLP'):]
@@ -52,14 +56,17 @@ def prepare(out, image_id):
     cst = src / 'Pins.cst'
     original = cst.read_text()
     lines = [line for line in original.splitlines() if '"led[' not in line]
-    mapping = {f'pps[{n}]': pin for n, pin in enumerate(pins)}
+    mapping = {f'pps[{n}]': pin for n, pin in enumerate(osides_pins if osides else pins)}
+    if osides:
+        mapping['pmod_out'] = 'R18'
+        lines += ['INS_LOC "clocks/pll" PLL_B[2];', 'INS_LOC "clocks/divider" BOTTOMSIDE[4];']
     mapping['pout'] = 'C18'
     mapping['osc[0]'] = 'E19'
     mapping['osc[1]'] = 'B20'
     mapping['skew_pad'] = 'A15'
     for name, pin in mapping.items():
-        drive = '8' if name in ('pout', 'skew_pad') else 'OFF'
-        pull = 'DOWN' if name.startswith('osc[') else 'NONE'
+        drive = '8' if name in ('pout', 'skew_pad', 'pmod_out') else 'OFF'
+        pull = 'DOWN' if name.startswith('osc[') or (osides and name.startswith('pps[')) else 'NONE'
         lines += [f'IO_LOC "{name}" {pin};',
                   f'IO_PORT "{name}" IO_TYPE=LVCMOS33 PULL_MODE={pull} DRIVE={drive} BANK_VCCIO=3.3;']
     # Keep the combinational UPAR ready path to and from the hard block short.
@@ -77,6 +84,15 @@ def prepare(out, image_id):
         '-divide_by 7 [get_pins {clocks/divider/CLKOUT}]',
         'set_clock_groups -asynchronous -group [get_clocks {div_clk}] '
         '-group [get_clocks {f0 fast}]']
+    if osides:
+        constraints = constraints[:3] + [
+            'create_generated_clock -name phase%d -source [get_ports {sys_clk_p}] '
+            '-multiply_by 8 -phase %d [get_pins {clocks/pll/CLKOUT%d}]' % (i,90*i,i)
+            for i in range(4)] + [
+            'create_generated_clock -name f0 -source [get_pins {clocks/pll/CLKOUT0}] '
+            '-divide_by 4 [get_pins {clocks/divider/CLKOUT}]',
+            'set_clock_groups -asynchronous -group [get_clocks {div_clk}] '
+            '-group [get_clocks {f0 phase0 phase1 phase2 phase3}]']
     with (src / 'pcie_dma_demo.sdc').open('a') as f:
         f.write('\n' + '\n'.join(constraints) + '\n')
     project = out / 'pcie_dma_demo.gprj'
@@ -84,23 +100,25 @@ def prepare(out, image_id):
     p = replace(p, 'gw5ast138b-011', 'gw5ast138c-007')
     p = replace(p, 'arb/arbiter_encryption.v', 'bridge.v')
     rtl = root / 'fpga/src'
-    files = [here / 'clock.sv', here / 'dock_endpoint.sv', rtl / 'ts.sv',
-             *sorted(rtl.glob('ts_*.sv')), here / 'ides14.sv']
+    files = [profile / 'clock.sv', here / 'dock_endpoint.sv', rtl / 'ts.sv',
+             *sorted(rtl.glob('ts_*.sv')), profile / ('sampler.sv' if osides else 'ides14.sv')]
     entries = []
     for path in files:
         shutil.copyfile(path, src / path.name)
         entries.append(f'<File path="src/{path.name}" type="file.verilog" enable="1"/>')
     project.write_text(replace(p, '<File path="src/pcie/tlp_encryption.v" type="file.verilog" enable="1"/>',
                                '\n        '.join(entries)))
-    (out / 'build.tcl').write_text("""open_project pcie_dma_demo.gprj
+    (out / 'build.tcl').write_text(f"""open_project pcie_dma_demo.gprj
 set_csr src/serdes/serdes.csr
 set_option -verilog_std sysv2017
 set_option -gen_sdf 1
-set_option -place_option 1
+set_option -place_option {2 if osides else 1}
 set_option -maxfan 64
 run all
 """)
 
 
 if __name__ == '__main__':
-    prepare(Path(sys.argv[1]), uuid.uuid4().hex)
+    if sys.argv[2:] not in ([], ['--osides']):
+        sys.exit("usage: prepare.py PROJECT [--osides]")
+    prepare(Path(sys.argv[1]), uuid.uuid4().hex, bool(sys.argv[2:]))

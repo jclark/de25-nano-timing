@@ -15,14 +15,18 @@ tb=$b/sim/tb_pcie.sv
 # Lower those processes alone for the pre-synthesis vendor simulation.
 yosys -ql "$d/lower.log" -p "read_verilog $d/bridge.v; hierarchy -top litepcie_bridge;
     proc; opt_clean; scc -expect 0; write_verilog -noattr $d/lowered.v"
-for n in 11 8 17; do
-    echo "PCIe simulation with $n channels"
-    dir=$d/$n
+for variant in 11-64 11 8 17; do
+    n=${variant%-*}
+    bins=14
+    if [[ $variant == 11-64 ]]; then bins=64; fi
+    echo "PCIe simulation with $n channels and $bins bins"
+    dir=$d/$variant
     mkdir -p "$dir"
-    verilator --binary --timing -j 2 -DDIRECT -Wno-fatal --top-module tb_pcie -GN="$n" \
+    verilator --binary --timing -j 2 -DDIRECT -Wno-fatal --top-module tb_pcie -GN="$n" -GBINS="$bins" \
         --Mdir "$dir/obj" "$tb" "${files[@]}" >"$dir/verilator.log" 2>&1 ||
         { tail -25 "$dir/verilator.log"; exit 1; }
     timeout 60 "$dir/obj/Vtb_pcie"
+    if [[ $bins == 64 ]]; then continue; fi  # Vendor samplers run in osides/sim.sh.
     iverilog -g2012 -s tb_pcie -Ptb_pcie.N="$n" -o "$dir/rtl" "$tb" "$d/lowered.v" "${files[@]:1}" "$lib" \
         2>"$dir/compile.log" || { tail -25 "$dir/compile.log"; exit 1; }
     timeout 90 vvp "$dir/rtl"

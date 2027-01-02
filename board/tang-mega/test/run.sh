@@ -1,11 +1,14 @@
 #!/bin/bash
 # Run as root with an idle checked SRAM image and compatible wiring.
 set -euo pipefail
-[[ $# == 2 && $1 =~ ^[[:xdigit:]]{4}:[[:xdigit:]]{2}:[[:xdigit:]]{2}\.[0-7]$ ]]
+[[ $# == 2 || ($# == 3 && $3 == --osides) ]]
+[[ $1 =~ ^[[:xdigit:]]{4}:[[:xdigit:]]{2}:[[:xdigit:]]{2}\.[0-7]$ ]]
 bdf=$1
 image_id=$2
 [[ $image_id =~ ^[0-9a-f]{32}$ ]]
 bins=14
+if [[ $# == 3 ]]; then bins=64; fi
+profile=("${@:3}")
 here=$(cd "$(dirname "$0")" && pwd)
 cd "/sys/bus/pci/devices/$bdf"
 [[ $(cat vendor) == 0x22c2 && $(cat device) == 0x4d43 ]]
@@ -16,7 +19,7 @@ registers() (
     [[ ! -e driver && $(setpci -s "$bdf" COMMAND) == 0000 ]]
     setpci -s "$bdf" COMMAND=0002:0002
     trap 'setpci -s "$bdf" COMMAND=0000:0002' EXIT
-    "$here/bar" "$1"
+    "$here/bar" "$1" "${profile[@]}"
 )
 interrupts() {
     awk -v irq="$irq:" '$1==irq {s=0; for (i=2; $i~/^[0-9]+$/; i++) s+=$i; print s}' /proc/interrupts
@@ -38,7 +41,12 @@ for ch in {0..10}; do
     file=channel$ch/bin_centers
     initial=$(cat "$file")
     [[ $(wc -w <<<"$initial") == "$bins" ]]
-    values=$(awk -v n=$bins 'BEGIN {for (i=0; i<n; i++) printf "%s%.1f",i?" ":"",i/2}')
+    values=$(awk -v n=$bins 'BEGIN {for (i=0; i<n; i++) {
+        v=sprintf("%.3f", i/(n==64 ? 8 : 2))
+        sub(/0+$/, "", v)
+        sub(/[.]$/, ".0", v)
+        printf "%s%s", i?" ":"", v
+    }}')
     echo "$values" >"$file"
     [[ $(cat "$file") == "$values" ]]
     # A partial row must leave the previous row intact.
