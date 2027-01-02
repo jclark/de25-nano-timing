@@ -17,6 +17,7 @@ import TsSpec.Calibration
 import TsSpec.Micro.Calibration
 import TsSpec.Micro.Capture
 import TsSpec.Micro.Clock
+import TsSpec.Micro.Msi
 import TsSpec.Micro.Fabric
 import TsSpec.Micro.Fifo
 import TsSpec.Micro.Path

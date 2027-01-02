@@ -43,6 +43,7 @@ names are also the command-line arguments.
 |---|---|---|
 | [Axi](TsSpec/Micro/Axi.lean) | `ts_axi_lite_regs`, 8-bit byte address, 32-bit data, arbitrary strobes | AW and W pairing, arbitration, stalled requests, response order, payload and reset. |
 | [Sampler](TsSpec/Micro/Sampler.lean), `SamplerReduced` | `ts_multiphase`, one channel in group A with twelve or four phases respectively | Eight arbitrary periods of resolved samples give the expected edge, polarity, bin and tick for the second period, including borrow at wrap. |
+| [Msi](TsSpec/Micro/Msi.lean) | `ts_msi`, one message in flight | Sending consumes an arm. Writes take priority over IRQ. A mask or rearm survives an arbitrary wait for acknowledgement. |
 | [Serial](TsSpec/Micro/Serdes.lean) | `ts_serdes_decode`, four and fourteen bins | One transition determines the tick, direction and bin. Multiple transitions are ambiguous. A gap breaks the pair of words. |
 | [Capture](TsSpec/Micro/Capture.lean) | `ts_capture`, one channel with a 24-bit divider, four bins | Selection, held payload, miss on a busy slot, Gray difference modulo 16, disable acknowledgement and divider reset. |
 | [Ring](TsSpec/Micro/Ring.lean) | `ts_fifo`, two channels, two slots, four bins | After reset the pointer difference stays in range. `refinement` proves the full state update agrees with the list model for valid occupancy and mutually exclusive CLEAR and EVT. |
@@ -60,6 +61,12 @@ names are also the command-line arguments.
 | [Fabric](TsSpec/Micro/Fabric.lean) | `ts_raw`, two channels with dividers, two FIFO slots, four bins, four references, periodic output enabled | Register decoding, byte writes, registered response, clock result publication, IRQ and child wiring. Each child output is an arbitrary input. |
 | [Integrated](TsSpec/Micro/Integrated.lean) | The same `ts_raw` flattened with all five children, full-word transfers, idle cycles and reset | [`cycle`](TsSpec/Micro/Contract.lean) compares every aligned offset, stalls and idle cycles with the bus specification, including concurrent activity. |
 | [Public](TsSpec/Micro/Public.lean) | Flattened `ts` without skew source including that raw engine, calibration port, controller, divider and both banks at 400 MHz | [`cycle`](TsSpec/Micro/Interface.lean) covers the public bus. [`transaction`](TsSpec/Micro/Transaction.lean) relates START, DEFAULT and REPLACE to `CalPort.execute` through completion. |
+
+The endpoint must reset `Msi` before use. A request is a one-cycle
+pulse. The endpoint must accept it and return an acknowledgement on a
+later clock edge. Only a software write can rearm the interrupt. An
+acknowledgement releases the busy flag even on a write edge. A pending
+level can then trigger another message on the next edge.
 
 The `Serial` job compares all sample windows with Lean using Verilator.
 The [induction check](../formal/serial_fv.sv) checks the pipeline on

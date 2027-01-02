@@ -19,6 +19,11 @@ os.chdir(lean)
 os.environ['PATH'] = str(Path.home() / '.elan/bin') + ':' + os.environ['PATH']
 
 jobs = {'Axi': axi, 'Fabric': fabric}
+jobs['Msi'] = dict(
+    top='ts_msi', clocks={'clk': 'e.sys'},
+    inputs={k: 'i.' + k for k in ('reset', 'wr', 'arm', 'irq', 'ack')},
+    registers={k: 's.' + k for k in ('armed', 'busy', 'req')},
+    outputs={k: 's.' + k for k in ('armed', 'busy', 'req')}, unfold='step, send')
 jobs['Serial'] = dict(top='ts_serdes_decode')
 jobs['Skew'] = dict(
     top='ts_skew', clocks={'clk_s': 'e.sys'},
@@ -252,6 +257,7 @@ def inventory():
     # Some tops have both a reduced and a composed or production comparison.
     required = {
         'ts': {'Port', 'SkewPort', 'Public'}, 'ts_raw': {'Fabric', 'Integrated'},
+        'ts_msi': {'Msi'},
         'ts_serdes_decode': {'Serial'},
         'ts_multiphase': {'Sampler', 'SamplerReduced'}, 'tsclk': {'Reference'},
         'ts_axi_lite_regs': {'Axi'}, 'ts_centers': {'Centers'}, 'ts_banks': {'Banks'},
