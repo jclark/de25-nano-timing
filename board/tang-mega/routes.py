@@ -99,7 +99,7 @@ def check_routes(project, report):
         wire(core+'lock_m_0_s0/D', lock)
         wire('clocks/pll/ENCLK0', source)
         last = wire('clocks/divider/RESETN', lock)
-        for i in range(8):
+        for i in range(9):
             lane = f'ch[{i}].sampler/cell_in'
             last = max(last, inverse(lane+'/RESET', lock))
         # Charge all launch insertion and tCQ against the four periods
@@ -113,16 +113,16 @@ def check_routes(project, report):
         startup()
         for bit in range(64):
             wire(core + f'cnt_f_{bit}_s0/CLK', count)
-        payload = held(r"u_capture/(ts_f\[\d\]_\d+|edg_f_\d)", 8*69)
+        payload = held(r"u_capture/(ts_f\[\d\]_\d+|edg_f_\d)", 9*69)
         snapshot = held(r"u_snapshot/now_f_\d+", 64)
-        idle = held(r"u_capture/disabled_f_\d", 8)
+        idle = held(r"u_capture/disabled_f_\d", 9)
         target = held(r"u_perout/pt_s_\d+", 64, True)
         end = held(r"u_perout/pf_s_\d+", 64, True)
         print("ps, payload/snapshot/idle/target/end", payload, snapshot, idle, target, end)
         if max(payload, snapshot, idle, end) >= 20000 or target >= 10000:
             raise ValueError("held data delay")
         skew = 0
-        for ch in range(8):
+        for ch in range(9):
             cap = core + 'u_capture/'
             arrivals = [crossing(cap+f'miss_m1[{ch}]_{bit}_s0', cap+f'gray_f[{ch}]_{bit}')
                         for bit in range(4)]
@@ -131,13 +131,27 @@ def check_routes(project, report):
             wire('clocks/divider/HCLKIN', fast)
             wire(cell+'FCLK', fast)
             wire(cell+'PCLK', count)
-            wire(cell+'D', f'pps_{ch}_ibuf/O')
+            wire(cell+'D', f'pps_{ch}_ibuf/O' if ch < 8 else 'skew_io/O')
+        wire('skew_io/OEN', 'GND_cZ/G')
+        source = 'skew_source/'
+        # The SDF uses the routed GTR pin name for FABRIC_CMU_CK_REF_O.
+        ref = 'u_pcie_ctrl/gtr12_quad_inst0/P0_WR_DQ5_TS[0]'
+        level = nets['skew_io/I'][0].removesuffix('/Q')
+        if not re.fullmatch(source + r'level_s\d+', level):
+            raise ValueError('wrong source for skew output')
+        wire('skew_io/I', level+'/Q')
+        wire(level+'/CLK', ref)
+        for chain in ['release_n', 'fixed_sync']:
+            first, second = [source + chain + f'_{k}_s0' for k in range(2)]
+            wire(first+'/CLK', ref)
+            wire(second+'/CLK', ref)
+            wire(second+'/D', first+'/Q')
         crossing(output+'plv_m1_s0', output+'plv_f')
         if not nets['pout_obuf/I'][0].startswith(output+'pout_r_'):
             raise ValueError('merged output')
         notice = abs(crossing(output+'pfr_m1_s0', output+'pfire_f') -
                      crossing(output+'pack_m1_s0', output+'parm_f'))
         print('corner', corner, 'ps, Gray skew', skew, 'PEROUT skew', notice,
-              '8 IDES14 routes')
+              '9 IDES14 routes')
         if skew >= 10000 or notice >= 5000:
             raise ValueError('routed sampling or CDC margin')

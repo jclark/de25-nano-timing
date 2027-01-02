@@ -37,7 +37,7 @@ int main(int argc, char **argv)
 	clockid_t clk = ((~(unsigned)fd) << 3) | 3;
 	struct ptp_clock_caps caps = {};
 	CHECK(ioctl(fd, PTP_CLOCK_GETCAPS, &caps));
-	if (caps.n_ext_ts != 8 || caps.n_per_out != 1 || caps.max_adj != 1000000 || caps.cross_timestamping)
+	if (caps.n_ext_ts != 9 || caps.n_per_out != 1 || caps.max_adj != 1000000 || caps.cross_timestamping)
 		errx(1, "unexpected capabilities");
 	long long min = LLONG_MAX, max = LLONG_MIN;
 	struct ptp_sys_offset_extended off = { .n_samples = 25 };

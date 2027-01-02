@@ -29,7 +29,7 @@ def prepare(out, image_id):
         subprocess.run([os.environ['LITEX_PYTHON'], here / 'bridge.py'], stdout=dest, check=True)
     top = src / 'top.v'
     text = top.read_text()
-    ports = 'input [7:0] pps, output pout'
+    ports = 'input [7:0] pps, output pout, inout skew_pad'
     endpoint = (here / 'endpoint.vh').read_text()
     endpoint = replace(endpoint, '@BUILD_ID@', image_id)
     text = replace(text, 'output [3:0]    led', ports)
@@ -43,8 +43,9 @@ def prepare(out, image_id):
     lines = [line for line in original.splitlines() if '"led[' not in line]
     mapping = {f'pps[{n}]': pin for n, pin in enumerate(pins)}
     mapping['pout'] = 'C18'
+    mapping['skew_pad'] = 'W21'
     for name, pin in mapping.items():
-        drive = '8' if name == 'pout' else 'OFF'
+        drive = '8' if name in ('pout', 'skew_pad') else 'OFF'
         lines += [f'IO_LOC "{name}" {pin};',
                   f'IO_PORT "{name}" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE={drive} BANK_VCCIO=3.3;']
     # Keep the combinational UPAR ready path to and from the hard block short.

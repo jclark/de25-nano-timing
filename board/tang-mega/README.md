@@ -3,13 +3,14 @@
 The 138C build uses the onboard 50 MHz reference. Eight input-only
 lanes share a 100 MHz counter and a 64-entry event FIFO. One periodic
 output uses the 10 ns counter grid. Each channel supports both edges,
-a manual 14-entry bin table and software skew. The image uses MCTC 0.2.
+a manual 14-entry bin table and software skew. MCTC 0.3 adds an internal
+reference on channel 8.
 There is no automatic calibration source or external clock selection.
 
 ## Wiring
 
 Keep J9 and J14 clear until the running **and boot** images are known
-to be input-only on these nets. A volatile load leaves flash unchanged.
+to be input-only on the eight shared nets. A volatile load leaves flash unchanged.
 The diagnostic and pad fixtures can drive these pins. Disconnect any
 expansion modules using the same nets. Use 3.3 V logic on Dock 31005.
 J9 pins 3 and 4 are grounds. Pins 1 and 2 are power.
@@ -26,7 +27,27 @@ J9 pins 3 and 4 are grounds. Pins 1 and 2 are power.
 | 7 | 6 | T18 | 7 |
 
 J13 pin 40 (C18) drives PEROUT. J13 pin 12 is ground.
-Leave pin 38 (E19) free for reference experiments.
+Leave pin 38 (E19) free for reference experiments. J14 pin 14 (W21)
+is a dedicated **output**, even when idle. The ninth sampler reads
+that pad. Never connect an external source to it. J14 pin 12 is
+ground, pin 11 is **5 V**.
+
+The two PMOD connectors each offer eight signals and two grounds.
+J8 shares all eight signals with the camera and J14 pins 21–28.
+Neither 40-pin footprint adds a second ground beyond pin 12.
+J13 has 38 non-supply positions before reserving two for PEROUT
+and the reference. J14 has 38 before the eight J9, eight J8 and
+one source positions. The configurable links at 29 and 30 can also
+tie positions to another signal or a supply. These counts describe
+positions, not independent short-return signal paths. The build
+keeps the eight J9 lanes. Simultaneous capture on a second PMOD
+would need separate qualification with the camera disconnected.
+
+The 138C PLL needs at least 19 MHz at CLKIN (Gowin DS1239E,
+PLL characteristics). A 10 MHz source needs a conditioner and
+loss detection upstream of any free-running multiplier. For a
+50 MHz reference a divide by 10,000,000 gives 5 Hz within the
+24-bit limit. The image has no such reference enabled.
 
 ## Sampler
 
@@ -219,12 +240,21 @@ saturation. Icarus runs the vendor lanes before and after generic
 Yosys synthesis. The first Icarus run lowers the generated bridge's
 combinational processes to avoid repeated scheduling in zero time.
 
-The eight-channel bench checks the production capabilities. The
-nine-channel variant adds an internal channel and a simulated skew
-source for MCTC 0.3. Both reject START. A separate 17-channel stress
+The eight-channel bench checks MCTC 0.2. The nine-channel bench
+checks the production MCTC 0.3 capabilities. Both reject START. A separate 17-channel stress
 case includes a simulated calibration switch. The benches feed the
 output pulse back through simulated inputs. The physical design
-connects each pad directly to its IDES14 cell.
+connects each pad directly to its IDES14 cell. Gowin rejects a
+fabric switch between the buffer and IDES14 (CK0013). The switch
+cannot supply automatic bin measurements on these pads.
+
+The [divider](../../fpga/src/ts_skew_div.sv) uses the PCIe reference,
+independent of the onboard oscillator. The sysfs name `ring` selects
+varying division and `fixed` selects 65536 source cycles per half
+period. Both feed the same I/O buffer. A stopped clock cannot prevent
+asynchronous shutdown. With the card idle and bound, run
+`sudo python3 board/tang-mega/test/source.py "$BDF"` to check both
+edges on channel 8 across restarts without a jumper.
 
 Gowin reports the 700 MHz clock and uses general routing from V22 to
 the PLL. The timing report omits paths inside IDES14. Digital tests

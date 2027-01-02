@@ -37,15 +37,15 @@ def check(project):
         require('//' + field in header, 'missing ' + field)
     report = (pnr / 'pcie_dma_demo.rpt.txt').read_text()
     ports = report.split('7. Pinout by Port Name')[-1].split('8. All Package Pins')[0]
-    expected = dict(sys_clk_p='V22', pcie_rstn='W11', rst_n='AB13', pout='C18')
+    expected = dict(sys_clk_p='V22', pcie_rstn='W11', rst_n='AB13', pout='C18', skew_pad='W21')
     expected.update({f'pps[{i}]': pin for i, pin in enumerate(pins)})
     for line in ports.splitlines():
         if '|' not in line or 'Port Name' in line:
             continue
         name, _, pad, fixed, direction, _, _, standard, drive, *_ = map(str.strip, line.split('|'))
-        require(drive == ('8' if name == 'pout' else 'OFF'), line)
+        require(drive == ('8' if name in ('pout', 'skew_pad') else 'OFF'), line)
         require(expected.pop(name, None) == pad.split('/')[0] and fixed == 'Y' and
-                direction == ('out' if name == 'pout' else 'in') and standard == 'LVCMOS33',
+                direction == dict(pout='out', skew_pad='io').get(name, 'in') and standard == 'LVCMOS33',
                 'unexpected pin ' + line)
     require(not expected, f'missing pins {expected}')
     tr = (pnr / 'pcie_dma_demo.tr').read_text()
@@ -53,9 +53,9 @@ def check(project):
     require(re.search(r'TC_FALSE_PATH +Actived .*u_serdes_reinit/div_3_s0.*u_serdes_reinit/s_0_s0', tr),
             'missing reference monitor constraint')
     require(not re.search(r'^ +TC_\w+ +(?! *Actived)\w+', tr, re.M), 'inactive constraint')
-    for clk, rate in [('div_clk',100), ('f0',100), ('fast',700)]:
+    for clk, rate in [('div_clk',100), ('f0',100), ('fast',700), ('serdes_refclk',100)]:
         require(re.search(rf' +{clk} +(?:Generated|Base) +[.0-9]+ +{rate}\.000MHz', tr), clk)
-    require(re.search(r'--IDES14 +\| 8\b', report) and re.search(r'fast +\| HCLK', report),
+    require(re.search(r'--IDES14 +\| 9\b', report) and re.search(r'fast +\| HCLK', report),
                 'missing input cells or HCLK')
     for analysis in ('Setup Paths','Hold Paths','Recovery Paths','Removal Paths','Minimum Pulse Width'):
         table = tr.split(analysis + ' Table\n')[-1].split('\n\n')[0]
@@ -69,8 +69,8 @@ def check(project):
     check_routes(project, tr)
     digest = hashlib.sha256(image.read_bytes()).hexdigest()
     manifest = dict(image_id=image_id, sha256=digest, part='GW5AST-138C',
-                    board='neo-dock-31005', mctc=2, frequency=100000000,
-                    bins=14, inputs=pins, perout='C18', internal=0, automatic=False)
+                    board='neo-dock-31005', mctc=3, frequency=100000000,
+                    bins=14, inputs=pins, perout='C18', skew='W21', internal=1, automatic=False)
     record = project / 'manifest.json'
     if record.exists():
         require(json.loads(record.read_text()) == manifest, 'original manifest mismatch')

@@ -291,8 +291,8 @@ applies the resulting corrections in software.
 | Value | Output | Last channel |
 |---|---|---|
 | 0 | Low | Normal input |
-| 1 | Divided ring with varying divisor | Same divided signal |
-| 3 | Divided ring with fixed divisor | Same divided signal |
+| 1 | Divided source with varying divisor | Same divided signal |
+| 3 | Divided source with fixed divisor | Same divided signal |
 
 A low-byte write with bit 0 clear also clears bit 1. Writes take effect
 only when the last channel is IDLE, CAL is idle, the counter is locked,
@@ -304,7 +304,8 @@ and wait for IDLE before changing or releasing the source.
 While enabled, the hardware ignores CLKSEL writes and CAL commands
 (START, DEFAULT and REPLACE). PEROUT remains independent. Reset, loss of
 lock, switching or a sticky clock or snapshot fault clears SKEW even if
-the last channel is enabled. Stopping the output needs no further ring edges.
+the last channel is enabled. Stopping the output needs no further source edges. The DE25-Nano uses a ring oscillator
+and the NEO Dock uses the PCIe reference.
 
 ## Clock references
 

@@ -34,7 +34,7 @@ clocks=(ptp/ptp*)
 [[ ${#clocks[@]} == 1 && $(cat "${clocks[0]}/clock_name") == "jclark MCTC" ]]
 ptp=/dev/${clocks[0]##*/}
 echo "$bdf $ptp MSI $irq"
-for ch in {0..7}; do
+for ch in {0..8}; do
     file=channel$ch/bin_centers
     initial=$(cat "$file")
     [[ $(wc -w <<<"$initial") == "$bins" ]]

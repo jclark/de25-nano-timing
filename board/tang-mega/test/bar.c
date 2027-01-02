@@ -39,10 +39,10 @@ int main(int argc, char **argv)
 	bar = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0);
 	if (bar == MAP_FAILED) err(1, "mmap");
 	check(0, 0x4d435431);
-	check(0x80, 2);
+	check(0x80, 3);
 	check(0x100, 0x4d534931);
 	check(0x104, 1);
-	check(4, 0x00300608);
+	check(4, 0x00b00609);
 	check(8, 100000000);
 	check(0x10, 0);
 	check(0x18, 0);
@@ -53,12 +53,13 @@ int main(int argc, char **argv)
 		snprintf(id + 8*i, 9, "%08x", rd(0x110 + 4*i));
 	if (strcmp(id, argv[1]))
 		errx(1, "running build %s differs from %s", id, argv[1]);
-	check(0x1c, 0);
+	check(0x1c, 256);
+	check(0xbc, 0);
 	check(0x90, 14);
 	uint64_t a = tick();
 	usleep(10000);
 	uint64_t b = tick();
-	printf("MCT1 v0.2 MSI1, %u bins, status %#x, ticks %llu -> %llu, missed %08x %08x uncertain %x, perout %#x\n",
+	printf("MCT1 v0.3 MSI1, %u bins, status %#x, ticks %llu -> %llu, missed %08x %08x uncertain %x, perout %#x\n",
 	       rd(0x90), rd(12), (unsigned long long)a, (unsigned long long)b,
 	       rd(0x40), rd(0x44), rd(0x88), rd(0x6c));
 	if (b <= a || (rd(12) & 0x181) != 0x101) errx(1, "clock");
