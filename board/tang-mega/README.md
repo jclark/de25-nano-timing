@@ -43,11 +43,54 @@ positions, not independent short-return signal paths. The build
 keeps the eight J9 lanes. Simultaneous capture on a second PMOD
 would need separate qualification with the camera disconnected.
 
-The 138C PLL needs at least 19 MHz at CLKIN (Gowin DS1239E,
-PLL characteristics). A 10 MHz source needs a conditioner and
-loss detection upstream of any free-running multiplier. For a
-50 MHz reference a divide by 10,000,000 gives 5 Hz within the
-24-bit limit. The image has no such reference enabled.
+The 138C PLL needs at least 19 MHz at CLKIN and its phase detector
+(Gowin DS1239E, table 3-18). The planned 10 MHz, 3.3 V CMOS square
+wave therefore cannot drive the PLL directly. The current image uses
+only the onboard clock. Leave the proposed reference input disconnected.
+
+## 10 MHz trial
+
+The separate [SRAM trial](test/ref10.py) uses a single 10 MHz, 3.3 V
+CMOS square wave. There is no fallback. Run the following in the build
+environment from the repository root. Use the printed project path
+as an argument to the last command to repeat the checks. The trial has
+a separate bench.json and cannot be packaged by the release script.
+
+```sh
+fpga/lean/check-rtl.sh DoubleEdge
+iverilog -g2012 -s double_tb -o build/double_tb board/tang-mega/test/{dock_double,double_tb}.sv
+vvp build/double_tb
+python3 -B board/tang-mega/test/ref10.py
+```
+
+Use volatile recovery below with the checked trial file. Verify the
+build ID in BAR0 before wiring. Face the component side with the PCIe
+contacts down and switches on the right. J13 is the lower 40-pin header.
+Pin 1 is at its upper right. With the source off, connect ground to
+pin 12 (bottom row, sixth from right) then signal to pin 38 (bottom
+row, second from left). Pin 11 directly above ground is **5 V**.
+Use a short return. Leave J13 pin 40 free unless looping PEROUT
+to an input. Turn the source off and disconnect before any reload.
+
+The [doubler](test/dock_double.sv) starts a pulse on each input
+transition. A three-stage delay clocked at 100 MHz ends it. Gowin
+synthesis can trace the delay clock to CLKIN and warn CK3000. Inspect
+the XOR, its direct input, the three delay registers and the routed
+20 MHz constraint at CLKIN. The PLL multiplies by 35. The [model](../../fpga/lean/TsSpec/Micro/DoubleEdge.lean)
+covers the digital pulses after synchronization. The pulse-width
+estimate uses correlated delay corners. Neither establishes input jitter
+or metastability margin. Each half-cycle of the source becomes one
+PLL period. Unequal high and low times add alternating period error,
+even with a perfectly stable input frequency. Check duty, jitter and
+the 1 ns maximum PLL input period jitter in DS1239E table 3-18.
+
+With the source enabled, check LOCKED and counter progress before
+binding. Use an independent clock to check tracking and stop the
+source with clients idle to check loss. For a separate loopback test
+jumper J13 pin 40 to J14 pin 2 (upper header, top left) with J9
+empty. Run `phc /dev/ptpN single` on the bound idle clock. This tests
+channel 0 and both pulse edges. Loopback shares the clock and cannot
+establish its absolute rate or jitter.
 
 ## Sampler
 

@@ -15,12 +15,12 @@ def require(ok, message):
         raise SystemExit(message)
 
 
-def check(project):
+def check(project, *, bench=None):
     image_id = (project / 'build-id').read_text().strip()
     require(re.fullmatch('[0-9a-f]{32}', image_id), 'bad image ID')
     with tempfile.TemporaryDirectory(dir=project.parent) as temp:
         fresh = Path(temp) / 'project'
-        prepare(fresh, image_id)
+        (bench or prepare)(fresh, image_id)
         for src in [fresh / 'build.tcl', fresh / 'pcie_dma_demo.gprj',
                     *(fresh / 'src').rglob('*')]:
             if src.is_file():
@@ -41,6 +41,8 @@ def check(project):
     report = (pnr / 'pcie_dma_demo.rpt.txt').read_text()
     ports = report.split('7. Pinout by Port Name')[-1].split('8. All Package Pins')[0]
     expected = dict(sys_clk_p='V22', pcie_rstn='W11', rst_n='AB13', pout='C18', skew_pad='W21')
+    if bench:
+        expected["ref10"] = "E19"
     expected.update({f'pps[{i}]': pin for i, pin in enumerate(pins)})
     for line in ports.splitlines():
         if '|' not in line or 'Port Name' in line:
@@ -69,12 +71,17 @@ def check(project):
         require(worst >= 0, 'negative slack')
     for kind in ('Setup','Hold'):
         require(f'<Numbers of {kind} Violated Endpoints>:0\n' in tr, kind)
-    check_routes(project, tr)
+    if bench:
+        require(re.search(r' +doubled +Base +50\.000 +20\.000MHz .*clocks/pll/CLKIN', tr),
+                'missing doubled clock')
+    check_routes(project, tr, ref10=bool(bench))
     digest = hashlib.sha256(image.read_bytes()).hexdigest()
     manifest = dict(image_id=image_id, sha256=digest, part='GW5AST-138C',
                     board='neo-dock-31005', pci_id='22c2:4d43', mctc=3, frequency=100000000,
                     bins=14, inputs=pins, perout='C18', skew='W21', internal=1, automatic=False)
-    record = project / 'manifest.json'
+    if bench:
+        manifest["trial"] = "external-10MHz-only"
+    record = project / ('bench.json' if bench else 'manifest.json')
     if record.exists():
         require(json.loads(record.read_text()) == manifest, 'original manifest mismatch')
     else:

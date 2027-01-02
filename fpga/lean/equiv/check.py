@@ -39,6 +39,10 @@ jobs['Msi'] = dict(
     inputs={k: 'i.' + k for k in ('reset', 'wr', 'arm', 'irq', 'ack')},
     registers={k: 's.' + k for k in ('armed', 'busy', 'req')},
     outputs={k: 's.' + k for k in ('armed', 'busy', 'req')}, unfold='step, send')
+jobs['DoubleEdge'] = dict(
+    top='dock_double', clocks={'clk': 'e.sys'},
+    inputs=dict(pin='i.pin'), registers=dict(delay='s.delay'),
+    outputs=dict(doubled='pulse s i'), unfold='step, pulse')
 jobs['SerialStart'] = dict(
     top='ts_serial_start', clocks={'clk': 'e.sys'},
     inputs=dict(raw_lock='i.rawLock'), registers=dict(settle='s.settle'),
@@ -234,7 +238,8 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
     if name in ('Fabric', 'ManualFabric', 'Integrated'):
         extra = ' '.join(f'../src/{kind}.sv' for kind, _ in children.values())
     flatten = 'flatten -noscopeinfo;' if name == 'Public' else ''
-    command = (f'read_slang --top {top} {params} ../src/{top}.sv {extra}; '
+    source_dir = '../../board/tang-mega/test' if top == 'dock_double' else '../src'
+    command = (f'read_slang --top {top} {params} {source_dir}/{top}.sv {extra}; '
                f'proc; opt -full; memory_map; opt -full; pmuxtree; bmuxmap; dffunmap; opt_clean; {flatten} '
                f'write_json "{net}"')
     subprocess.run(['yosys', '-q', '-m', 'slang', '-p', command], check=True)
@@ -311,6 +316,7 @@ def inventory():
     sources = {p.stem for p in (lean.parent / 'src').glob('*.sv')}
     if required.keys() != sources:
         sys.exit(f'review RTL comparison coverage: {sorted(required.keys() ^ sources)}')
+    required['dock_double'] = {'DoubleEdge'}
     actual = {}
     for name, job in jobs.items():
         actual.setdefault(job['top'], set()).add(name)

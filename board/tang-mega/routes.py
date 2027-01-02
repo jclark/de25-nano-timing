@@ -2,13 +2,14 @@
 import re
 
 
-def check_routes(project, report):
+def check_routes(project, report, *, ref10=False):
     vg = (project / 'impl/gwsynthesis/pcie_dma_demo.vg').read_text()
     sdf = (project / 'impl/pnr/pcie_dma_demo.sdf').read_text().replace('\\', '')
     if '(TIMESCALE 1 ns)' not in sdf:
         raise ValueError('SDF units')
     params = dict(re.findall(r'defparam pll\.(\w+)="?([0-9]+)"?;', vg))
-    for key, n in dict(IDIV_SEL=1, FBDIV_SEL=1, FCLKIN=50, MDIV_SEL=14,
+    for key, n in dict(IDIV_SEL=1, FBDIV_SEL=1, FCLKIN=20 if ref10 else 50,
+                       MDIV_SEL=35 if ref10 else 14,
                        ODIV0_SEL=1).items():
         if int(params[key]) != n:
             raise ValueError(key)
@@ -109,7 +110,32 @@ def check_routes(project, report):
         if last >= 40000:
             raise ValueError('reset can overlap FCLK startup')
 
+    def doubler():
+        if "defparam doubled_Z_s.INIT=4'h6;" not in vg:
+            raise ValueError("missing XOR")
+        direct = "ref10_ibuf/O"
+        lut = "doubler/doubled_Z_s"
+        reg = [f"doubler/delay_{i}_s0" for i in range(3)]
+        for i, stage in enumerate(reg):
+            wire(stage+"/CLK", "uut_div2/CLKOUT")
+            wire(stage+"/CE", "VCC_cZ/V")
+            wire(stage+"/CLEAR", "GND_cZ/G")
+            wire(stage+"/D", reg[i-1]+"/Q" if i else direct)
+        wire("clocks/pll/CLKIN", lut+"/F")
+        # Start and end use the same LUT output net. The first sampling
+        # edge can fall anywhere within one system period of the input.
+        adjust = (wire(reg[0]+"/D", direct) - wire(lut+"/I0", direct)
+                  + wire(reg[2]+"/CLK", "uut_div2/CLKOUT")
+                  - wire(reg[0]+"/CLK", "uut_div2/CLKOUT")
+                  + arc(reg[2], "CLK Q") + wire(lut+"/I1", reg[2]+"/Q")
+                  + arc(lut, "I1 F") - arc(lut, "I0 F"))
+        print("estimated high time ps", 20000+adjust, 30000+adjust)
+        if abs(adjust) > 4000:
+            raise ValueError("insufficient duty margin")
+
     for corner in range(3):
+        if ref10:
+            doubler()
         startup()
         for bit in range(64):
             wire(core + f'cnt_f_{bit}_s0/CLK', count)

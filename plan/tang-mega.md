@@ -5,7 +5,10 @@ clock that starts at boot. Start with the functions demonstrated by the
 `serial` prototype. Use the DE25-Nano to compare behaviour and document
 differences. Choose the input count to suit the Dock and its wiring.
 
-The eight-input system is the first milestone. Continue through the
+The onboard oscillator is for bring-up and fallback. The production
+counter and sampler must lock to a single external **10 MHz, 3.3 V
+CMOS square wave**. All clock generation belongs on the Tang. Resolve
+this clock path before further precision work. Continue through the
 [hardware options](#hardware-options), [guided skew calibration](#guided-skew-calibration)
 and finally [precision](#precision). If a dependency holds up one task,
 advance the others and return to it when the dependency clears. Apply
@@ -167,6 +170,11 @@ tests. Review the combined verification coverage again at the final tip.
   and measure PEROUT externally. Train and validate on separate data.
   Repeat after cold start and relock. Test fixtures with empty headers
   cannot establish external accuracy.
+- **10 MHz lock.** Measure the counter rate and PEROUT phase against
+  the original 10 MHz source over time. Vary its frequency by a known
+  amount and verify tracking with PHC rate adjustment disabled. Check
+  acquisition, absence at startup, loss, return and lane alignment after
+  relock. Timestamping the reference alone does not establish lock.
 - **Review material.** Publish build, wiring, installation, calibration,
   recovery and verification instructions with the implementation. Keep
   run logs and machine details outside the repository. Summarise measured
@@ -178,14 +186,16 @@ Investigate each option after bringing up the eight-input system.
 Implement and qualify the improvements that the hardware and wiring
 support. Document the evidence and trade-offs for each decision.
 
-- **External references.** Start with the 50 MHz input on J13 pin 38.
-  The prototype reached a fit. Verify it with a real signal before adding
-  probe-time selection with `clock` and `ref_rate`. Check presence, lock,
-  bounded fallback, loss and return, time invalidation and lane alignment.
-  A 24-bit divider cannot divide 50 MHz directly to 1 Hz. Choose a usable
-  measurement rate or extend the divider. Assess 10 MHz conditioning,
-  detection of source loss if a multiplier free-runs and independent
-  timestamps for each reference.
+- **10 MHz reference.** Evaluate J13 pin 38 for the 3.3 V CMOS input.
+  The 138C PLL needs at least 19 MHz at both its input and its phase
+  detector. Investigate closed-loop control of the sampling clock
+  using the incoming rising edges. Require no external multiplier.
+  Monitor the original input independently of the controlled clock.
+  Timestamp every 10,000,000th rising edge
+  for 1 Hz measurements (24-bit DIV = 9,999,999). Retain the eight
+  timestamp inputs and PEROUT. Verify the physical path before adding
+  probe-time selection with `clock` and `ref_rate`. Bound fallback during
+  selection and invalidate time on loss. Never switch a live PHC silently.
 - **Automatic bin calibration.** Establish whether an asynchronous source
   can reach each physical IDES14 sampler with its pad remaining input-only.
   The simulated switch alone cannot establish that. If external wiring

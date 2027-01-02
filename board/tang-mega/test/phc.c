@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Exercise a disposable MCTC PHC. Loop mode requires an external split signal from PEROUT. */
+/* Exercise a disposable MCTC PHC. Loop mode uses all inputs, single uses input 0. */
 #define _GNU_SOURCE
 #include <err.h>
 #include <fcntl.h>
@@ -29,9 +29,11 @@ static long long stamp(struct ptp_clock_time t)
 
 int main(int argc, char **argv)
 {
-	if (argc != 3 || (strcmp(argv[2], "loop") && strcmp(argv[2], "output")))
-		errx(1, "usage: phc /dev/ptpN loop|output");
+	if (argc != 3 || (strcmp(argv[2], "loop") && strcmp(argv[2], "output") &&
+			  strcmp(argv[2], "single")))
+		errx(1, "usage: phc /dev/ptpN loop|single|output");
 	int loop = strcmp(argv[2], "output");
+	unsigned int inputs = !strcmp(argv[2], "single") ? 1 : 8;
 	int fd = open(argv[1], O_RDWR | O_NONBLOCK);
 	CHECK(fd);
 	clockid_t clk = ((~(unsigned)fd) << 3) | 3;
@@ -78,7 +80,7 @@ int main(int argc, char **argv)
 	struct ptp_extts_request input = {};
 	if (loop) {
 		input.flags = PTP_ENABLE_FEATURE | PTP_RISING_EDGE | PTP_FALLING_EDGE;
-		for (input.index = 0; input.index < 8; input.index++)
+		for (input.index = 0; input.index < inputs; input.index++)
 			CHECK(ioctl(fd, PTP_EXTTS_REQUEST2, &input));
 	}
 	const int cycles = 64, period = 10000000, width = 3000000;
@@ -101,7 +103,7 @@ int main(int argc, char **argv)
 		}
 		printf("%u snapshots during periodic output\n", reads);
 	}
-	while (loop && total < 16*cycles) {
+	while (loop && total < (int)inputs*2*cycles) {
 		struct pollfd p = { .fd = fd, .events = POLLIN };
 		int ready = poll(&p, 1, 500);
 		CHECK(ready);
@@ -112,7 +114,7 @@ int main(int argc, char **argv)
 		if (!bytes || bytes % sizeof(*ev)) errx(1, "event read");
 		for (size_t j = 0; j < bytes / sizeof(*ev); j++) {
 			unsigned ch = ev[j].index;
-			if (ch >= 8 || count[ch] >= 2*cycles) errx(1, "unexpected channel %u", ch);
+			if (ch >= inputs || count[ch] >= 2*cycles) errx(1, "unexpected channel %u", ch);
 			int n = count[ch]++;
 			long long diff = stamp(ev[j].t) - (start + n/2*period + n%2*width);
 			if (llabs(diff) > 30)
@@ -126,9 +128,9 @@ int main(int argc, char **argv)
 	CHECK(ioctl(fd, PTP_PEROUT_REQUEST2, &out));
 	if (loop) {
 		input.flags = 0;
-		for (input.index = 0; input.index < 8; input.index++)
+		for (input.index = 0; input.index < inputs; input.index++)
 			CHECK(ioctl(fd, PTP_EXTTS_REQUEST2, &input));
-		printf("%d events across eight inputs, error %lld..%lld ns\n", total, min, max);
+		printf("%d events on %u input(s), error %lld..%lld ns\n", total, inputs, min, max);
 	}
 	puts("PHC checks passed");
 	close(fd);
