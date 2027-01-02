@@ -1,6 +1,6 @@
 import unittest
 
-from measure import Q, SECOND, summarize
+from measure import Loopback, Q, SECOND, summarize
 
 
 class Measurements(unittest.TestCase):
@@ -24,6 +24,18 @@ class Measurements(unittest.TestCase):
         self.assertEqual(summarize(data, {9: 1000}, 8)[9]["count"], 7998)
         with self.assertRaisesRegex(ValueError, "too few"):
             summarize(data, {9: 1000}, 9)
+
+    def test_loopback(self):
+        loop = Loopback()
+        loop.target = 1730000000999999999
+        edges = [loop.target*Q + n*SECOND + 8*Q + Q//4 for n in range(6)]
+        self.assertEqual(loop.check(edges, 6), dict(min_ns=8.25, max_ns=8.25))
+        for count in (5, 7):
+            with self.assertRaisesRegex(ValueError, "pulses"):
+                loop.check(edges, count)
+        edges[0] += 22*Q
+        with self.assertRaisesRegex(ValueError, "target"):
+            loop.check(edges, 6)
 
     def test_slip(self):
         for offset in (100, -100, 1000000):

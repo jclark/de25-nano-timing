@@ -27,7 +27,7 @@ def command(dev, expected, value):
 
 
 @contextlib.contextmanager
-def exclusive(board, name):
+def exclusive(board, name, *, measurement=False):
     source = board.source(name) if name else board.sources[0]
     with open("/run/lock/mctc-dock.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -69,7 +69,7 @@ def exclusive(board, name):
                         device = Device(bar, board, source, build, rows)
                         device.identity()
                         try:
-                            device.initialize()
+                            device.initialize(measurement=measurement)
                             yield device
                         finally:
                             device.close()

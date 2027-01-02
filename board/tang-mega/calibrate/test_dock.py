@@ -85,6 +85,22 @@ class TestDock(unittest.TestCase):
         write.assert_called_once_with(80, b"1", 0)
         self.assertFalse(clock.saved_prescaler)
 
+    def test_offline_dividers(self):
+        self.bar.data[0x90] = 14
+        self.reader.rows = {f"channel{i}": {"bin_centers": "0.0"} for i in range(11)}
+        for measurement, reload in ((True, 9999), (False, 0)):
+            self.bar.ops.clear()
+            self.reader.initialize(measurement=measurement)
+            divs = []
+            for op in self.bar.ops:
+                if isinstance(op, tuple):
+                    if op[0] == 0x8c:
+                        channel = op[1]
+                    if op[0] == 0x94:
+                        divs.append((channel, op[1]))
+            self.assertEqual(divs, [(8, reload), (9, reload)])
+            self.assertEqual(self.reader.enabled, 0)
+
     def test_order_and_fault(self):
         self.bar.data.update({0x28: 0x80000000, 0xc: 0x109})
         with self.assertRaises(CalError):

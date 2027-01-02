@@ -59,15 +59,18 @@ class Device:
         check(not any(self.rd(i) for i in (0x10, 0x18, 0x3c, 0xbc, 0x108)) and
               not self.rd(0x98) & 512, "card is busy")
 
-    def initialize(self):
+    def initialize(self, *, measurement=False):
         self.wr(0x108, 0)
         check(self.rd(0x108) == 0, "MSI active")
         self.release()
         for ch in range(11):
             self.wr(0x8c, ch)
             if ch in (8, 9):
-                self.wr(0x94, 0)
-                check(self.rd(0x94) == 0, "prescaler bypass failed")
+                # Bypass for slow jumper calibration only. An external
+                # oscillator must be divided before enabling capture.
+                reload = 9999 if measurement else 0
+                self.wr(0x94, reload)
+                check(self.rd(0x94) == reload, "prescaler readback failed")
             check(self.rd(0x90) == 14, "wrong channel capabilities")
             for k, expected in enumerate(self.rows[f"channel{ch}"]["bin_centers"].split()):
                 self.wr(0x9c, k)

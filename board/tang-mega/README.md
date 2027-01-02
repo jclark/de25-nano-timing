@@ -14,7 +14,9 @@ Older images can drive J14 pin 14. Disconnect expansion modules using
 the same nets. Turn off and disconnect all sources before reloading.
 Use 3.3 V CMOS signals on Dock 31005.
 
-J9 pins 3 and 4 are grounds. Pins 1 and 2 are power. J14 is an
+J9 is PMOD0, the left of the two black horizontal sockets along the
+top edge with the PCIe contacts down. Pins 11 and 12 are at the
+LAN end. J9 pins 3 and 4 are grounds. Pins 1 and 2 are power. J14 is an
 unpopulated footprint sharing the eight J9 signals. Use the fitted
 J9 sockets. Channels 0–7 support rising, falling or both edges.
 
@@ -69,7 +71,7 @@ Request rising edges through PTP_EXTTS_REQUEST2. Each stream retains
 the original tick and calibrated fraction of the first rising edge
 after enable and every Nth rising edge thereafter. A stopped source
 pauses its countdown. Disable and re-enable to restart the phase.
-Disable before changing N. Reserve N = 1 for a slow calibration source
+Disable before changing N. Reserve N = 1 for a slow calibration or loopback source
 with the 10 MHz source disconnected. A rebind restores both defaults.
 Phase starts independently of GPS. Compare changes in phase against
 simultaneous PPS and use the PPS interval to estimate local rate error.
@@ -110,10 +112,28 @@ fail the interval check on the stopped channel.
 Run `phc /dev/ptpN pps` with an external instrument on J13 pin 40
 to measure 1 PPS with 100 ms high time under register load. The test
 sets the PHC and exercises its rate controls before starting PEROUT.
-For PEROUT loopback use a jumper from J13 pin 40 to J9 pin 11
-(channel 0) with other sources removed. Run `phc /dev/ptpN single`
-on the bound idle clock. Loopback shares the oscillator. Use a
-separate time interval counter for absolute rate and jitter.
+For a simultaneous test leave the 10 MHz source on J13 pins 38 and 12.
+Remove any source from pin 16. Connect one jumper from J13 pin 40
+to J13 pin 16 on the same row. Pin 40 is next to 38 and pin 16 is two
+places left of ground. Leave the output on pin 14 clear.
+
+```sh
+sudo python3 measure.py "$BDF" --a 1 --loopback --seconds 10
+sudo python3 measure.py "$BDF" --a 1000 --loopback --seconds 10
+```
+
+This drives 1 PPS with 100 ms high time and temporarily bypasses
+division on channel 9. It checks the number of rising edges, their
+timestamps within 30 ns of the PHC targets and silence at the next
+target after cancellation. Channel 8 remains the phase reference
+unless GPS PPS is connected and selected. Remove the jumper before
+reconnecting a second oscillator.
+
+To capture both polarities instead, disconnect the other signals and
+move the jumper to J13 pin 40 and J9 pin 11 (channel 0). Run
+`phc /dev/ptpN single` on the bound idle clock. Loopback shares the
+oscillator. Use a separate time interval counter for absolute rate
+and jitter.
 
 ## Sampler
 
@@ -374,6 +394,17 @@ output pulse back through simulated inputs. The physical design
 connects each pad directly to its IDES14 cell. Gowin rejects a
 fabric switch between the buffer and IDES14 (CK0013). The switch
 cannot supply automatic bin measurements on these pads.
+
+For unrounded intervals on a stock kernel, stop all clients and build
+the native helper in the unpacked release directory. With 10 MHz on
+pin 38 and J13 pin 14 clear, run
+`sudo python3 intervals.py "$BDF" --save intervals.json`. This uses
+exclusive offline access, sets both dividers to 10,000 and records
+channel 8 alongside fixed-divider feedback on channel 10. The program
+reports the standard deviation of single intervals and of nonoverlapping
+four-interval spans on channel 8. Periodic timing error can cancel over
+some spans. These statistics include oscillator noise. They do not
+establish precision between channels. Reset the PHC time after rebind.
 
 For a check of one channel with [bins.py](test/bins.py), build the native
 helper in the unpacked release directory and run
