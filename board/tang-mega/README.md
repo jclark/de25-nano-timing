@@ -24,6 +24,39 @@ can produce the first hit. A stopped clock can leave a hit registered.
 Reset masks it until the pipeline has refilled, including the first
 counter edge after relock.
 
+## PCIe register access
+
+Gowin's controller presents PCIe packets to the [endpoint](dock_endpoint.sv).
+[The bridge generator](bridge.py) uses Migen, LitePCIe and LiteX to
+produce Verilog that translates requests into AXI4-Lite transfers and
+constructs read completions. Linux accesses the clock directly through
+BAR0 and one MSI vector. There is no DMA engine or dependency on the
+LitePCIe Linux driver.
+
+Use aligned 32-bit reads and writes. A request must fit in one beat with
+a three- or four-word memory header, one data word for writes, no errors
+and both packet boundaries. The receiver rejects malformed framing,
+other lengths, poison, digests, tags wider than eight bits, processing
+hints and address translation. These requests can time out. The hard controller
+must report the matching BAR and the host must use a 1 MiB BAR0.
+Partial accesses, misaligned addresses, other BARs and high offsets go
+to an inert page. Such writes have no effect and reads return zero.
+The bridge keeps the low address bits needed for the completion.
+
+| BAR0 offset | Register |
+|---|---|
+| 0x000–0x0ff | [MCTC 0.3](../../doc/interface.md) |
+| 0x100 | Transport signature `MSI1` (0x4d534931) |
+| 0x104 | Transport revision 1 |
+| 0x108 | Write bit 0 to arm or clear it to mask. Read bit 0 for armed and bit 1 for busy |
+
+Each message consumes one arm. Acknowledgement releases the busy flag.
+A rearm during transmission remains effective when acknowledgement
+arrives. The host must flush posted control writes with a read before
+leaving the interrupt lock. The register clock must continue to run if the
+sampler stops. The prototype PCI ID is shared with unrelated images
+and cannot identify this function for automatic binding.
+
 ## Verification
 
 Run from the repository root. The first command uses Lean, Yosys with
@@ -40,6 +73,31 @@ cover the digital logic. The vendor simulation checks both polarities in
 every bin, wraparound and restart. A second bench drives sixteen simulated
 lanes with different reset delays. It interrupts a pending hit between
 system clock edges and checks alignment again after relock.
+
+For the PCIe checks, set `LITEX_PYTHON` to a Python interpreter with
+Migen 0.9.2, LiteX 2026.8 and LitePCIe 2026.8. The bridge uses BSD
+2-Clause components. Keep their notices with redistributed builds.
+The Gowin tools, simulation models and device IP are external inputs.
+
+```sh
+fpga/lean/check-rtl.sh PcieRx PcieRegs Msi
+board/tang-mega/sim/pcie.sh
+```
+
+The bench sends packets through the generated bridge, the AXI adapter
+and the clock core. It checks completion headers and stalls, address
+aliasing, table replacement, skew control, a stopped counter, simultaneous
+edges, MSI rearm and link reset. Verilator runs the generated RTL with
+a digital sampler. That run also injects known bin counts while another
+channel captures and checks delivery and miss accounting under FIFO
+saturation. Icarus runs the vendor lanes before and after generic
+Yosys synthesis. The first Icarus run lowers the generated bridge's
+combinational processes to avoid repeated scheduling in zero time.
+
+The bench uses 17 channels including one internal channel. It feeds the
+output pulse back through simulated inputs. The digital calibration
+switch ahead of IDES14 is a simulation assumption. Its physical routing
+and the calibration source remain open.
 
 The physical input count, reset distribution, sampling phase and timing
 margins still require a fit and board measurements. The benches use

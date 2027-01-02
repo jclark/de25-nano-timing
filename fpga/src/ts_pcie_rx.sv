@@ -17,7 +17,7 @@ module ts_pcie_rx (
     wire wr = header[30];
     wire [7:0] expected = wide ? (wr ? 8'hf8 : 8'hf0) : (wr ? 8'hf0 : 8'he0);
     // Allow TC and the two ordinary attribute bits. Reject poison,
-    // digest, processing hints, address translation and extended tags.
+    // digest, processing hints, address translation and tags wider than eight bits.
     wire accept = sop && eop && err == 0 && lanes == expected &&
                   (header & 32'h9f8f_cfff) == 1;
     wire [19:0] addr = wide ? rx[147:128] : rx[179:160];
