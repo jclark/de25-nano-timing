@@ -27,6 +27,9 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   A [short delay line](plan/delay-line.md) is a fallback.
 - [Repository restructuring](plan/restructure.md). Separate the shared code
   from the DE25-Nano design, make room for other boards and rename the repository.
+- [Tang Mega 138K NEO Dock](plan/tang-mega.md). Refactor the Linux driver
+  and calibration program independently, then integrate and qualify the
+  PCIe clock on the Dock.
 - [Port to the MicroPhase PE300](plan/pe300.md). Move the gateware to an
   Artix-7 PCIe card, with cross-timestamps through PCIe PTM.
 
