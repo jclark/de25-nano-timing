@@ -35,6 +35,24 @@ After reload the stale descriptor must return `ENODEV` and the device
 link must open the new PHC. The console log goes in `build/verify/qemu/`.
 The host checks below exercise changing register values, IRQs and SMTG.
 
+The [PCI guest](pci/run.sh) needs an uncompressed arm64 Linux Image
+with fractional PTP, MSI, generic PCI host, initramfs and devtmpfs, plus
+the matching modules from an `MCTC_PCI=y` build. Use a QEMU build
+with `vfio-user-pci`, aarch64-linux-gnu-gcc, cpio and Python 3.10
+or later. Run from the repository root.
+
+```sh
+kernel/verify/pci/run.sh /path/to/Image /path/to/modules
+```
+
+This boots a separate initramfs without a disk or network. A small
+[device fixture](pci/device.py) presents a synthetic BAR0 and one MSI.
+After a successful clock read the guest enables channel 8 through
+PTP_EXTTS_REQUEST2. Two Q16 events must reach userspace with signed
+residuals of −0.5 and +0.25 ns. The fixture advances time on reads
+and completes calibration immediately. Use the real board checks for
+PCIe ordering, physical clocks, timing and controller recovery.
+
 ## Scope
 
 The [independent Lean model](../../fpga/lean/driver.md) has its own
