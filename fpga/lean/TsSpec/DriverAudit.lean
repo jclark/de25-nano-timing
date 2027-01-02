@@ -5,6 +5,7 @@ import TsSpec.Micro.Divide
 import TsSpec.CalPort
 import TsSpec.DeliveryExample
 import TsSpec.SerialDelivery
+import TsSpec.MsiService
 import TsSpec.Tables
 import TsSpec.Startup
 import Lean
@@ -29,6 +30,7 @@ run_cmd do
     ``Record.observed, ``Record.convert, ``Delivery.Reported.public_event,
     ``TsSpec.Micro.Serdes.exact_hit, ``TsSpec.Micro.Serdes.bounded, ``TsSpec.Micro.Serdes.multiple,
     ``TsSpec.Micro.Serdes.gap, ``TsSpec.Micro.Serdes.pair, ``Delivery.serial_delivery,
+    ``MsiService.masked, ``MsiService.result, ``MsiService.pending,
     ``Delivery.capture_to_notification, ``Delivery.board_delivery, ``Examples.Delivery.edge,
     ``Startup.restored, ``Startup.busy_refuses, ``Startup.Attempt.continues, ``Startup.Attempts.sound,
     ``initial_tables, ``Session.tables, ``Tables.read, ``Session.safe, ``Session.rearm, ``Session.removed, ``Probe.start, ``Probe.channels, ``Probe.names, ``convert.exact, ``Lifetime.Prefix.live,

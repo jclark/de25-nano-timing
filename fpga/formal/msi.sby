@@ -5,7 +5,7 @@ cover
 [options]
 prove: mode prove
 cover: mode cover
-depth 8
+depth 10
 
 [engines]
 smtbmc bitwuzla

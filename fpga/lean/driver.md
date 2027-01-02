@@ -101,6 +101,14 @@ bit. A level interrupt requires neither operation. The model covers
 the order of the calls. The attachment is responsible for making each
 call take effect before it returns.
 
+[MSI service](TsSpec/MsiService.lean) connects that sequence to the
+clocked message generator. During a reset-free drain the level and
+acknowledgement can vary on every edge. Acknowledgement can also arrive
+on either write edge, or after rearm. Once service and any outstanding
+acknowledgement are complete, a pending level causes a request on the
+next edge exactly when the session permits rearm. This assumes ordered
+delivery of the writes, with no intervening control writes.
+
 The history projection keeps the state needed for these invariants.
 For instance, output service can change the pulse state while preserving
 the channel registers. Its detailed timing contract is proved separately.

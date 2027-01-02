@@ -278,7 +278,7 @@ Use `fpga/formal/check.py --list` to check the inventory alone.
   It assumes ideal clocks with twelve sampling instants per tick and independent resolved inputs on four channels split between the two header groups and the internal group.
   Once the pipeline fills, a window with at most one transition gives the correct hit, direction, tick and bin, including the borrow at counter wrap.
 - `msi.sby` proves one request per software arm, with at most one message in flight.
-  Covers include masking, reset during transmission and rearming before or during acknowledgement.
+  Covers include masking, reset during transmission and rearming before, during or after acknowledgement.
 - `serial.sby` proves the four-bin and fourteen-bin serial decoder by induction.
   It checks adjacent valid words, ambiguity, bin, polarity and the original tick.
   Run `fpga/sim/run-serial.sh` to compare every window with Lean and Verilator.
