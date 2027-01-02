@@ -8,6 +8,9 @@ from pathlib import Path
 import re
 import tempfile
 
+# Socket order J8, J9, followed by the three J13 lanes.
+OSIDES_SAMPLES = (64, 64, 8, 8, 8, 64, 64, 8, 14, 14, 14)
+
 
 def require(condition, message):
     if not condition:
@@ -88,9 +91,9 @@ def identify(bdf, manifest):
 
 def layout(manifest):
     if manifest["bins"] == 64:
-        require(manifest["inputs"] == "Y21 AA20 AA19 AB20 P19 P16 R18 T18 C13 A13".split() and
+        require(manifest["inputs"] == "AA19 AA20 AB21 Y21 R18 P16 T21 P19 C13 A13".split() and
                 manifest["skew"] == "C14" and manifest["perout"] == "E13" and
-                manifest["samples_per_tick"] == [64, 64, 8, 8]*2 + [14]*3, "wrong mixed layout")
+                manifest["samples_per_tick"] == list(OSIDES_SAMPLES), "wrong mixed layout")
     else:
         require(manifest["bins"] == 14 and "samples_per_tick" not in manifest and
                 manifest["inputs"] == "P19 R19 T21 U21 P16 R17 R18 T18 E19 B20".split() and

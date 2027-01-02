@@ -26,7 +26,7 @@
                 .pin(lanes[k]), .q(raw14[(k-8)*14+:14]), .samples(data14[(k-8)*14+:14]),
                 .clk_f(count_clk), .valid14(valid14), .cnt_f(count), .hit(hit[k]),
                 .falling(falling[k]), .tick(tick[k]), .bin(bin[k]), .ambiguous());
-        end else if (k % 4 < 2) begin: fine
+        end else if (k == 0 || k == 1 || k == 5 || k == 6) begin: fine
             fine_input sampler (.fast(fast), .qp(qp), .n(n), .qn(qn), .clk_f(count_clk),
                 .locked(locked), .pin(lanes[k]), .cnt_f(count), .hit(hit[k]),
                 .falling(falling[k]), .tick(tick[k]), .bin(bin[k]), .ambiguous());

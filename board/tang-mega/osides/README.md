@@ -8,7 +8,7 @@ the PHC. The two 10 MHz inputs measure external sources.
 ## Wiring
 
 Check the running, replacement and boot images before wiring the Dock.
-The previous loopback image **drives J9 pin 5**. Remove its jumper
+The early loopback image **drives J9 pin 5**. Remove its jumper
 before using either pin as an independent input. The regular 14-bin
 image has a [different pinout](../README.md#wiring). Use 3.3 V CMOS
 signals with a common ground. Leave the camera disconnected and J14
@@ -16,24 +16,31 @@ empty. Both share PMOD signals.
 
 With PCIe contacts down and DIP switches on the right, J9 is the
 left socket near LAN and J8 is the right socket near HDMI. The
-numbers run in the same direction on both sockets. Odd pins are
-farther from the PCB.
+numbers run in the same direction on both sockets. All four SMA
+inputs use the row **farther from the PCB**. Count from pin 5 toward
+the LAN end on each socket. The sockets share the same daughterboard
+pinout. Their fine inputs occupy different positions.
 
-| PMOD pin | J8 channel | J8 pad | J9 channel | J9 pad | Sampler | Nominal spacing |
-|---|---|---|---|---|---|---|
-| 11 | 0 | Y21 | 4 | P19 | OSIDES64 | 156.25 ps |
-| 7 | 1 | AA20 | 5 | P16 | OSIDES64 | 156.25 ps |
-| 5 | 2 | AA19 | 6 | R18 | IDES8 | 1.25 ns |
-| 6 | 3 | AB20 | 7 | T18 | IDES8 | 1.25 ns |
+| Channel | Socket | Pin | FPGA pad | Sampler | Nominal spacing |
+|---|---|---|---|---|---|
+| 0 | J8 | 5 | AA19 | OSIDES64 | 156.25 ps |
+| 1 | J8 | 7 | AA20 | OSIDES64 | 156.25 ps |
+| 2 | J8 | 9 | AB21 | IDES8 | 1.25 ns |
+| 3 | J8 | 11 | Y21 | IDES8 | 1.25 ns |
+| 4 | J9 | 5 | R18 | IDES8 | 1.25 ns |
+| 5 | J9 | 7 | P16 | OSIDES64 | 156.25 ps |
+| 6 | J9 | 9 | T21 | OSIDES64 | 156.25 ps |
+| 7 | J9 | 11 | P19 | IDES8 | 1.25 ns |
 
 On J13, start at the bottom right corner and count left along the row
 nearest PCIe. Leave pin 10 free. **Pin 11 opposite ground is 5 V.**
 
 ```text
 LAN end            J9                          J8             HDMI end
-             11   9   7   5   3   1      11   9   7   5   3   1   far
+Channel       7   6   5   4               3   2   1   0
+Pin          11   9   7   5   3   1      11   9   7   5   3   1   far
              12  10   8   6   4   2      12  10   8   6   4   2   near PCB
-                              G  3V3                      G  3V3
+                             GND 3V3                     GND 3V3
                          (both rows)                 (both rows)
 
 J13                                  11    9    7    5    3    1   DIP end
@@ -85,8 +92,10 @@ For [guided calibration](../README.md#guided-calibration) use
 `./mctc-skew --dry-run tang-mega-osides` to preview the wiring.
 Disconnect both oscillators and the loopback. Keep one jumper end on
 **J13 pin 4** and move the other between the eight PMOD inputs.
-The program uses the active manifest and table lengths to select
-the wiring and excludes unused entries from phase coverage.
+Use the manifest for this build. Earlier mixed images also had 64
+table entries but used different pins and sampler assignments.
+The calibration program rejects the old map and excludes unused
+entries from phase coverage.
 
 ## Verification
 
@@ -105,8 +114,9 @@ The sampler bench checks the vendor model, both polarities, word
 alignment, double edges, one-bit reversals and restart against the
 Lean model and generated vectors. The bank test exercises each input
 separately, then simultaneous PMOD edges and two 10 MHz signals.
-The PCIe bench exercises the
-64-entry table and the last bin through the digital sampler interface.
+The PCIe bench exercises the 64-entry table and the last bin through
+the digital sampler interface. The fit checker verifies the pad,
+sampler type, clock connections and sample data paths on each lane.
 Check each fit independently before a volatile load.
 
 Use the [Linux attachment](../README.md#linux-attachment) with the

@@ -10,7 +10,7 @@ import sys
 here = Path(__file__).resolve().parent
 root = here.parents[1]
 pins = 'P19 R19 T21 U21 P16 R17 R18 T18'.split()
-osides_pins = 'Y21 AA20 AA19 AB20 P19 P16 R18 T18'.split()
+osides_pins = 'AA19 AA20 AB21 Y21 R18 P16 T21 P19'.split()
 
 
 def replace(text, old, new):

@@ -1,8 +1,9 @@
 # Tang Mega 138K NEO Dock
 
 For the [OSIDES64 image](osides/README.md), use its separate wiring
-and calibration instructions. It uses both PMOD sockets and J13
-pins 2, 4, 6 and 8. The earlier experimental image drives J9 pin 5.
+and calibration instructions. It uses pins 5, 7, 9 and 11 on both
+PMOD sockets and J13 pins 2, 4, 6 and 8. The early loopback image
+drives J9 pin 5.
 The wiring below applies to the regular 14-bin image.
 
 The 138C uses its onboard 50 MHz oscillator for continuous 700 MHz

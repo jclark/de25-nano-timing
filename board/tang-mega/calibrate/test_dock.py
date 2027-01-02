@@ -55,10 +55,16 @@ class TestDock(unittest.TestCase):
     def test_mixed(self):
         self.assertEqual(MIXED.export("pcie")["source"], ("J13", 4))
         self.assertEqual([MIXED.input_name(i) for i in MIXED.inputs],
-                         [f"{h} pin {n}" for h in ("J8", "J9") for n in (11, 7, 5, 6)])
-        self.assertEqual(MIXED.indices(2), list(range(4, 64, 8)))
+                         [f"{h} pin {n}" for h in ("J8", "J9") for n in (5, 7, 9, 11)])
+        for i in MIXED.inputs:
+            fine = i in (0, 1, 5, 6)
+            self.assertIn("OSIDES64" if fine else "IDES8", MIXED.input_pin(i)["long"])
+            self.assertEqual(MIXED.indices(i), list(range(64) if fine else range(4, 64, 8)))
+        for pin in MIXED.export("pcie")["pins"]:
+            if pin["header"] in ("J8", "J9") and pin["n"] % 2 == 0:
+                self.assertIsNone(pin["channel"])
         self.assertEqual(MIXED.indices(10), [2, 6, 11, 16, 20, 25, 29, 34, 38, 43, 48, 52, 57, 61])
-        for i, count in enumerate((64, 64, 8, 8)*2 + (14,)*3):
+        for i, count in enumerate((64, 64, 8, 8, 8, 64, 64, 8, 14, 14, 14)):
             centers = MIXED.physical_centers(i, [(k+.5)*10/64 for k in range(64)])
             self.assertEqual(centers, [(k+.5)*10/count for k in range(count)])
             self.assertEqual(MIXED.physical_centers(i, list(range(64))), MIXED.indices(i))
@@ -74,11 +80,13 @@ class TestDock(unittest.TestCase):
 
     def test_mixed_layout(self):
         m = dict(bins=64, part="GW5AST-138C", board="neo-dock-31005", frequency=100000000,
-                 inputs="Y21 AA20 AA19 AB20 P19 P16 R18 T18 C13 A13".split(),
+                 inputs="AA19 AA20 AB21 Y21 R18 P16 T21 P19 C13 A13".split(),
                  skew="C14", perout="E13", samples_per_tick=list(MIXED.samples_per_tick),
                  divmask=0x300, nref=0, mctc=3, internal=1, automatic=False)
         self.assertEqual(_dock.layout(m), 64)
         for change in (dict(bins=14), dict(perout_copy="R18"), dict(skew="A15"),
+                       dict(inputs="Y21 AA20 AA19 AB20 P19 P16 R18 T18 C13 A13".split()),
+                       dict(samples_per_tick=[64, 64, 8, 8, 64, 64, 8, 8, 14, 14, 14]),
                        dict(inputs=m["inputs"][::-1]), dict(samples_per_tick=[64]*11)):
             with self.assertRaises(ValueError):
                 _dock.layout(dict(m, **change))

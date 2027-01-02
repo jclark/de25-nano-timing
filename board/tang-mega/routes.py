@@ -1,6 +1,9 @@
 """Routed clock, skew and sampling checks at each correlated SDF corner."""
 import re
 
+# Channel order follows the four SMA positions on J8, then J9, then J13.
+OSIDES_SAMPLES = (64, 64, 8, 8, 8, 64, 64, 8, 14, 14, 14)
+
 
 def check_routes(project, report, osides=False):
     lanes = 11
@@ -108,11 +111,17 @@ def check_routes(project, report, osides=False):
     fast14 = 'clocks/pll14/CLKOUT0'
 
     def fine(i):
-        return osides and i < 8 and i % 4 < 2
+        return osides and OSIDES_SAMPLES[i] == 64
 
     def sampler(i):
         group = ('reference_input.' if i >= 8 else 'fine.' if fine(i) else 'standard.') if osides else ''
         return f'ch[{i}].{group}sampler/'
+
+    if osides:
+        for i, n in enumerate(OSIDES_SAMPLES):
+            kind = {64: 'OSIDES64', 8: 'IDES8', 14: 'IDES14'}[n]
+            if f'(CELLTYPE "{kind}")\n   (INSTANCE {sampler(i)}cell_in)' not in sdf:
+                raise ValueError(f'expected {kind} on channel {i}')
 
     def payload():
         # IDES8 fixes three low bits. In the 14-to-64 midpoint map
@@ -260,7 +269,12 @@ def check_routes(project, report, osides=False):
                         raise ValueError('unmatched fine clock')
                 for j in range(64):
                     wire(sampler(ch)+f'align/b_{j}_s0/D', cell+f'Q{j}')
-            elif osides and ch >= 8:
+            elif osides and ch < 8:
+                if wire(cell+'FCLK', fast) != route:
+                    raise ValueError('unmatched standard clock')
+                for j in range(8):
+                    wire(sampler(ch)+f'b_{j}_s0/D', cell+f'Q{j}')
+            elif osides:
                 if wire(cell+'FCLK', fast14) != wire('clocks/divider14/HCLKIN', fast14):
                     raise ValueError('unmatched reference clock')
             else:

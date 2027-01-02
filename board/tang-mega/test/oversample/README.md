@@ -3,7 +3,8 @@
 **Compile and simulate only. Never program these images.** The fitter
 assigns arbitrary output pins for the parity signals that keep the
 samplers in the design. There is no PCIe endpoint or MCTC core.
-The [normal wiring](../../README.md#wiring) applies to the MCTC image.
+See the [regular](../../README.md#wiring) and
+[mixed](../../osides/README.md#wiring) MCTC wiring guides.
 
 ## Input sockets
 
@@ -18,12 +19,13 @@ uses one external signal pin. These are Sipeed schematic pin numbers.
 | J8 | 11 12 9 10 7 8 5 6 | Y21 Y22 AB21 AB22 AA20 AA21 AA19 AB20 | 11, 7, 5 |
 | J13 | 38 16 14 | E19 B20 A15 | 16 |
 
-Use J9 pins 11 and 7 for two OSIDES64 inputs. The same pair on J8
-allows four together. J9 pins 11 and 9 compete for I/O logic.
+The mixed MCTC image uses OSIDES64 on J8 pins 5 and 7 and J9 pins
+7 and 9. The remaining positions on the four-SMA boards use IDES8.
+J9 pins 11 and 9 compete for OSIDES64 I/O logic.
 OSIDES32 is placeable on every listed pad individually. Use one
 signal per pair for four OSIDES32 channels on a socket. The even
 PMOD pins have zero reported clock delays in the SDF, so the route
-check rejects them. **J13 pin 14 is an output on the MCTC image.**
+check rejects them. **J13 pin 14 is an output on the regular MCTC image.**
 
 Both PMODs are in bank 4. The four 400 MHz phases occupy all four
 fast clock lines in that bank. A separate 700 MHz IDES14 clock
@@ -54,7 +56,7 @@ Icarus Verilog. Run from this directory.
 
 ```sh
 ./sim.sh
-./matrix.sh f---f jf---f f---f------f---f
+./matrix.sh x-f-f-x jx-x-f-f x-f-f-x----x-x-f-f:B2
 ./fit.sh --------hfh:R0
 ```
 
@@ -69,8 +71,10 @@ Use `f` for OSIDES64, `h` for OSIDES32, `x` for IDES8 at 400 MHz,
 `b` for IDES14 at 700 MHz and `-` to skip a pin. Trailing omissions
 are optional. Append `:B2` for a local bank 4 PLL and divider or
 `:R0` for bank 2. This places the optional 700 MHz pair on the other
-bank. For example, `f---f---bbbf---f:B2` puts four fine inputs on the
-PMODs and three IDES14 inputs on J13.
+bank. The selector `x-f-f-x----x-x-f-f:B2` checks all eight PMOD
+positions used by the mixed image. The probe numbers lanes in selector
+order. The full PCIe build checks MCTC channel order and the mixed
+image’s J13 pins.
 
 Each build prints its directory. The checker compares the pad map,
 sampler types, clock nets, fitted delay estimates at all three corners

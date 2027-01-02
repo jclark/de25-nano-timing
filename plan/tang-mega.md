@@ -220,20 +220,22 @@ support. Document the evidence and trade-offs for each decision.
   Expand beyond eight only for a useful wiring arrangement that passes
   routing, clock and simultaneous capture checks. The 16 simulated lanes
   exercise the design at scale and set no minimum for the board.
-- **PMOD inputs.** Use four EXTS inputs on each socket with identical
-  wiring for a four-SMA daughterboard. Number J8 before J9.
+- **PMOD inputs.** Use pins 5, 7, 9 and 11 in the row farther from
+  the PCB on each socket. This lets the Tang Mega 138K and Tang Primer
+  25K share one four-SMA daughterboard. The Primer can use five
+  OSIDES64 inputs across its three sockets with this pinout.
 
-  | Socket | Pin 11 | Pin 7 | Pin 5 | Pin 6 |
+  | Socket | Pin 5 | Pin 7 | Pin 9 | Pin 11 |
   |---|---|---|---|---|
-  | J8 | EXTS 0 | EXTS 1 | EXTS 2 | EXTS 3 |
-  | J9 | EXTS 4 | EXTS 5 | EXTS 6 | EXTS 7 |
+  | J8 | EXTS 0 · AA19 | EXTS 1 · AA20 | EXTS 2 · AB21 | EXTS 3 · Y21 |
+  | J9 | EXTS 4 · R18 | EXTS 5 · P16 | EXTS 6 · T21 | EXTS 7 · P19 |
 
-  Use OSIDES64 on pins 11 and 7 and IDES8 on pins 5 and 6. Defer
-  carry-chain interpolation.
+  Use OSIDES64 on channels 0, 1, 5 and 6 and IDES8 on channels
+  2, 3, 4 and 7. Defer carry-chain interpolation.
 
   For the [mixed image](../board/tang-mega/osides/README.md#wiring),
-  verify the channel number with a pulse on each pin. The previous
-  experiment drove J9 pin 5.
+  verify the channel number with a pulse on each pin. The early
+  loopback experiment drove J9 pin 5.
 - **J13 timing.** For the eight-input PMOD design, use the first four
   even pins. With PCIe contacts down and switches on the right, start
   at the bottom right corner and count left. Leave pin 10 free.

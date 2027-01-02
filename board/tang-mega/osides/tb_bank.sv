@@ -17,6 +17,8 @@ module tb_bank;
     assign count = counter;
     always @(posedge count_clk) counter <= counter + 1;
 
+    // Independent expectation for the fine inputs on J9 and J8.
+    localparam bit [7:0] FINE = 8'b0110_0011;
     bit checking;
     int seen[11];
     bit [63:0] first[11];
@@ -27,7 +29,7 @@ module tb_bank;
             if (!seen[i]) first[i] = tick[i];
             if (tick[i] - first[i] !== 64'(seen[i]*5))
                 $fatal(1,"interval %d edge %d tick %d",i,seen[i],tick[i]);
-            if (i<8 && bin[i] !== (i%4<2 ? 6'd2 : 6'd4))
+            if (i<8 && bin[i] !== (FINE[i] ? 6'd2 : 6'd4))
                 $fatal(1,"PMOD bin %d on %d",bin[i],i);
             seen[i]++;
         end

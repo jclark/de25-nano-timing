@@ -3,8 +3,9 @@ from functools import partial
 
 from skewcal.board import Board, Source
 from . import tang_mega as dock
+from ._dock import OSIDES_SAMPLES
 
-INPUTS = tuple((h, n) for h in ("J8", "J9") for n in (11, 7, 5, 6))
+INPUTS = tuple((h, n) for h in ("J8", "J9") for n in (5, 7, 9, 11))
 DRAWING = {
     **dock.DRAWING,
     "art": [(*part[:5], "", "metal") if part[5:6] == ("J8",) else part
@@ -19,7 +20,10 @@ DRAWING = {
 
 def pin(h, n):
     p = dock.pin(h, n, INPUTS, perout=2)
-    if h == "J13" and n in (6, 8):
+    if p["channel"] is not None:
+        sampler = "OSIDES64" if OSIDES_SAMPLES[p["channel"]] == 64 else "IDES8"
+        p.update(long=f"{h} socket, {sampler}")
+    elif h == "J13" and n in (6, 8):
         p.update(short="10M", long="10 MHz input")
     return p
 
@@ -39,8 +43,8 @@ BOARD = Board(
                   "routes": {h: [(4, 84), (4, 42), (4, -11)] for h in ("J8", "J9")}}
            for name in ("pcie", "pcie-fixed")},
     jumper=("Start on **J13 pin 4**. Use a male plug for J8 or J9. "
-            "Odd pins are farther from the PCB.",
+            "Use pins 5, 7, 9 and 11 in the row farther from the PCB.",
             "Avoid **J13 pin 11 (5 V)**, pin 2 and PMOD pins 1–4."),
     matches=partial(dock.matches, bins=64),
     build_info=partial(dock.discover, bins=64, inputs=INPUTS, output=4),
-    offline=dock.offline, tick_ps=10000, bins=64, samples_per_tick=(64, 64, 8, 8)*2 + (14,)*3)
+    offline=dock.offline, tick_ps=10000, bins=64, samples_per_tick=OSIDES_SAMPLES)

@@ -7,7 +7,7 @@ import re
 import sys
 import tempfile
 from prepare import prepare, pins
-from routes import check_routes
+from routes import OSIDES_SAMPLES, check_routes
 
 
 def require(ok, message):
@@ -42,7 +42,7 @@ def check(project, osides=False):
     ports = report.split('7. Pinout by Port Name')[-1].split('8. All Package Pins')[0]
     expected = dict(sys_clk_p='V22', pcie_rstn='W11', rst_n='AB13', pout='C18', skew_pad='A15')
     expected.update({"osc[0]": "E19", "osc[1]": "B20"})
-    inputs = 'Y21 AA20 AA19 AB20 P19 P16 R18 T18'.split() if osides else pins
+    inputs = 'AA19 AA20 AB21 Y21 R18 P16 T21 P19'.split() if osides else pins
     if osides:
         expected.update(pout='E13', skew_pad='C14')
         expected.update({"osc[0]": "C13", "osc[1]": "A13"})
@@ -97,7 +97,7 @@ def check(project, osides=False):
                     internal=1, divmask=0x300, nref=0, automatic=False)
     if osides:
         manifest.update(inputs=inputs + ['C13', 'A13'], perout='E13', skew='C14',
-                        samples_per_tick=[64, 64, 8, 8]*2 + [14]*3)
+                        samples_per_tick=list(OSIDES_SAMPLES))
     record = project / 'manifest.json'
     if record.exists():
         require(json.loads(record.read_text()) == manifest, 'original manifest mismatch')
