@@ -20,8 +20,8 @@ def load():
     found = [importlib.import_module("%s.%s" % (__name__, m.name)).BOARD
              for m in pkgutil.iter_modules(__path__) if not m.name.startswith("test_")]
     if not found:
-        raise CalError("There are no board descriptions. Run the program from a checkout of "
-                       "the repository.")
+        raise CalError("There are no board descriptions. Run the mctc-skew that "
+                       "calibrate/build.sh makes.")
     return {b.name: b for b in found}
 
 

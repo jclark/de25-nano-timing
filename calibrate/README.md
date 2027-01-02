@@ -1,6 +1,6 @@
 # Skew calibration
 
-`skew.py` measures the [skew](../doc/how-it-works.md#skew-calibration) of the MCTC's external timestamp inputs.
+`mctc-skew` measures the [skew](../doc/how-it-works.md#skew-calibration) of the MCTC's external timestamp inputs.
 It runs on the board and shows a web page that guides you in connecting a jumper to one pin after another.
 The result is a file of corrections that you can load into the driver.
 
@@ -15,12 +15,17 @@ Leave one end on **JP2 pin 40**, the corner pin in the outer row at the ADC end.
 Move the other end to each input in turn. Disconnect other signals from those inputs and leave any 50 Ω termination off.
 Core 0.18 and module 0.17 use the FPGA's ring oscillator, so you can leave the 10 MHz inputs empty.
 
-The program needs its board's files as well as this directory, so clone the whole repository on the board and run
+The program is one file. Make it on your computer and copy it to the machine with the MCTC:
 
 ```
-git clone https://github.com/jclark/de25-nano-timing
-cd de25-nano-timing/calibrate
-sudo ./skew.py
+calibrate/build.sh
+scp build/calibrate/mctc-skew MACHINE:
+```
+
+On that machine, run
+
+```
+sudo ./mctc-skew
 ```
 
 It prints the addresses to open in a browser, on port 8080. By default any machine on the local network can connect, including a phone.
@@ -29,7 +34,7 @@ Turn the drawing until it matches the board in front of you, then follow the ste
 The program sees which input the signal arrives at. It tells you if the jumper is on the wrong pin and starts measuring when it is on the right one.
 
 `--dry-run` simulates the board, on any computer and without root. There is no real jumper: click a pin on the drawing to connect a pretend one there.
-Run `./skew.py --help` for the other options.
+Run `./mctc-skew --help` for the other options.
 
 The program leaves busy inputs alone and needs channel 20 free. Stop the calibration on the page or press Ctrl-C in the terminal when finished.
 Closing the browser leaves the program running. After a crash, first make sure nobody is using channels 0–15 or 20.
@@ -55,7 +60,7 @@ The ring methods leave both periodic outputs alone.
 The file is saved in the current directory and can be downloaded from the page. To apply it, stop any program using the inputs and run
 
 ```
-sudo ./skew.py load FILE
+sudo ./mctc-skew load FILE
 ```
 
 Each `channelN` line is the skew in nanoseconds, in the form that [`channelN/skew`](../doc/install.md#input-skew) takes.
@@ -96,7 +101,7 @@ It can also run on another machine and use the JSON interface described at the t
 
 Everything specific to a board is in one module in that board's directory, such as [`de25_nano.py`](../board/de25-nano/calibrate/de25_nano.py).
 It defines `BOARD`, with the inputs, pins, signal sources, drawing and instructions.
-`skewcal.boards` looks for these modules in `board/*/calibrate/` and beside itself, where a package can put them.
+`skewcal.boards` looks for these modules in `board/*/calibrate/` and beside itself, where `build.sh` puts them. `mctc-skew` is a zip archive of `skew.py`, `skewcal` and every board's module, which Python runs without unpacking.
 
 On real hardware the program follows `/dev/ptp_mctc` to its device and asks each board whether the device is its own.
 It takes the counter's rate from the image's `build-info.json`. A dry run simulates the DE25-Nano unless you name another board after `--dry-run`.

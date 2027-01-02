@@ -125,7 +125,7 @@ function done() {
     <p>${n} inputs measured. You can remove the jumper. The results are in one file:</p>
     <p class="file"><a class="main button" href="/api/file" download>Download</a> <code>${esc(f.name)}</code></p>
     ${f.path ? `<p>There is a copy ${state.dry_run ? "on this machine" : "on the board"}. To apply one, run this on the board:</p>
-      <pre>sudo ./skew.py load ${esc(/^[\w./~-]+$/.test(f.path) ? f.path : "'" + f.path.replaceAll("'", "'\\''") + "'")}</pre>`
+      <pre>sudo ./mctc-skew load ${esc(/^[\w./~-]+$/.test(f.path) ? f.path : "'" + f.path.replaceAll("'", "'\\''") + "'")}</pre>`
     : `<p class="note">${esc(f.error)} Copy the download to the board to load it.</p>`}
     ${state.dry_run ? `<p class="note">The numbers are invented, so <code>load</code> refuses this file.</p>`
     : `<p class="note">Load it again each time the board restarts. Calibrate again after changing the FPGA image.</p>`}`);

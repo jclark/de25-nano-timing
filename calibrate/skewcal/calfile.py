@@ -13,7 +13,7 @@ def render(results, device, now):
     lines = [
         "# Skew of the MCTC's timestamp inputs, in nanoseconds, for rising edges.",
         "# Positive: the input reports an edge later than the reference does.",
-        "# Apply on the same board with the same FPGA image: sudo ./skew.py load FILE",
+        "# Apply on the same board with the same FPGA image: sudo ./mctc-skew load FILE",
         "# Measured %s on %s" % (time.strftime("%Y-%m-%d %H:%M:%S %z", now),
                                  socket.gethostname()),
     ]

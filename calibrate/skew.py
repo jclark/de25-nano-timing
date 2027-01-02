@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Measure the relative delay (skew) of the MCTC's timestamp inputs.
 
-    sudo ./skew.py                 guide the user from a web page
-    ./skew.py --dry-run [BOARD]    the same with a simulated board
-    sudo ./skew.py load FILE       apply a saved calibration
+    sudo ./mctc-skew                 guide the user from a web page
+    ./mctc-skew --dry-run [BOARD]    the same with a simulated board
+    sudo ./mctc-skew load FILE       apply a saved calibration
 
+build.sh makes mctc-skew from this file and the rest of the program.
 Python standard library only. See README.md.
 """
 
@@ -55,7 +56,7 @@ def calibrate(args):
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "load":
-        p = argparse.ArgumentParser(prog="skew.py load", description="Apply a saved calibration.")
+        p = argparse.ArgumentParser(prog="mctc-skew load", description="Apply a saved calibration.")
         p.add_argument("file")
         p.add_argument("--force", action="store_true",
                        help="load a file made with another FPGA image")
@@ -63,8 +64,9 @@ def main():
     known = boards.load()
     sources = list(dict.fromkeys(s.name for b in known.values() for s in b.sources))
     p = argparse.ArgumentParser(
+        prog="mctc-skew",
         description="Measure the skew of the MCTC's inputs, guided by a web page.",
-        epilog="To apply a saved calibration: skew.py load FILE")
+        epilog="To apply a saved calibration: mctc-skew load FILE")
     p.add_argument("--source", choices=sources,
                    help="ring with variable or fixed division, or Ethernet PHC "
                         "(default: ring if available, otherwise ethernet)")
@@ -90,4 +92,4 @@ if __name__ == "__main__":
     try:
         main()
     except (CalError, OSError) as e:
-        sys.exit("skew.py: %s" % e)
+        sys.exit("mctc-skew: %s" % e)
