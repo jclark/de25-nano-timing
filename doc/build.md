@@ -2,6 +2,7 @@
 
 This repository builds two Debian packages: the FPGA core image and the Linux kernel module's source for DKMS.
 Both are built against [de25-nano-debian](https://github.com/jclark/de25-nano-debian), which must be built first.
+It also builds the skew calibration program, which needs nothing from there.
 This repository has no standalone FPGA build of its own.
 
 Everything that the builds and checks write goes in `build/`, which Git ignores.
@@ -10,6 +11,7 @@ You can delete it, or any directory in it, at any time.
 | Directory | Contents |
 |---|---|
 | `build/fpga`, `build/kernel` | The packages and the files that go with them |
+| `build/calibrate` | The skew calibration program |
 | `build/quartus` | The Quartus build tree, several hundred megabytes |
 | `build/base` | A clone of de25-nano-debian, if you do not supply one |
 | `build/sim`, `build/formal`, `build/lean`, `build/verify` | Simulations, SymbiYosys runs, compiled proofs, and comparisons of the RTL and driver with the Lean model |
@@ -483,3 +485,21 @@ The script stops if the module's version string does not match the kernel releas
 The package version is in `kernel/VERSION`.
 
 The driver sources are intended for `drivers/ptp/` in a Linux kernel tree, together with the device tree binding in `kernel/binding/`.
+
+## Calibration program
+
+```
+calibrate/build.sh
+```
+
+This takes a second and needs only Python 3.
+It writes `build/calibrate/mctc-skew`, a single file with the whole [skew calibration program](../calibrate/README.md) and the description of every board in `board/*/calibrate/`.
+The file is a zip archive that Python 3 runs directly, on any architecture. Copy it to a machine with an MCTC and run it there.
+
+To test the file that was built, run the browser workflow on it. This needs Node 22 or later and Chrome:
+
+```
+node calibrate/test_browser.mjs build/calibrate/mctc-skew --dry-run
+```
+
+The [README](../calibrate/README.md#tests) lists the other tests.
