@@ -5,7 +5,9 @@ It runs on the board and shows a web page that guides you in connecting a jumper
 The result is a file of corrections that you can load into the driver.
 
 For the Tang Mega 138K use the [Dock guide](../board/tang-mega/README.md#guided-calibration).
-J13 pin 14 supplies the calibration signal to J9 and J13. Channel 10 reads it back. A stock kernel can use the offline PCI reader.
+The regular image uses J13 pin 14 for J9 and J13. The
+[mixed image](../board/tang-mega/osides/README.md) uses J13 pin 4 for J8 and J9.
+Channel 10 reads the output back. A stock kernel can use the offline PCI reader.
 The wiring and installation instructions below are for the DE25-Nano.
 
 The fractional PTP reader needs Python 3 and nothing outside its standard library.

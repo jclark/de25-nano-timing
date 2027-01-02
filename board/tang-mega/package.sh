@@ -1,11 +1,11 @@
 #!/bin/bash
 # Assemble a local release from an already checked fit. Never program the board.
 set -euo pipefail
-[[ $# == 1 ]] || { echo 'usage: package.sh PROJECT' >&2; exit 2; }
+[[ $# == 1 || ($# == 2 && $2 == --osides) ]] || { echo 'usage: package.sh PROJECT [--osides]' >&2; exit 2; }
 project=$(realpath "$1")
 cd "$(dirname "$0")"/../..
 [[ -f "$project/manifest.json" ]]
-python3 -B board/tang-mega/check.py "$project"
+python3 -B board/tang-mega/check.py "$project" "${@:2}"
 out=$(mktemp -d "$PWD/build/tang-mega/138c/release.XXXXXXXX")
 name=jclark-mctc-pci
 pkg=$name-dkms
@@ -72,6 +72,10 @@ mkdir "$release"
 dpkg-deb --root-owner-group -b "$root" "$release/${pkg}_${version}_all.deb"
 cp "$project"/{manifest.json,impl/pnr/pcie_dma_demo.fs} "$release/"
 cp board/tang-mega/README.md "$release/"
+if [[ $# == 2 ]]; then
+    mkdir "$release/osides"
+    cp board/tang-mega/osides/{README.md,loop_ticks.py} "$release/osides/"
+fi
 cp board/tang-mega/calibrate/_dock.py "$release/dock.py"
 cp board/tang-mega/calibrate/bar.c "$release/"
 cp board/tang-mega/test/{measure.py,intervals.py,phc.c,bins.py,pairs.py,offline.py,restore.sh,source.py} "$release/"
@@ -88,7 +92,7 @@ for name in ('litex', 'litepcie', 'migen'):
     license, = [f.locate() for f in dist.files if f.name == 'LICENSE']
     p(name + '.LICENSE').write_bytes(license.read_bytes())
 PY
-sha256sum * >SHA256SUMS
+find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS
 cd ..
 tar -czf mctc-138c.tar.gz mctc-138c
 sha256sum "$out/mctc-138c.tar.gz"

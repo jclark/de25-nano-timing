@@ -92,7 +92,7 @@ class Device:
 
     def bins(self, ch):
         with open("%s/channel%d/bin_centers" % (self.sysfs, ch)) as f:
-            return [float(x) for x in f.read().split()]
+            return self.board.physical_centers(ch, [float(x) for x in f.read().split()])
 
     def in_use(self):
         """Channels another program has enabled.

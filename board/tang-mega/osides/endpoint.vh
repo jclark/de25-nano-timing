@@ -1,5 +1,4 @@
-    wire tl_rx_wait, count_clk, fast, qp, n, qn, locked;
-    assign pmod_out = pout;
+    wire tl_rx_wait, count_clk, fast, qp, n, qn, fast14, word14, locked;
     assign tl_int_msinum = 5'd0;
     reg [1:0] link_sync = 0;
     always @(posedge tlp_clk)
@@ -7,7 +6,7 @@
 
     dock_clock clocks (
         .clk(tlp_clk), .reference(sys_clk_p), .clk_f(count_clk),
-        .fast(fast), .qp(qp), .n(n), .qn(qn), .locked(locked));
+        .fast(fast), .qp(qp), .n(n), .qn(qn), .fast14(fast14), .word14(word14), .locked(locked));
     wire [1:0] mode;
     wire drive, sense;
     ts_skew_div skew_source (.ring_clk(serdes_refclk), .run(mode[0]), .fixed_div(mode[1]),
@@ -17,8 +16,17 @@
     wire [63:0] count, tick [11];
     wire [10:0] hit, falling;
     wire [5:0] bin [11];
+    wire [41:0] raw14, data14;
+    wire valid14;
+    word_transfer transfer (.word14(word14), .clk_f(count_clk), .locked(locked),
+        .data(raw14), .result(data14), .valid(valid14));
     for (genvar k=0; k<11; k++) begin: ch
-        if (k < 4) begin: fine
+        if (k >= 8) begin: reference_input
+            reference_input_lane sampler (.fast14(fast14), .word14(word14), .locked(locked),
+                .pin(lanes[k]), .q(raw14[(k-8)*14+:14]), .samples(data14[(k-8)*14+:14]),
+                .clk_f(count_clk), .valid14(valid14), .cnt_f(count), .hit(hit[k]),
+                .falling(falling[k]), .tick(tick[k]), .bin(bin[k]), .ambiguous());
+        end else if (k % 4 < 2) begin: fine
             fine_input sampler (.fast(fast), .qp(qp), .n(n), .qn(qn), .clk_f(count_clk),
                 .locked(locked), .pin(lanes[k]), .cnt_f(count), .hit(hit[k]),
                 .falling(falling[k]), .tick(tick[k]), .bin(bin[k]), .ambiguous());

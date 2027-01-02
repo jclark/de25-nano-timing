@@ -46,7 +46,7 @@ def main():
         Path("manifest.json").read_text()))))
     streams = {8: [], 10: []}
     with args.save.open("x") as out:
-        with _offline.exclusive(tang_mega.BOARD, "pcie-fixed", measurement=True) as device:
+        with _offline.exclusive(tang_mega.configured(), "pcie-fixed", measurement=True) as device:
             device.prepare()
             device.listen(streams)
             deadline = time.monotonic()+25

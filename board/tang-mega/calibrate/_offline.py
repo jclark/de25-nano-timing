@@ -35,7 +35,7 @@ def exclusive(board, name, *, measurement=False):
         check(board.matches(dev), "wrong PHC parent")
         build = board.build_info(dev)
         rows = _dock.snapshot(dev)
-        _dock.validate(rows, board.internal + 1)
+        _dock.validate(rows, board.internal + 1, board.bins)
         check(build == board.build_info(dev), "tables changed")
         check(_dock.read(dev/"skew_source") == "off", "source is active")
         driver = (dev/"driver").resolve(strict=True)
@@ -81,7 +81,7 @@ def exclusive(board, name, *, measurement=False):
             if not (dev/"driver").exists():
                 (driver/"bind").write_text(dev.name)
             check(board.matches(dev), "driver rebind failed")
-            _dock.restore(dev, rows)
+            _dock.restore(dev, rows, board.bins)
             check(board.build_info(dev) == build, "calibration identity changed")
             subprocess.run(["udevadm", "settle", "--timeout=5"], check=True)
             check(Path(ptp.sysfs(os.stat(ptp.MCTC_DEV))) == dev, "PHC link changed")

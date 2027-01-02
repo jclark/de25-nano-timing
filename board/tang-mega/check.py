@@ -42,9 +42,10 @@ def check(project, osides=False):
     ports = report.split('7. Pinout by Port Name')[-1].split('8. All Package Pins')[0]
     expected = dict(sys_clk_p='V22', pcie_rstn='W11', rst_n='AB13', pout='C18', skew_pad='A15')
     expected.update({"osc[0]": "E19", "osc[1]": "B20"})
-    inputs = 'P19 P16 Y21 AA20 T18 AA19 AB20 C19'.split() if osides else pins
+    inputs = 'Y21 AA20 AA19 AB20 P19 P16 R18 T18'.split() if osides else pins
     if osides:
-        expected['pmod_out'] = 'R18'
+        expected.update(pout='E13', skew_pad='C14')
+        expected.update({"osc[0]": "C13", "osc[1]": "A13"})
     expected.update({f'pps[{i}]': pin for i, pin in enumerate(inputs)})
     for line in ports.splitlines():
         if '|' not in line or 'Port Name' in line:
@@ -54,9 +55,9 @@ def check(project, osides=False):
         require(fields[16] == '3.3', 'wrong bank voltage ' + name)
         if name.startswith('osc[') or (osides and name.startswith('pps[')):
             require(pull == 'DOWN', 'undriven oscillator input ' + name)
-        require(drive == ('8' if name in ('pout', 'skew_pad', 'pmod_out') else 'OFF'), line)
+        require(drive == ('8' if name in ('pout', 'skew_pad') else 'OFF'), line)
         require(expected.pop(name, None) == pad.split('/')[0] and fixed == 'Y' and
-                direction == dict(pout='out', skew_pad='io', pmod_out='out').get(name, 'in') and standard == 'LVCMOS33',
+                direction == dict(pout='out', skew_pad='io').get(name, 'in') and standard == 'LVCMOS33',
                 'unexpected pin ' + line)
     require(not expected, f'missing pins {expected}')
     tr = (pnr / 'pcie_dma_demo.tr').read_text()
@@ -70,7 +71,10 @@ def check(project, osides=False):
         for i in range(4):
             require(re.search(rf' phase{i} +Generated +2\.500 +400\.000MHz +{i*.625:.3f} +.*clocks/pll/CLKOUT{i}', tr),
                     f'phase {i}')
-        require(re.search(r'--OSIDES64 +\| 4\b', report) and re.search(r'--IDES8 +\| 7\b', report),
+        for clk, rate in [('fast14', 700), ('word14', 100)]:
+            require(re.search(rf' {clk} +Generated +[.0-9]+ +{rate}\.000MHz', tr), clk)
+        require(re.search(r'--IDES14 +\| 3\b', report) and
+                re.search(r'--OSIDES64 +\| 4\b', report) and re.search(r'--IDES8 +\| 4\b', report),
                 'wrong sampler count')
     else:
         require(re.search(r' +fast +Generated +[.0-9]+ +700\.000MHz', tr), 'fast')
@@ -92,7 +96,8 @@ def check(project, osides=False):
                     bins=64 if osides else 14, inputs=inputs + ['E19', 'B20'], perout='C18', skew='A15',
                     internal=1, divmask=0x300, nref=0, automatic=False)
     if osides:
-        manifest.update(perout_copy='R18', samples_per_tick=[64]*4 + [8]*7)
+        manifest.update(inputs=inputs + ['C13', 'A13'], perout='E13', skew='C14',
+                        samples_per_tick=[64, 64, 8, 8]*2 + [14]*3)
     record = project / 'manifest.json'
     if record.exists():
         require(json.loads(record.read_text()) == manifest, 'original manifest mismatch')

@@ -19,8 +19,8 @@ def histogram(device, channel, n):
     # nonuniform tables. Ties would hide the original bin index.
     centers = device.rows[f"channel{channel}"]["bin_centers"].split()
     phases = [min(65535, (skew_q32(value) * 65536 + 5 * Q32) // (10 * Q32))
-              for value in centers]
-    if len(set(phases)) != 14:
+              for value in (centers[i] for i in device.board.indices(channel))]
+    if len(set(phases)) != len(phases):
         raise CalError("install distinct bin centers before measuring")
     counts = Counter()
     device.prepare()
@@ -50,6 +50,17 @@ def centers(counts):
     return out
 
 
+def table(board, channel, counts):
+    # Fill unused entries with the next active centre for a monotone row.
+    active = dict(zip(board.indices(channel), centers(counts), strict=True))
+    value = active[max(active)]
+    row = []
+    for i in reversed(range(board.bins)):
+        value = active.get(i, value)
+        row.append(value)
+    return row[::-1]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("bdf")
@@ -67,9 +78,10 @@ def main():
     tang_mega.CONFIG = Path("dock-test.json")
     tang_mega.CONFIG.write_text(json.dumps(dict(unit="test", manifest=json.loads(
         Path("manifest.json").read_text()))))
+    board = tang_mega.configured()
     runs = []
     for name in ["pcie" if args.compare_variable else "pcie-fixed", "pcie-fixed"]:
-        with _offline.exclusive(tang_mega.BOARD, name) as device:
+        with _offline.exclusive(board, name) as device:
             counts = histogram(device, args.channel, args.samples)
         runs.append(counts)
         print(name, counts, "widest ps", round(10000 * max(counts)/args.samples, 2), flush=True)
@@ -77,7 +89,7 @@ def main():
     print("validation total variation", round(distance, 5))
     if min(map(min, runs)) == 0 or distance > 0.05:
         raise CalError("unstable bin counts")
-    print("training centers (ns)", *centers(runs[0]))
+    print("training centers (ns)", *table(board, args.channel, runs[0]))
 
 
 if __name__ == "__main__":

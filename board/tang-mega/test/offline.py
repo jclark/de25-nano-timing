@@ -14,7 +14,6 @@ from skewcal import CalError, ptp
 from skewcal.boards import _dock, _offline, tang_mega
 from skewcal.measure import MAX_UNEVEN, Q32, unevenness
 
-board = tang_mega.BOARD
 dev = Path("/sys/bus/pci/devices") / sys.argv[1]
 clock_dir, = (dev/"ptp").glob("ptp[0-9]*")
 ptp.MCTC_DEV = "/dev/" + clock_dir.name
@@ -22,6 +21,7 @@ _offline.LIBRARY = Path("mctc-bar.so").resolve()
 tang_mega.CONFIG = Path("dock-test.json")
 tang_mega.CONFIG.write_text(json.dumps(dict(unit="test", manifest=json.loads(
     Path("manifest.json").read_text()))))
+board = tang_mega.configured()
 initial = _dock.snapshot(dev)
 if not board.matches(dev):
     raise SystemExit("wrong card")
@@ -57,7 +57,7 @@ def interrupt(args, device):
 
 try:
     _dock.write(dev/"channel0/skew", "-0.375")
-    _dock.write(dev/"channel1/bin_centers", " ".join(str(i/2) for i in range(14)))
+    _dock.write(dev/"channel1/bin_centers", " ".join(str(i/(8 if board.bins == 64 else 2)) for i in range(board.bins)))
     _dock.write(dev/"channel8/prescaler", "10000")
     wanted = _dock.snapshot(dev)
     for mode in ("pcie", "pcie-fixed", "pcie"):
@@ -97,4 +97,4 @@ try:
         raise CalError("failed interrupt recovery")
     print("PASS interrupted capture, binding and correction recovery")
 finally:
-    _dock.restore(dev, initial)
+    _dock.restore(dev, initial, board.bins)

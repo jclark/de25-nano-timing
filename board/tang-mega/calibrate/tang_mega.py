@@ -33,23 +33,25 @@ DRAWING = {
     ]}
 
 
-def pin(header, n):
-    # J9 is a right-angle socket. Unfold its mating face above the board.
-    j9 = header == "J9"
-    x = (27.77 if j9 else 60.83) - (n-1)//2 * 2.54
-    y = (1.33 if n % 2 else 3.87) if j9 else (65.29 if n % 2 else 67.83)
-    channel = INPUTS.index((header, n)) if (header, n) in INPUTS else None
+def pin(header, n, inputs=INPUTS, perout=40):
+    # Unfold the right-angle sockets above the board.
+    pmod = header in ("J9", "J8")
+    x = {"J9": 27.77, "J8": 50.77, "J13": 60.83}[header] - (n-1)//2 * 2.54
+    y = (1.33 if n % 2 else 3.87) if pmod else (65.29 if n % 2 else 67.83)
+    channel = inputs.index((header, n)) if (header, n) in inputs else None
     kind, short, name = "other", "", "unused"
     if channel is not None:
         kind, short = "input", "in %d" % channel
-        name = "J9 socket" if j9 else "10 MHz input"
-    elif j9 and n <= 2:
+        name = header + " socket" if pmod else "10 MHz input"
+    elif pmod and n <= 2:
         kind, short, name = "power", "3V3", "3.3 V supply"
-    elif j9 or n == 12:
+    elif (pmod and n in (3, 4)) or (header == "J13" and n == 12):
         kind, short, name = "gnd", "GND", "ground"
+    elif pmod:
+        pass
     elif n == 11:
         kind, short, name = "power", "5 V", "5 V supply"
-    elif n == 40:
+    elif n == perout:
         kind, short, name = "other", "OUT", "PEROUT output"
     elif n in (29, 30):
         kind, short, name = "power", "avoid", "configurable link"
@@ -57,11 +59,19 @@ def pin(header, n):
                 short=short, long=name, channel=channel)
 
 
-def matches(device):
-    return (Path(device)/"driver").resolve().name == "ptp-jclark-mctc"
+def matches(device, bins=14):
+    dev = Path(device)
+    return ((dev/"driver").resolve().name == "ptp-jclark-mctc" and
+            len((dev/"channel0/bin_centers").read_text().split()) == bins)
 
 
-def discover(device):
+def configured():
+    from ._dock import layout
+    from .tang_mega_osides import BOARD as mixed
+    return mixed if layout(json.loads(CONFIG.read_text())["manifest"]) == 64 else BOARD
+
+
+def discover(device, bins=14, inputs=INPUTS, output=14):
     from ._dock import identify, snapshot, validate
     path = CONFIG
     try:
@@ -71,12 +81,12 @@ def discover(device):
             raise ValueError("invalid card label")
         dev = identify(Path(device).name, manifest)
         if (not dev.samefile(device) or manifest["mctc"] != 3 or manifest["internal"] != 1
-                or manifest["skew"] != "A15" or not (dev/"skew_source").exists()):
+                or manifest["bins"] != bins or not (dev/"skew_source").exists()):
             raise ValueError("wrong source or device")
         rows = snapshot(dev)
-        validate(rows, 11)
+        validate(rows, 11, bins)
         tables = [rows[f"channel{i}"]["bin_centers"] for i in range(11)]
-        key = json.dumps([unit, dev.name, manifest["image_id"], "J13-14", INPUTS, tables])
+        key = json.dumps([unit, dev.name, manifest["image_id"], f"J13-{output}", inputs, tables])
         return dict(version=manifest["image_id"], fpga_sha256=manifest["sha256"],
                     counter_hz=manifest["frequency"], path_id=hashlib.sha256(key.encode()).hexdigest())
     except (OSError, ValueError, KeyError, TypeError) as e:

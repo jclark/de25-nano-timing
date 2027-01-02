@@ -22,14 +22,14 @@ class Device:
     def __init__(self, board, source=None):
         self.board = board
         self.source = board.source(source) if source else board.sources[0]
-        self.tick, self.bin_count = board.tick_ps, board.bins
+        self.tick = board.tick_ps
         self.tick_ns = self.tick / 1000
         self.stopped = False
         rng = random.Random(25)
         self.delay = {ch: 13300 + rng.gauss(0, 90) for ch in board.inputs}
         self.centers = {}
         for ch in (*board.inputs, board.internal):
-            widths = [rng.uniform(0.7, 1.3) for _ in range(self.bin_count)]
+            widths = [rng.uniform(0.7, 1.3) for _ in board.indices(ch)]
             scale, at, table = self.tick / sum(widths), 0, []
             for w in widths:
                 table.append((at + w * scale, at + w * scale / 2))
@@ -77,7 +77,7 @@ class Device:
     def _stamp(self, ch, ps):
         tick, phase = divmod(ps, self.tick)
         table = self.centers[ch]
-        k = min(bisect.bisect_left(table, (phase,)), self.bin_count - 1)
+        k = min(bisect.bisect_left(table, (phase,)), len(table) - 1)
         return (int(tick) * self.tick * Q32 + int(table[k][1] * Q32)) // 1000
 
     def read(self, timeout):

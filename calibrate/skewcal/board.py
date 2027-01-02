@@ -53,6 +53,25 @@ class Board:
 
     offline: Callable | None = None
 
+    # A sampler can address a subset of the common correction table.
+    samples_per_tick: tuple = ()
+
+    def indices(self, ch):
+        n = self.samples_per_tick[ch] if self.samples_per_tick else self.bins
+        return [(2*i+1)*self.bins//(2*n) for i in range(n)]
+
+    def physical_centers(self, ch, values):
+        """Centres for estimating phase coverage, in ns."""
+        if not self.samples_per_tick:
+            return values
+        indices = self.indices(ch)
+        tick = self.tick_ps / 1000
+        # The default table rounds to a grid finer than the sampler.
+        # Inferring widths from rounded centres compounds that error.
+        if all(abs(values[i] - tick*(i+0.5)/self.bins) < 1e-6 for i in indices):
+            return [tick*(i+0.5)/len(indices) for i in range(len(indices))]
+        return [values[i] for i in indices]
+
     def source(self, name):
         for s in self.sources:
             if s.name == name:

@@ -1,36 +1,61 @@
 # OSIDES64 on the 138K NEO Dock
 
-This experimental SRAM image uses four fine inputs and seven standard
-inputs. All channels share the same 100 MHz PHC, FIFO, Linux driver and
-10 ns PEROUT grid. The onboard oscillator drives the PHC. The two 10 MHz
-inputs are for measurement.
+Build with `--osides` for four fine PMOD inputs, four standard PMOD
+inputs and three IDES14 lanes on J13. They share one 100 MHz PHC,
+the MCTC FIFO and the Linux PCI driver. The onboard oscillator clocks
+the PHC. The two 10 MHz inputs measure external sources.
 
 ## Wiring
 
-**J9 pin 5 is an output.** The regular 14-bin image uses it as an input.
-Remove any source from that pin before loading. Check the running, new
-and boot images against the [Dock wiring](../README.md#wiring). Use
-3.3 V CMOS. Leave the camera disconnected when using J8.
+Check the running, replacement and boot images before wiring the Dock.
+The previous loopback image **drives J9 pin 5**. Remove its jumper
+before using either pin as an independent input. The regular 14-bin
+image has a [different pinout](../README.md#wiring). Use 3.3 V CMOS
+signals with a common ground. Leave the camera disconnected and J14
+empty. Both share PMOD signals.
 
-| Channel | Connector and pin | FPGA | Function |
-|---|---|---|---|
-| 0 | J9.11 | P19 | Fine input |
-| 1 | J9.7 | P16 | Fine input |
-| 2 | J8.11 | Y21 | Fine input |
-| 3 | J8.7 | AA20 | Fine input |
-| 4 | J9.6 | T18 | Standard input |
-| 5 | J8.5 | AA19 | Standard input |
-| 6 | J8.6 | AB20 | Standard input |
-| 7 | J13.39 | C19 | Standard input |
-| 8 | J13.38 | E19 | Prescaled standard input |
-| 9 | J13.16 | B20 | Prescaled standard input |
-| 10 | J13.14 | A15 | Skew output with standard feedback |
-| — | J13.40 and J9.5 | C18 and R18 | Two copies of PEROUT |
+With PCIe contacts down and DIP switches on the right, J9 is the
+left socket near LAN and J8 is the right socket near HDMI. The
+numbers run in the same direction on both sockets. Odd pins are
+farther from the PCB.
 
-For a single loopback, jumper J9 pin 5 to pin 7. Both are in the
-row farther from the PCB. J13 pin 38 can keep its 10 MHz source
-and pin 12 its ground. J13 pin 40 can feed pin 16 if no other
-source is connected there.
+| PMOD pin | J8 channel | J8 pad | J9 channel | J9 pad | Sampler | Nominal spacing |
+|---|---|---|---|---|---|---|
+| 11 | 0 | Y21 | 4 | P19 | OSIDES64 | 156.25 ps |
+| 7 | 1 | AA20 | 5 | P16 | OSIDES64 | 156.25 ps |
+| 5 | 2 | AA19 | 6 | R18 | IDES8 | 1.25 ns |
+| 6 | 3 | AB20 | 7 | T18 | IDES8 | 1.25 ns |
+
+On J13, start at the bottom right corner and count left along the row
+nearest PCIe. Leave pin 10 free. **Pin 11 opposite ground is 5 V.**
+
+```text
+LAN end            J9                          J8             HDMI end
+             11   9   7   5   3   1      11   9   7   5   3   1   far
+             12  10   8   6   4   2      12  10   8   6   4   2   near PCB
+                              G  3V3                      G  3V3
+                         (both rows)                 (both rows)
+
+J13                                  11    9    7    5    3    1   DIP end
+                                     12   10    8    6    4    2
+                                    GND    -    B    A   CAL  OUT
+                              PCIe contacts
+```
+
+| J13 pin | Pad | Function |
+|---|---|---|
+| 2 | E13 | PEROUT on the 10 ns grid |
+| 4 | C14 | Calibration output with internal feedback to channel 10 |
+| 6 | C13 | 10 MHz A to channel 8 |
+| 8 | A13 | 10 MHz B to channel 9 |
+| 12 | — | Ground |
+
+For PMOD loopback, connect **J13 pin 2 to J8 pin 7**. Connect the
+10 MHz square wave to J13 pin 6 and its ground to pin 12. For
+`measure.py --loopback`, move the jumper from J8 pin 7 to J13 pin 8
+and disconnect source B first. Each oscillator channel counts rising
+edges independently. Divide by 10,000,000 for 1 PPS or 10,000 for
+1 kHz. The first pulse has arbitrary phase relative to GPS PPS.
 
 ## Sampling
 
@@ -41,12 +66,27 @@ across three adjacent samples removes an isolated one-bit reversal,
 including at word boundaries. The shared decoder rejects windows
 that still contain multiple transitions.
 
-The IDES8 channels use one 400 MHz DDR clock for 1.25 ns spacing.
-Each channel exposes a 64-entry table. IDES8 uses only entries
-4, 12, …, 60. Their nominal centres are 78.125 ps above the eight
-interval midpoints. The regular image has 714 ps spacing on every
-channel. The guided calibration package assumes that image's pinout
-and rejects this profile. No calibration data is required at startup.
+The IDES8 inputs use the first 400 MHz phase on both edges. A second
+PLL derives 700 MHz from the same 50 MHz oscillator for the three
+IDES14 lanes. Both dividers produce 100 MHz. An eight-word buffer
+transfers all three lanes together. A synchronized flag starts the
+reader once, then both pointers advance every tick. Loss of either
+lock resets both banks and invalidates the measurement interval. The
+phase between banks can change on restart. A constant offset cancels
+in a drift measurement and in relative PMOD skew.
+
+The driver exposes 64 correction entries per lane. IDES8 uses entries
+4, 12, …, 60. IDES14 uses 2, 6, 11, 16, 20, 25, 29, 34, 38, 43, 48,
+52, 57 and 61. With the default table, rounding to these entries adds
+at most 78.125 ps to the midpoint error. These spacings describe
+sampling resolution. Measuring accuracy requires an independent signal.
+
+For [guided calibration](../README.md#guided-calibration) use
+`./mctc-skew --dry-run tang-mega-osides` to preview the wiring.
+Disconnect both oscillators and the loopback. Keep one jumper end on
+**J13 pin 4** and move the other between the eight PMOD inputs.
+The program uses the active manifest and table lengths to select
+the wiring and excludes unused entries from phase coverage.
 
 ## Verification
 
@@ -58,18 +98,21 @@ board/tang-mega/osides/sim.sh
 board/tang-mega/sim/pcie.sh
 board/tang-mega/build.sh --osides
 python3 -B board/tang-mega/check.py PROJECT --osides
+board/tang-mega/package.sh PROJECT --osides
 ```
 
 The sampler bench checks the vendor model, both polarities, word
 alignment, double edges, one-bit reversals and restart against the
-Lean model and generated vectors. The PCIe bench exercises the
+Lean model and generated vectors. The bank test exercises each input
+separately, then simultaneous PMOD edges and two 10 MHz signals.
+The PCIe bench exercises the
 64-entry table and the last bin through the digital sampler interface.
 Check each fit independently before a volatile load.
 
 Use the [Linux attachment](../README.md#linux-attachment) with the
 matching build ID. Pass `--osides` after the build ID to
-`test/run.sh` on the idle, unbound card. For the J9 jumper and a
-10 MHz input on J13 pin 38, run on an idle, bound PHC as root.
+`test/run.sh` on the idle, unbound card. For the PMOD jumper and a
+10 MHz input on J13 pin 6, run on an idle, bound PHC as root.
 
 ```sh
 for hz in 1 10 100 1000; do

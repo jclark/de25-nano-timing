@@ -231,10 +231,9 @@ support. Document the evidence and trade-offs for each decision.
   Use OSIDES64 on pins 11 and 7 and IDES8 on pins 5 and 6. Defer
   carry-chain interpolation.
 
-  The [experimental image](../board/tang-mega/osides/README.md#wiring)
-  numbers J9 first and drives J9 pin 5. Change the FPGA mapping,
-  manifest, calibration wiring and loopback tests together. Verify the
-  channel number with a pulse on each pin before using the new map.
+  For the [mixed image](../board/tang-mega/osides/README.md#wiring),
+  verify the channel number with a pulse on each pin. The previous
+  experiment drove J9 pin 5.
 - **J13 timing.** For the eight-input PMOD design, use the first four
   even pins. With PCIe contacts down and switches on the right, start
   at the bottom right corner and count left. Leave pin 10 free.
@@ -248,7 +247,7 @@ support. Document the evidence and trade-offs for each decision.
   | 12 | — | Ground, opposite 5 V on pin 11 |
 
   Retain 700 MHz IDES14 sampling for both inputs and the calibration
-  feedback. The baseline and experimental images use the old J13 map.
+  feedback. The default 14-bin image retains the old J13 map.
   Check all pin directions against the running and boot images before
   rewiring.
 

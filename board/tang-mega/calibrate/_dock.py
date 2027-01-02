@@ -30,7 +30,8 @@ def snapshot(dev):
             for p in sorted(dev.glob("channel[0-9]*"))}
 
 
-def validate(rows, channels):
+def validate(rows, channels, bins):
+    require(bins in (14, 64), "wrong table size")
     require(isinstance(rows, dict) and set(rows) == {f"channel{i}" for i in range(channels)},
             "wrong channel set")
     for name, row in rows.items():
@@ -41,14 +42,14 @@ def validate(rows, channels):
                     "missing or invalid prescaler")
         require(isinstance(row, dict) and set(row) == keys, "incomplete row")
         values = row["bin_centers"].split(" ")
-        require(len(values) == 14 and all(re.fullmatch(r"-?[0-9]+\.[0-9]{1,10}", v)
+        require(len(values) == bins and all(re.fullmatch(r"-?[0-9]+\.[0-9]{1,10}", v)
                                           for v in [*values, row["skew"]]), "bad values")
 
 
-def restore(dev, rows):
+def restore(dev, rows, bins):
     previous = snapshot(dev)
-    validate(previous, 11)
-    validate(rows, 11)
+    validate(previous, 11, bins)
+    validate(rows, 11, bins)
     changed = []
     try:
         for name, row in rows.items():
@@ -81,14 +82,25 @@ def identify(bdf, manifest):
             "wrong device or build")
     require(manifest["pci_id"] == "22c2:4d43" and read(dev/"vendor") == "0x22c2" and
             read(dev/"device") == "0x4d43", "wrong PCI identity")
+    layout(manifest)
+    return dev
+
+
+def layout(manifest):
+    if manifest["bins"] == 64:
+        require(manifest["inputs"] == "Y21 AA20 AA19 AB20 P19 P16 R18 T18 C13 A13".split() and
+                manifest["skew"] == "C14" and manifest["perout"] == "E13" and
+                manifest["samples_per_tick"] == [64, 64, 8, 8]*2 + [14]*3, "wrong mixed layout")
+    else:
+        require(manifest["bins"] == 14 and "samples_per_tick" not in manifest and
+                manifest["inputs"] == "P19 R19 T21 U21 P16 R17 R18 T18 E19 B20".split() and
+                manifest["skew"] == "A15" and manifest["perout"] == "C18", "wrong serial layout")
     require(manifest["part"] == "GW5AST-138C" and manifest["board"] == "neo-dock-31005" and
-            manifest["frequency"] == 100000000 and manifest["bins"] == 14 and
-            manifest["inputs"] == "P19 R19 T21 U21 P16 R17 R18 T18 E19 B20".split() and
-            manifest["skew"] == "A15" and manifest["perout"] == "C18" and
+            manifest["frequency"] == 100000000 and "perout_copy" not in manifest and
             manifest["divmask"] == 0x300 and manifest["nref"] == 0 and
             manifest["mctc"] == 3 and manifest["internal"] == 1 and
             manifest["automatic"] is False and "trial" not in manifest, "wrong layout")
-    return dev
+    return manifest["bins"]
 
 
 def main():
@@ -103,7 +115,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         dev = identify(args.bdf, manifest)
         rows = snapshot(dev)
-        validate(rows, len(manifest["inputs"]) + manifest["internal"])
+        validate(rows, len(manifest["inputs"]) + manifest["internal"], manifest["bins"])
         state = dict(bdf=args.bdf, manifest=manifest)
         if args.action == "save":
             save(args.file, dict(state, rows=rows))
@@ -111,7 +123,7 @@ def main():
             data = json.loads(read(args.file))
             wanted = data.pop("rows")
             require(data == state, "different slot or image")
-            restore(dev, wanted)
+            restore(dev, wanted, manifest["bins"])
 
 
 if __name__ == "__main__":

@@ -11,7 +11,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]/"calibrate"))
 from skewcal import CalError, ptp, calfile
+from skewcal.boards import _dock, identify
 from skewcal.boards.tang_mega import BOARD
+from skewcal.boards.tang_mega_osides import BOARD as MIXED
 from skewcal.boards._fifo import Bar, Device, TICK
 from skewcal.measure import Q32, summarize
 
@@ -49,6 +51,56 @@ class TestDock(unittest.TestCase):
         self.assertEqual([p["kind"] for p in layout["pins"][40:44]],
                          ["power", "power", "gnd", "gnd"])
         self.assertEqual(BOARD.internal, 10)
+
+    def test_mixed(self):
+        self.assertEqual(MIXED.export("pcie")["source"], ("J13", 4))
+        self.assertEqual([MIXED.input_name(i) for i in MIXED.inputs],
+                         [f"{h} pin {n}" for h in ("J8", "J9") for n in (11, 7, 5, 6)])
+        self.assertEqual(MIXED.indices(2), list(range(4, 64, 8)))
+        self.assertEqual(MIXED.indices(10), [2, 6, 11, 16, 20, 25, 29, 34, 38, 43, 48, 52, 57, 61])
+        for i, count in enumerate((64, 64, 8, 8)*2 + (14,)*3):
+            centers = MIXED.physical_centers(i, [(k+.5)*10/64 for k in range(64)])
+            self.assertEqual(centers, [(k+.5)*10/count for k in range(count)])
+            self.assertEqual(MIXED.physical_centers(i, list(range(64))), MIXED.indices(i))
+        rows = {f"channel{i}": {"bin_centers": " ".join(["0.0"]*64)} for i in range(11)}
+        reader = Device(self.bar, MIXED, MIXED.sources[0], {}, rows)
+        self.bar.data[0x90] = 64
+        reader.initialize()
+        self.assertEqual(len(reader.bins(10)), 14)
+        self.assertEqual(self.bar.ops.count((0x9c, 63)), 11)
+        self.bar.data[0x90] = 14
+        with self.assertRaises(CalError):
+            reader.initialize()
+
+    def test_mixed_layout(self):
+        m = dict(bins=64, part="GW5AST-138C", board="neo-dock-31005", frequency=100000000,
+                 inputs="Y21 AA20 AA19 AB20 P19 P16 R18 T18 C13 A13".split(),
+                 skew="C14", perout="E13", samples_per_tick=list(MIXED.samples_per_tick),
+                 divmask=0x300, nref=0, mctc=3, internal=1, automatic=False)
+        self.assertEqual(_dock.layout(m), 64)
+        for change in (dict(bins=14), dict(perout_copy="R18"), dict(skew="A15"),
+                       dict(inputs=m["inputs"][::-1]), dict(samples_per_tick=[64]*11)):
+            with self.assertRaises(ValueError):
+                _dock.layout(dict(m, **change))
+        with tempfile.TemporaryDirectory() as directory:
+            dev = Path(directory)
+            (dev/"driver").symlink_to("ptp-jclark-mctc")
+            for i in range(11):
+                ch = dev/f"channel{i}"
+                ch.mkdir()
+                (ch/"bin_centers").write_text(" ".join(["0.0"]*64))
+                (ch/"skew").write_text("0.0")
+                if i in (8, 9):
+                    (ch/"prescaler").write_text("10000000")
+            self.assertIs(identify(str(dev)), MIXED)
+            rows = _dock.snapshot(dev)
+            (dev/"channel1/skew").write_text("0.5")
+            with self.assertRaises(ValueError):
+                _dock.restore(dev, rows, 14)
+            _dock.restore(dev, rows, 64)
+            self.assertEqual(rows, _dock.snapshot(dev))
+            (dev/"channel0/bin_centers").write_text(" ".join(["0.0"]*14))
+            self.assertIs(identify(str(dev)), BOARD)
 
     def test_prescalers(self):
         clock = ptp.Device.__new__(ptp.Device)

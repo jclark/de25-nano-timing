@@ -6,7 +6,7 @@ export LEAN_NUM_THREADS=${LEAN_NUM_THREADS:-2}
 export PATH="$HOME/.elan/bin:$PATH"
 mkdir -p "$out"
 (cd ../lean && lake build TsSpec.Micro.Serdes)
-for n in 4 14; do
+for n in 4 8 14; do
     mkdir -p "$out/$n"
     (cd ../lean && lake env lean --run SerialVectors.lean "$n") >"$out/$n/vectors"
     verilator --lint-only -Wall -GBINS=$n ../src/ts_serdes_decode.sv

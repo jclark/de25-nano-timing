@@ -71,7 +71,7 @@ class Device:
                 reload = 9999 if measurement else 0
                 self.wr(0x94, reload)
                 check(self.rd(0x94) == reload, "prescaler readback failed")
-            check(self.rd(0x90) == 14, "wrong channel capabilities")
+            check(self.rd(0x90) == self.board.bins, "wrong channel capabilities")
             for k, expected in enumerate(self.rows[f"channel{ch}"]["bin_centers"].split()):
                 self.wr(0x9c, k)
                 actual = self.rd(0xa4) | self.rd(0xa8) << 32
@@ -162,7 +162,8 @@ class Device:
         return []
 
     def bins(self, ch):
-        return list(map(float, self.rows[f"channel{ch}"]["bin_centers"].split()))
+        values = list(map(float, self.rows[f"channel{ch}"]["bin_centers"].split()))
+        return self.board.physical_centers(ch, values)
 
     def skew_ps(self, ch):
         return 0.0  # FIFO precedes the driver's correction

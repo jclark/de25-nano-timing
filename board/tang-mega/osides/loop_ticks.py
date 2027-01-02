@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read unrounded J9 loopback on a checked, idle, unbound OSIDES endpoint."""
+"""Read unrounded J13.2 to J8.7 loopback on a checked, idle, unbound OSIDES endpoint."""
 from collections import Counter
 import ctypes
 import fcntl

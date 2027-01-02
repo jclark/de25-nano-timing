@@ -43,6 +43,11 @@ channel capabilities from the register interface. Nominal sampling
 intervals of 208 ps and 714 ps describe the two grids. Measuring
 relative delay between physical pins still requires a common stimulus.
 
+The optional [mixed Dock image](../board/tang-mega/osides/README.md)
+uses four OSIDES64, four IDES8 and three IDES14 lanes. The sampler
+maps each physical interval to a 64-entry correction table and
+presents events in the same 100 MHz counter domain.
+
 ## Signals at the boundary
 
 The core and sampler share `clk_f` and the same channel numbering.

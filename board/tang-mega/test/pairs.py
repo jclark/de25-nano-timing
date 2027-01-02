@@ -45,9 +45,10 @@ def capture(args):
     _offline.LIBRARY = Path("mctc-bar.so").resolve()
     if args.config:
         tang_mega.CONFIG = args.config
-    channels = [tang_mega.BOARD.internal] if args.internal else list(range(8))
+    board = tang_mega.configured()
+    channels = [board.internal] if args.internal else list(range(8))
     half_ns = 655360 if args.internal else 5e8 / args.hz
-    with _offline.exclusive(tang_mega.BOARD, "pcie-fixed") as device:
+    with _offline.exclusive(board, "pcie-fixed") as device:
         rows = [device.rows[f"channel{i}"] for i in channels]
         skew = [skew_q32(row["skew"])/Q32 for row in rows]
         if args.internal:

@@ -10,7 +10,7 @@ import sys
 here = Path(__file__).resolve().parent
 root = here.parents[1]
 pins = 'P19 R19 T21 U21 P16 R17 R18 T18'.split()
-osides_pins = 'P19 P16 Y21 AA20 T18 AA19 AB20 C19'.split()
+osides_pins = 'Y21 AA20 AA19 AB20 P19 P16 R18 T18'.split()
 
 
 def replace(text, old, new):
@@ -43,8 +43,6 @@ def prepare(out, image_id, osides=False):
     text = top.read_text()
     ports = 'input [1:0] osc, input [7:0] pps, output pout, inout skew_pad'
     profile = here / 'osides' if osides else here
-    if osides:
-        ports += ', output pmod_out'
     endpoint = (profile / 'endpoint.vh').read_text()
     endpoint = replace(endpoint, '@BUILD_ID@', image_id)
     text = replace(text, 'output [3:0]    led', ports)
@@ -58,14 +56,14 @@ def prepare(out, image_id, osides=False):
     lines = [line for line in original.splitlines() if '"led[' not in line]
     mapping = {f'pps[{n}]': pin for n, pin in enumerate(osides_pins if osides else pins)}
     if osides:
-        mapping['pmod_out'] = 'R18'
-        lines += ['INS_LOC "clocks/pll" PLL_B[2];', 'INS_LOC "clocks/divider" BOTTOMSIDE[4];']
-    mapping['pout'] = 'C18'
-    mapping['osc[0]'] = 'E19'
-    mapping['osc[1]'] = 'B20'
-    mapping['skew_pad'] = 'A15'
+        lines += ['INS_LOC "clocks/pll" PLL_B[2];', 'INS_LOC "clocks/divider" BOTTOMSIDE[4];',
+                  'INS_LOC "clocks/pll14" PLL_R[0];', 'INS_LOC "clocks/divider14" RIGHTSIDE[0];']
+    mapping['pout'] = 'E13' if osides else 'C18'
+    mapping['osc[0]'] = 'C13' if osides else 'E19'
+    mapping['osc[1]'] = 'A13' if osides else 'B20'
+    mapping['skew_pad'] = 'C14' if osides else 'A15'
     for name, pin in mapping.items():
-        drive = '8' if name in ('pout', 'skew_pad', 'pmod_out') else 'OFF'
+        drive = '8' if name in ('pout', 'skew_pad') else 'OFF'
         pull = 'DOWN' if name.startswith('osc[') or (osides and name.startswith('pps[')) else 'NONE'
         lines += [f'IO_LOC "{name}" {pin};',
                   f'IO_PORT "{name}" IO_TYPE=LVCMOS33 PULL_MODE={pull} DRIVE={drive} BANK_VCCIO=3.3;']
@@ -91,8 +89,13 @@ def prepare(out, image_id, osides=False):
             for i in range(4)] + [
             'create_generated_clock -name f0 -source [get_pins {clocks/pll/CLKOUT0}] '
             '-divide_by 4 [get_pins {clocks/divider/CLKOUT}]',
+            'create_generated_clock -name fast14 -source [get_ports {sys_clk_p}] '
+            '-multiply_by 14 [get_pins {clocks/pll14/CLKOUT0}]',
+            'create_generated_clock -name word14 -source [get_pins {clocks/pll14/CLKOUT0}] '
+            '-divide_by 7 [get_pins {clocks/divider14/CLKOUT}]',
             'set_clock_groups -asynchronous -group [get_clocks {div_clk}] '
-            '-group [get_clocks {f0 phase0 phase1 phase2 phase3}]']
+            '-group [get_clocks {f0 phase0 phase1 phase2 phase3}] '
+            '-group [get_clocks {word14 fast14}]']
     with (src / 'pcie_dma_demo.sdc').open('a') as f:
         f.write('\n' + '\n'.join(constraints) + '\n')
     project = out / 'pcie_dma_demo.gprj'

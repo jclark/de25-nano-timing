@@ -163,9 +163,9 @@ def main():
     second = parser.add_mutually_exclusive_group()
     second.add_argument("--b", type=int, choices=(1, 1000))
     second.add_argument("--loopback", action="store_true",
-                        help="drive J13 pin 40 and bypass division on pin 16 for a jumper")
+                        help="J13 PEROUT to B (40 to 16 on serial, 2 to 8 on OSIDES)")
     second.add_argument("--pmod-hz", type=int, choices=(1, 10, 100, 1000),
-                        help="OSIDES image only, J9 pin 5 to pin 7")
+                        help="OSIDES image only, J13 pin 2 to J8 pin 7")
     parser.add_argument("--seconds", type=int, default=10)
     parser.add_argument("--fractional", action="store_true")
     parser.add_argument("--save", type=Path)
@@ -183,7 +183,7 @@ def main():
     loop = Loopback() if args.loopback else None
     if args.pmod_hz:
         if args.pps == 1:
-            parser.error("J9 loopback already uses channel 1")
+            parser.error("J8 loopback already uses channel 1")
         loop = Loopback(1, args.pmod_hz)
     if loop:
         rates[loop.channel] = loop.rate

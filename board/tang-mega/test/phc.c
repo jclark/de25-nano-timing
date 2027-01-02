@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Exercise a disposable MCTC PHC. Loop mode uses all J9 inputs, single uses input 0. */
+/* Exercise a disposable MCTC PHC. Loop mode uses all eight PMOD inputs, single uses input 0. */
 #define _GNU_SOURCE
 #include <err.h>
 #include <fcntl.h>
