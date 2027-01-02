@@ -5,7 +5,7 @@ enum decision {
 	UNSUPPORTED, DISABLE, WAIT_READY, FAULT, BUSY, UNCHANGED, TIMEOUT, SNAPSHOT_FAULT, INSTALL
 };
 #include "contract.h"
-_Static_assert(sizeof(pci_contract)/sizeof(pci_contract[0]) == 2048, "PCI cases");
+_Static_assert(sizeof(pci_contract)/sizeof(pci_contract[0]) == 4096, "PCI cases");
 typedef unsigned short u16;
 #define IORESOURCE_TYPE_BITS 15
 #define IORESOURCE_MEM 1
@@ -98,7 +98,7 @@ static void pci_free_irq_vectors(struct pci_dev *p)
 #define THIS_MODULE (&test_module)
 #include "mctc_pci.c"
 
-static unsigned pci_case(unsigned n, unsigned failure, bool fault)
+static unsigned pci_case(unsigned n, unsigned failure, bool fault, unsigned mismatch)
 {
 	struct pci_dev card = {
 		.vendor = 0x22c2, .device = n & 2 ? 0x1100 : 0,
@@ -115,13 +115,19 @@ static unsigned pci_case(unsigned n, unsigned failure, bool fault)
 	REG(0x80) = n & 128 ? (n & 256 ? 3 : 2) : 4;
 	REG(0x100) = n & 512 ? 0x4d534931 : 0;
 	REG(0x104) = n & 1024 ? 1 : 2;
+	image_id = "0123456789abcdef76543210fedcba98";
+	REG(0x110) = 0x01234567;
+	REG(0x114) = 0x89abcdef;
+	REG(0x118) = 0x76543210;
+	REG(0x11c) = 0xfedcba98;
+	if (!(n & 2048)) REG(0x110 + 4*mismatch) ^= 1;
 	pci_bdf = n & 1 ? pci_name(&card) : "0000:01:00.1";
 	card_alloc = true;
 	masked = false;
 	inject = failure;
 	pci_trace = pci_contract[n];
 	int ret = mctc_pci_driver.probe(&card, mctc_pci_ids);
-	bool ok = (n | 256) == 2047 && !failure;
+	bool ok = (n | 256) == 4095 && !failure;
 	assert(!ret == ok);
 	if (ok) {
 		assert(!pci_trace && !masked && driver->ready && !driver->info.getcrosststamp);
@@ -150,7 +156,8 @@ static unsigned pci_case(unsigned n, unsigned failure, bool fault)
 
 static void pci_cases(void)
 {
-	for (unsigned n = 0; n < 2048; n++) pci_case(n, 0, false);
-	unsigned total = pci_case(2047, 0, true);
-	for (unsigned i = 1; i <= total; i++) pci_case(2047, i, false);
+	for (unsigned n = 0; n < 4096; n++) pci_case(n, 0, false, 0);
+	for (unsigned j = 1; j < 4; j++) pci_case(2047, 0, false, j);
+	unsigned total = pci_case(4095, 0, true, 0);
+	for (unsigned i = 1; i <= total; i++) pci_case(4095, i, false, 0);
 }

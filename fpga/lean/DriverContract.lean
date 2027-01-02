@@ -44,12 +44,12 @@ def main : IO Unit := do
   IO.println "};"
   IO.println "#ifdef PCI_TEST"
   -- Encode the accepted prefix in order, with bit 12 marking a write.
-  IO.println "static const unsigned pci_contract[][7] = {"
-  for n in [:2048] do
+  IO.println "static const unsigned pci_contract[][11] = {"
+  for n in [:4096] do
     let b := n.testBit
     let f : Pci.Facts := ⟨b 0,b 1,b 2,b 3,if b 4 then 1048576 else 4096,b 5,
       if b 6 then 0x4d435431 else 0,if b 7 then (if b 8 then 3 else 2) else 4,
-      if b 9 then 0x4d534931 else 0,if b 10 then 1 else 2⟩
+      if b 9 then 0x4d534931 else 0,if b 10 then 1 else 2, 1, if b 11 then 1 else 0⟩
     let row := (Pci.probe f).map fun op => toString (match op with
       | .read off => off
       | .post v => 4096 + v.toNat)

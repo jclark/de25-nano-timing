@@ -14,7 +14,7 @@ static struct clk clocks[2];
 static struct reset_control reset;
 static struct resource mapping;
 static struct mctc *driver;
-static u32 reg[67], mac[160], bins, divs[32], hist[128];
+static u32 reg[72], mac[160], bins, divs[32], hist[128];
 #define REG(off) reg[(off)/4]
 static unsigned char halves[128];
 static s64 active[32][128], staged[128];

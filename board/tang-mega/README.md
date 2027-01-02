@@ -1,8 +1,34 @@
-# Tang Mega 138K serial sampler
+# Tang Mega 138K NEO Dock
 
-This is the sampler for the [138K port](../../plan/tang-mega.md).
-The clock and lane modules can be simulated together. There is no pin
-assignment or loadable image here.
+The 138C build uses the onboard 50 MHz reference. Eight input-only
+lanes share a 100 MHz counter and a 64-entry event FIFO. One periodic
+output uses the 10 ns counter grid. Each channel supports both edges,
+a manual 14-entry bin table and software skew. The image uses MCTC 0.2.
+There is no automatic calibration source or external clock selection.
+
+## Wiring
+
+Keep J9 and J14 clear until the running **and boot** images are known
+to be input-only on these nets. A volatile load leaves flash unchanged.
+The diagnostic and pad fixtures can drive these pins. Disconnect any
+expansion modules using the same nets. Use 3.3 V logic on Dock 31005.
+J9 pins 3 and 4 are grounds. Pins 1 and 2 are power.
+
+| Channel | J9 pin | FPGA pin | Shared J14 pin |
+|---|---|---|---|
+| 0 | 11 | P19 | 2 |
+| 1 | 12 | R19 | 1 |
+| 2 | 9 | T21 | 4 |
+| 3 | 10 | U21 | 3 |
+| 4 | 7 | P16 | 6 |
+| 5 | 8 | R17 | 5 |
+| 6 | 5 | R18 | 8 |
+| 7 | 6 | T18 | 7 |
+
+J13 pin 40 (C18) drives PEROUT. J13 pin 12 is ground.
+Leave pin 38 (E19) free for reference experiments.
+
+## Sampler
 
 [The clock module](clock.sv) takes a 50 MHz reference and an independent
 system clock. The PLL supplies 700 MHz for double data rate sampling.
@@ -45,10 +71,11 @@ The bridge keeps the low address bits needed for the completion.
 
 | BAR0 offset | Register |
 |---|---|
-| 0x000–0x0ff | [MCTC 0.3](../../doc/interface.md) |
+| 0x000–0x0ff | [MCTC 0.2 or 0.3](../../doc/interface.md) |
 | 0x100 | Transport signature `MSI1` (0x4d534931) |
 | 0x104 | Transport revision 1 |
 | 0x108 | Write bit 0 to arm or clear it to mask. Read bit 0 for armed and bit 1 for busy |
+| 0x110–0x11c | Four read-only words of the build ID, most significant word first |
 
 Each message consumes one arm. Acknowledgement releases the busy flag.
 A rearm during transmission remains effective when acknowledgement
@@ -57,13 +84,34 @@ leaving the interrupt lock. The register clock must continue to run if the
 sampler stops. The prototype PCI ID is shared with unrelated images
 and cannot identify this function for automatic binding.
 
+## Building the image
+
+Use Gowin 1.9.12.04 with `GOWIN_IDE` set to the IDE directory and
+`GOWIN` set to an executable that runs its arguments in the licensed
+environment. Set `SIPEED_138K` to the external 138K example directory
+with `pcie_gen2(5G)`, late reference replay and `tools/csr_rom.py`.
+Set `LITEX_PYTHON` as described under [Verification](#verification).
+
+Run `board/tang-mega/build.sh` from the repository root. The build
+creates a fresh project in `build/tang-mega/138c`. It verifies the SerDes
+ROM, regenerates the sources and checks the silicon revision, pin
+directions, clocks and timing. The routed SDF checks cover reset release,
+clock and data wiring, held transfers, Gray skew and the relative
+PEROUT notification delay at three correlated corners.
+
+Use only the file named alongside the final SHA-256 on successful exit.
+Keep `manifest.json` with it. Each build generates a new ID even with
+unchanged sources, since routing affects calibration. A failed run may
+still have a bitstream. Do not use it. The ID distinguishes builds but
+does not authenticate the file. Verify its digest separately.
+
 ## Linux attachment
 
 Use `make -C kernel/driver MCTC_PCI=y` with matching kernel headers.
 This builds `ptp_jclark_mctc_core` and `ptp_jclark_mctc_pci` under
 `build/kernel/obj`. The default build still selects the platform driver.
 The PCI module requires the full domain, bus, slot and function in
-`pci_bdf`. There is no automatic module alias. The shared ID 22c2:1100
+`pci_bdf` and the manifest’s 32 lower-case hex digits in `image_id`. There is no automatic module alias. The shared ID 22c2:1100
 also identifies unrelated images. Confirm the loaded bitstream and
 wiring before loading the driver. The two register signatures alone
 cannot distinguish fixtures that drive the inputs.
@@ -73,6 +121,15 @@ BAR0, bus mastering off, MCT1 version 0.2 or 0.3 and MSI1 revision 1.
 It uses one MSI vector and flushes masking and rearming with a read
 at 0x108. The core supplies bracketed system offsets. The PCI attachment
 has no hardware cross-timestamp provider.
+
+For a checked image in SRAM, with the headers clear and the function
+idle, put the two modules, [test/run.sh](test/run.sh) and the binaries
+from `test/bar.c` and `test/phc.c` in one directory. Compile each with
+`cc -O2 -Wall -Wextra`, naming the programs `bar` and `phc`. Run
+`sudo bash run.sh "$BDF" "$IMAGE_ID"` in that directory. It verifies
+the link and identity, changes tables and skew, rebinds, adjusts the PHC,
+drives PEROUT while reading the clock, counts MSIs and unloads both
+modules. Use only on an idle card without other BAR or PHC users.
 
 ## Verification
 
@@ -111,11 +168,15 @@ saturation. Icarus runs the vendor lanes before and after generic
 Yosys synthesis. The first Icarus run lowers the generated bridge's
 combinational processes to avoid repeated scheduling in zero time.
 
-The bench uses 17 channels including one internal channel. It feeds the
-output pulse back through simulated inputs. The digital calibration
-switch ahead of IDES14 is a simulation assumption. Its physical routing
-and the calibration source remain open.
+The eight-channel bench checks the production capabilities. The
+nine-channel variant adds an internal channel and a simulated skew
+source for MCTC 0.3. Both reject START. A separate 17-channel stress
+case includes a simulated calibration switch. The benches feed the
+output pulse back through simulated inputs. The physical design
+connects each pad directly to its IDES14 cell.
 
-The physical input count, reset distribution, sampling phase and timing
-margins still require a fit and board measurements. The benches use
-resolved digital inputs and ideal clocks.
+Gowin reports the 700 MHz clock and uses general routing from V22 to
+the PLL. The timing report omits paths inside IDES14. Digital tests
+and routed connectivity cannot establish physical bin widths, absolute
+input delays, jitter or PEROUT accuracy. These require an independent
+signal and measurement after startup and relock.

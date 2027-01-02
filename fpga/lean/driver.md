@@ -60,8 +60,8 @@ semantics to arbitrary racing RAM accesses. The lock and MMIO projections
 are separate. There is no assumed global order between MCTC, the hub
 and the architectural timer.
 
-[PCI](TsSpec/Pci.lean) checks the selected function, BAR and two
-identities before the first mask. Readback of the same transport
+[PCI](TsSpec/Pci.lean) checks the selected function, BAR, both
+signatures, revisions and a nonzero matching build ID before the first mask. Readback of the same transport
 register drains the single posted write. The arm can be consumed before
 the host sees the reply. Masking leaves a message in flight until ACK.
 [Long division](TsSpec/LongDivision.lean) proves the per-bit remainder

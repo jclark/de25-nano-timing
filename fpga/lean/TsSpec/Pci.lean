@@ -16,6 +16,8 @@ structure Facts where
   version : Nat
   transport : Nat
   revision : Nat
+  expected : BitVec 128
+  image : BitVec 128
 
 def eligible (f : Facts) :=
   f.selected && f.device && f.memory && f.assigned && f.bytes == 1048576 && f.idle
@@ -37,14 +39,17 @@ def probe (f : Facts) : List Op := Id.run do
   unless f.transport == 0x4d534931 do return msi
   let rev := msi ++ [.read 0x104]
   unless f.revision == 1 do return rev
-  return rev ++ control false
+  let build := rev ++ [.read 0x110, .read 0x114, .read 0x118, .read 0x11c]
+  unless f.expected != 0 && f.image == f.expected do return build
+  return build ++ control false
 
 theorem authorized (f : Facts) (v : Bool) :
     Op.post v ∈ probe f ↔ v = false ∧ f.selected ∧ f.device ∧ f.memory ∧
       f.assigned ∧ f.bytes = 1048576 ∧ f.idle ∧ f.signature = 0x4d435431 ∧
-      (f.version = 2 ∨ f.version = 3) ∧ f.transport = 0x4d534931 ∧ f.revision = 1 := by
+      (f.version = 2 ∨ f.version = 3) ∧ f.transport = 0x4d534931 ∧ f.revision = 1 ∧
+      f.expected ≠ 0 ∧ f.image = f.expected := by
   simp [probe, eligible, control, Bool.and_eq_true, Bool.or_eq_true]
-  split <;> try split <;> try split <;> try split <;> try split
+  split <;> try split <;> try split <;> try split <;> try split <;> try split
   all_goals simp [Id.run, pure] <;> grind
 
 /-- One outstanding control write. A read of the same register drains it
