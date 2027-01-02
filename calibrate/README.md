@@ -13,7 +13,7 @@ The kernel must have the [fractional PTP patch](../doc/install.md#reading-timest
 Use one Dupont jumper, 10–20 cm long, with a female socket on each end.
 Leave one end on **JP2 pin 40**, the corner pin in the outer row at the ADC end.
 Move the other end to each input in turn. Disconnect other signals from those inputs and leave any 50 Ω termination off.
-Core 0.18 and module 0.17 use the FPGA's ring oscillator, so you can leave the 10 MHz inputs empty.
+Core 0.18 with driver 0.17 or later uses the FPGA's ring oscillator, so you can leave the 10 MHz inputs empty.
 
 The program is one file. [Build it](../doc/build.md#calibration-program) on your computer and copy it to the machine with the MCTC:
 

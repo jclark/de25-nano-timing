@@ -42,7 +42,7 @@ Besides those below, test transmit and receive on each
 ## Timestamp inputs and delays
 
 - Check [channel calibration](doc/install.md#bin-calibration) with core 0.18
-  and module 0.17. Save a table, restore defaults, reload the saved line
+  and driver 0.18. Save a table, restore defaults, reload the saved line
   and compare readback. Check that skew survives a burst and that a
   second channel continues reporting events.
 - [Compare the skew measurements](plan/skew-calibration.md#accuracy-checks)
