@@ -12,7 +12,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path("mctc-skew").resolve()))
 from skewcal import CalError, ptp
 from skewcal.boards import _dock, _offline, tang_mega
-from skewcal.measure import Q32, unevenness
+from skewcal.measure import MAX_UNEVEN, Q32, unevenness
 
 board = tang_mega.BOARD
 dev = Path("/sys/bus/pci/devices") / sys.argv[1]
@@ -67,16 +67,21 @@ try:
             device.prepare()
             device.listen([8])
             times = []
-            end = time.monotonic() + 8
-            while len(times) < 2048:
-                times.extend(stamp for ch, stamp in device.read(0.05) if ch == 8)
-                if time.monotonic() > end:
-                    raise CalError("internal signal timeout")
-            counts = Counter(t % (10*Q32) for t in times)
-            score = unevenness(times, device.bins(8), 1, 10)
-            print(mode, len(times), "edges", len(counts), "phases", round(score, 4),
-                  "unevenness", sorted(counts.values()), flush=True)
-            if len(counts) != 14 or score > 0.1:
+            end = time.monotonic() + 12
+            # Match Session.tick_measure: keep the existing observations
+            # and check another half batch, up to three full batches.
+            for target in range(2048, 6145, 1024):
+                while len(times) < target:
+                    times.extend(stamp for ch, stamp in device.read(0.05) if ch == 8)
+                    if time.monotonic() > end:
+                        raise CalError("internal signal timeout")
+                counts = Counter(t % (10*Q32) for t in times)
+                score = unevenness(times, device.bins(8), 1, 10)
+                print(mode, len(times), "edges", len(counts), "phases", round(score, 4),
+                      "unevenness", sorted(counts.values()), flush=True)
+                if len(counts) == 14 and score <= MAX_UNEVEN:
+                    break
+            else:
                 raise CalError("poor coverage")
         if wanted != _dock.snapshot(dev):
             raise CalError("restore mismatch")

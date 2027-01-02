@@ -55,6 +55,8 @@ def main():
     p.add_argument("bdf")
     p.add_argument("--channel", type=int, default=8, choices=range(9))
     p.add_argument("--samples", type=int, default=16384)
+    p.add_argument("--compare-variable", action="store_true",
+                   help="train with the varying divider instead of the fixed one")
     args = p.parse_args()
     if not 4096 <= args.samples < 524288:
         p.error("need 4096 to 524287 samples")
@@ -66,7 +68,7 @@ def main():
     tang_mega.CONFIG.write_text(json.dumps(dict(unit="test", manifest=json.loads(
         Path("manifest.json").read_text()))))
     runs = []
-    for name in ["pcie", "pcie-fixed"]:
+    for name in ["pcie" if args.compare_variable else "pcie-fixed", "pcie-fixed"]:
         with _offline.exclusive(tang_mega.BOARD, name) as device:
             counts = histogram(device, args.channel, args.samples)
         runs.append(counts)
