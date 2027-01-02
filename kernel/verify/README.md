@@ -10,7 +10,7 @@ Use the [Lean and replay tools](../../doc/build.md#comparing-implementations),
 Python 3 with PyYAML, a 64-bit Linux host with GCC, gcov with JSON output,
 AddressSanitizer, UndefinedBehaviorSanitizer and CBMC 6 (tested with 6.6).
 On Ubuntu, install the `cbmc` and `minisat` packages.
-Allow about half a minute with Lean already built. Outputs, including a
+Allow about a minute with Lean already built. Outputs, including a
 trace for the first failing assertion of each job, go in `build/verify/driver`.
 The [kernel build](../../doc/build.md#kernel-module) checks the actual Linux
 types, macros, format strings and module linkage for the chosen kernel.
@@ -76,7 +76,16 @@ sleep. Releasing the software reservation after timeout leaves hardware
 BUSY independent. A reset ends the agreement guarantee. The sticky fault
 invalidates subsequent time reads until a fresh probe.
 
-The table is generated from Lean. The predicates, interpretation of each
+For optional interrupt control, `Session.rearm` relates readiness to the
+Linux lifetime. `DriverContract.lean` emits the order of mask, service and
+rearm for the eight combinations of control, readiness and final fault.
+The `interrupt` jobs compare this with the locked callbacks and MMIO
+boundaries. The `shutdown` job checks masking before disabling CTRL.
+A second host attachment varies capture independently of interrupt
+control, passes its own owner and reference options, and tests early
+delivery, a partial drain, a fault and teardown with a pending handler.
+
+The decision tables are generated from Lean. The predicates, interpretation of each
 action and mapping between C and bus state are handwritten. Other CBMC
 jobs use handwritten contracts. The proofs do not establish equivalence
 of the entire C program to Lean or quantify over the Linux scheduler.
@@ -117,8 +126,12 @@ individual register values. See `enable-mutant.log`.
   and timer configurations are compiled separately. GCC exercises cleanup
   attributes. CBMC 6.6 ignores them, so the calibration and retry checks
   model release at return and the retry jump explicitly.
-- CBMC unwinds loops up to 10 with unwinding assertions and a 180-second
-  limit per job. Inputs left uninitialised in the harness are symbolic.
+- CBMC explores indirect calls to unrelated functions of the same arity.
+  In the interrupt, discovery and shutdown jobs the checker asserts that
+  the IRQ control callback is the harness function and calls it directly.
+  The host builds exercise the original indirect calls.
+- CBMC runs one job at a time with a 2 GiB address space limit and a
+  180-second timeout. It unwinds loops up to 10 with unwinding assertions. Inputs left uninitialised in the harness are symbolic.
   A poll represents its last read. Lean accounts for intervening hardware
   steps and replay checks the actual driver poll sites and timeouts.
   The checks assume ordered MMIO and one owner. Sleeping calls permit

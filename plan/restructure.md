@@ -78,7 +78,7 @@ commit, for the first port that needs it, and check the DE25-Nano again.
 | `fpga/lean/equiv/axi.py` | It also checks the DE25-Nano's pins, PLL and interrupt | Move the wiring check to `board/de25-nano/`. Each board supplies its own |
 | RTL comparison inventory | It covers only the top of `fpga/src/` | Cover the vendor directories, with the ring oscillators as named exceptions, so that no new sampler goes unproved |
 | `Micro/Array.lean`, `Delivery.lean` | `board` is the DE25-Nano, with 21 channels and twelve bins | Name it for the DE25-Nano and add an instance for each board |
-| `kernel/driver/mctc_main.c` | The device comes from the device tree, with a level interrupt | Separate the clock from finding the device and add a PCI driver. Model first how a message interrupt is sent again while events wait |
+| `kernel/driver/mctc_platform.c` | The device comes from the device tree, with a level interrupt | Add a PCI attachment to the common clock module. Model first how a message interrupt is sent again while events wait |
 | `kernel/build.sh` | The package depends on the DE25-Nano's kernel headers | Accept the headers of the other hosts' kernels |
 | `ts_perout.sv`, `ts_skew_div.sv` | Registers are protected by Quartus attributes | Add the Vivado and Gowin attributes |
 | `ts.sv` | The calibration switch feeds the sampler from fabric | Allow a sampler that takes its input only from the pin, as the Tang's input cells may |

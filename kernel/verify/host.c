@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Execute both production files with checked Linux services. */
+/* Execute the production driver with checked Linux services. */
 #include "linux.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 static struct platform_device pdev;
+static struct module test_module;
+static struct module *owner;
 static struct ptp_clock phc;
 static struct device_node node;
 static struct clk clocks[2];
@@ -18,6 +20,7 @@ static unsigned char halves[128];
 static s64 active[32][128], staged[128];
 static unsigned command;
 static unsigned step, inject, ncleanup, irq, group, mapped, posted, reads, writes;
+static bool source_group, masked;
 static unsigned diagnostics, events, pops, arms, attempts, changes, mdio, fail_mdio;
 static unsigned mac_bytes, sys_delay, tick_delay;
 static unsigned old_words[2];
@@ -60,13 +63,24 @@ int devm_add_action_or_reset(struct device *d, void (*fn)(void *), void *p)
 	push(fn, p);
 	return 0;
 }
+static void free_driver(void *p)
+{
+	assert(mapped && !phc.live && !irq && !driver->check.pending);
+	free(p);
+	driver = NULL;
+}
 void *devm_kcalloc(struct device *d, size_t n, size_t size, int f)
 {
 	if (fail()) return NULL;
 	void *p = calloc(n, size);
 	assert(p);
-	push(free, p);
-	if (!driver) driver = p;
+	if (!driver) {
+		assert(n == 1 && size == sizeof(*driver));
+		driver = p;
+		push(free_driver, p);
+	} else {
+		push(free, p);
+	}
 	return p;
 }
 char *devm_kasprintf(struct device *d, int f, const char *fmt, unsigned ch)
@@ -77,7 +91,7 @@ char *devm_kasprintf(struct device *d, int f, const char *fmt, unsigned ch)
 }
 static void unmap(void *p)
 {
-	assert(!phc.live && !irq && !posted && !driver->check.pending);
+	assert(!phc.live && !irq && !posted && !driver);
 	mapped = 0;
 }
 void *devm_platform_get_and_ioremap_resource(struct platform_device *p, int i,
@@ -92,7 +106,13 @@ void *devm_platform_get_and_ioremap_resource(struct platform_device *p, int i,
 }
 static void remove_group(void *p)
 {
-	assert(group && driver->ready == !!REG(MCTC_CTRL));
+	assert(driver->ready == !!REG(MCTC_CTRL));
+	if (p == &mctc_source_group) {
+		assert(source_group && !group);
+		source_group = false;
+		return;
+	}
+	assert(group);
 	assert(p == &driver->channels[group - 1].group);
 	group--;
 }
@@ -101,7 +121,9 @@ int devm_device_add_group(struct device *d, const struct attribute_group *g)
 	if (fail()) return -ENOMEM;
 	assert(driver == d->data && driver->ready && group < driver->nch);
 	if (g == &mctc_source_group) {
-		assert(!group && driver->has_skew && !g->name);
+		assert(!group && !source_group && driver->has_skew && !g->name);
+		source_group = true;
+		push(remove_group, (void *)g);
 		assert(g->attrs[0] == &dev_attr_skew_source.attr && !g->attrs[1]);
 		return 0;
 	}
@@ -120,6 +142,8 @@ struct ptp_clock *ptp_clock_register(struct ptp_clock_info *i, struct device *d)
 {
 	if (fail()) return ERR_PTR(-ENOMEM);
 	assert(!phc.live && !driver->ready && !REG(MCTC_CTRL));
+	assert(i->owner == owner && !strcmp(i->name, "jclark MCTC"));
+	assert(d == &pdev.dev && d->data == driver);
 	assert(i->n_ext_ts == driver->nch && i->max_adj == 1000000);
 	phc.live = 1;
 	/* The PTP callbacks can run as soon as the clock is published. */
@@ -140,7 +164,8 @@ int platform_get_irq(struct platform_device *p, int index)
 static void free_irq(void *p)
 {
 	assert(irq && phc.live && !REG(MCTC_CTRL) && !driver->ready && !driver->check.pending);
-	assert(!driver->pout_on && !group);
+	assert(!driver->pout_on && !group && !source_group);
+	assert(!driver->control || masked);
 	/* A pending handler can finish while free_irq waits for it. */
 	mctc_irq(12, driver);
 	assert(!locked && !driver->pout_on && !REG(0x10));
@@ -537,6 +562,7 @@ static void init(unsigned nch, unsigned depth, unsigned b, unsigned caps)
 	old_words[0] = old_words[1] = 0;
 	stuck = refuse_now = idle_delay = 0;
 	burst = interleave = stale = nohub = mac_enabled = wrong_div = reject_arm = nominal = 0;
+	owner = &platform_module;
 	clock = -1;
 	ref_rate = 1;
 	mapping.size = 256;
@@ -561,9 +587,95 @@ static void name(const char *s)
 }
 static int probe(void) { return mctc_driver.probe(&pdev); }
 
+/* A second attachment, independent of the Arm timer and module options. */
+static unsigned masks, rearms;
+
+static void set_enabled(struct mctc_irq_control *ctl, bool enable)
+{
+	assert(locked && ctl == driver->control && irq && phc.live && mapped);
+	if (enable) {
+		assert(masked && driver->ready && !driver->bad && REG(MCTC_CTRL) == 1);
+		rearms++;
+	} else {
+		masks++;
+	}
+	masked = !enable;
+}
+
+static int capture_pair(struct mctc_capture *op, struct mctc *m, struct mctc_pair *pair)
+{
+	assert(!locked && op == m->capture && m == driver);
+	assert(!mctc_read_tick(m, &captured));
+	pair->tick = captured;
+	system_cap = ++sys;
+	pair->system = (struct system_counterval_t){ system_cap, CSID_ARM_ARCH_COUNTER };
+	return 0;
+}
+
+static void providers(void)
+{
+	struct mctc_capture capture = { .read = capture_pair };
+	struct mctc_irq_control ctl = { .set_enabled = set_enabled };
+	const struct mctc_options options = { .owner = &test_module, .clock = 1, .ref_rate = 10 };
+	struct device *dev = &pdev.dev;
+
+	for (unsigned mode = 0; mode < 12; mode++) {
+		bool controlled = mode & 1, precise = mode & 2, fault = mode & 4;
+
+		init(2, 1, 0, 0);
+		REG(4) |= 1 << 16;
+		REG(0x60) = 0x40; /* present external reference, never auto-selected */
+		REG(0x64) = 10000000;
+		REG(0x38) = REG(0x68) = 1;
+		masks = rearms = 0;
+		masked = true;
+		mapped = 1;
+		push(unmap, reg);
+		owner = options.owner;
+		assert(!mctc_setup(dev, reg, sizeof(reg), &options));
+		assert(REG(0x34) == 1 && divs[0] == 999999);
+		assert(!mctc_register(dev, 12, precise ? &capture : NULL, controlled ? &ctl : NULL));
+		/* The IRQ during request was masked until CTRL and ready were set. */
+		assert(masks == controlled && rearms == controlled);
+		struct ptp_clock_info *i = &driver->info;
+		assert(!!i->getcrosststamp == precise && !!i->getcrosscycles == precise);
+		if (precise) {
+			struct system_device_crosststamp cts = {};
+			assert(!i->getcrosststamp(i, &cts));
+			nominal = 1;
+			assert(!i->getcrosscycles(i, &cts));
+		}
+		assert(!edge(0, 2, 1));
+		REG(0x28) = 0x80000000;
+		REG(0x2c) = tick;
+		REG(0x30) = tick >> 32;
+		pops = 0;
+		burst = 5; /* one event left after a bounded drain */
+		assert(mctc_irq(12, driver) == IRQ_HANDLED && events == 4);
+		assert(masks == 2 * controlled && rearms == masks);
+		if (fault) REG(12) |= BIT(9);
+		assert(mctc_irq(12, driver) == IRQ_HANDLED && events == 5 - fault);
+		assert(masks == 3 * controlled && rearms == (3 - fault) * controlled);
+		if (controlled) assert(masked == fault);
+		if (mode & 8) {
+			mctc_shutdown(dev);
+			assert(masked);
+		}
+		unwind(); /* includes a final IRQ during free_irq */
+		assert(masked && rearms == (3 - fault) * controlled);
+	}
+}
+
+static void init_all(void)
+{
+	init(3, 6, 4, 15);
+	REG(0x80) = 3;
+	REG(0x1c) = BIT(2);
+}
+
 static void lifetime(void)
 {
-	init(3, 6, 4, 7);
+	init_all();
 	assert(!probe());
 	unsigned count = step;
 	assert(!edge(0, 0, 1));
@@ -571,7 +683,7 @@ static void lifetime(void)
 	unwind();
 	assert(!REG(0x18) && !REG(0x10));
 	for (unsigned i = 1; i <= count; i++) {
-		init(3, 6, 4, 7);
+		init_all();
 		inject = i;
 		assert(probe() < 0);
 		unwind();
@@ -1095,14 +1207,14 @@ static void source(void)
 		assert(a->store(d, a, "fixed\n", 6) == 6 && REG(0xbc) == 3);
 		assert(!edge(20, 2, 1));
 		if (test == 1) {
-			mctc_shutdown(&pdev);
+			mctc_driver.shutdown(&pdev);
 			assert(!REG(0xbc) && a->store(d, a, "ring", 4) == -EIO);
 		} else if (test == 2) {
 			REG(12) |= 128;
 			assert(a->store(d, a, "ring", 4) == -EIO && !REG(0xbc));
 		} else if (test >= 3) {
 			idle_delay = test == 3 ? 2 : 3;
-			mctc_shutdown(&pdev);
+			mctc_driver.shutdown(&pdev);
 			assert(!REG(0xbc) && !!(REG(12) & BIT(7)) == (test == 4));
 		}
 		unwind();
@@ -1113,6 +1225,7 @@ static void source(void)
 int main(void)
 {
 	source();
+	providers();
 	lifetime();
 	discovery();
 	tables();

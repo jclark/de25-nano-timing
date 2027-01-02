@@ -19,7 +19,7 @@ flowchart LR
   t --> f["64-entry<br/>FIFO"]
   f --> lookup
   lookup --> r["Registers<br/>and IRQ"]
-  r --> d(["Linux driver<br/>ptp_jclark_mctc"])
+  r --> d(["Linux driver<br/>ptp_jclark_mctc<br/>ptp_jclark_mctc_core"])
   c --> h["SoC timestamp hub<br/>(SMTG)"]
   h --> d
   c --> o["Target<br/>comparator"]
@@ -392,7 +392,15 @@ The two captures share a trigger. The [hub interface](../fpga/lean/altera/hps-as
 
 ## Linux driver
 
-`kernel/driver/mctc_main.c` registers a PTP hardware clock named `jclark MCTC` with:
+The platform module maps the registers and passes its options to `mctc_setup`.
+The core checks the register layout, selects the clock and calibrates the inputs
+before the platform driver sets up the optional SMTG hub.
+The platform module then calls `mctc_register` with its IRQ number and capture provider.
+The core registers the clock before requesting the interrupt so that unbind
+stops the worker and drains the IRQ before unregistering the clock.
+The hub and register mappings stay live until the clock callbacks have finished.
+
+The core in `kernel/driver/mctc_main.c` registers the `jclark MCTC` PTP hardware clock. It supports the following operations.
 
 - one `extts` channel per MCTC channel, delivered from the interrupt handler: rising edges, falling edges or both (`PTP_RISING_EDGE`, `PTP_FALLING_EDGE`; falling only when the hardware says in `INFO[20]` that it can), rising when a request names no edge.
   Linux's event does not say which edge it is, so on a channel that timestamps both a program tells them apart by their times
@@ -404,6 +412,12 @@ The two captures share a trigger. The [hub interface](../fpga/lean/altera/hps-as
   Linux builds virtual clocks on them, so the MCTC clock stays adjustable while virtual clocks exist.
   Cycles count from zero when the core image loads
 - software `settime`, `adjtime` and `adjfine`, initialized to the Linux system time when the driver loads
+
+The two precise operations are available only with a capture provider.
+It can sleep while acquiring a pair of readings. The core checks the clock
+mapping on return and retries a time capture if the mapping changed.
+Optional interrupt masking and rearming run under the IRQ lock. The
+DE25-Nano uses a level interrupt and needs neither operation.
 
 The driver has no programmable pins: the channel number in an `extts` request is the MCTC channel, and periodic output 0 is JP2 pin 6.
 

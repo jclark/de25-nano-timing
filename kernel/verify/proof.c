@@ -11,6 +11,8 @@ _Static_assert(sizeof(contract)/sizeof(contract[0]) == 512, "enable table");
 
 static char base[0x280];
 static unsigned pos, length, errors;
+static unsigned irq_trace;
+static bool tracing_irq;
 static unsigned sleep_begin, sleep_end;
 static struct mctc *sleeping;
 static u32 owner;
@@ -51,6 +53,7 @@ static void masks(bool falling, u32 up, u32 down)
 
 u32 readl(void *p)
 {
+	if (tracing_irq && !pos) irq_trace = 10 * irq_trace + 2;
 	check_context();
 	assert(pos < length && !script[pos].write);
 	assert(p == base + script[pos].off);
@@ -453,8 +456,23 @@ void ptp_clock_event(struct ptp_clock *ptp, struct ptp_clock_event *e)
 	reported = *e;
 }
 
+/* Trace digits, in order, as in DriverContract.lean. The first access
+ * starts service and rearm must follow the final access. */
+static void set_enabled(struct mctc_irq_control *ctl, bool enable)
+{
+	assert(locked);
+	if (enable) {
+		assert(pos == length);
+		irq_trace = 10 * irq_trace + 3;
+	} else {
+		assert(!pos && !irq_trace);
+		irq_trace = 1;
+	}
+}
+
 void interrupt(void)
 {
+	struct mctc_irq_control control = { .set_enabled = set_enabled };
 	struct mctc_channel channels[32] = {};
 	struct ptp_clock ptp = { 1 };
 	struct mctc m = { .base = base, .channels = channels, .ptp = &ptp,
@@ -483,7 +501,12 @@ void interrupt(void)
 			rd(0x88, 0);
 		}
 	}
+	bool controlled = opts & 2, ready = opts & 4;
+	m.control = controlled ? &control : NULL;
+	m.ready = ready;
+	tracing_irq = true;
 	int ret = mctc_irq(0, &m);
+	assert(irq_trace == irq_contract[controlled + 2 * ready + 4 * m.bad]);
 	assert(pos == length && !locked && ret == (valid ? IRQ_HANDLED : IRQ_NONE));
 	assert(m.bad == (valid && !good(status)));
 	bool send = valid && good(status) && (u8)(header >> 16) == ch &&
@@ -682,12 +705,15 @@ void cancel_delayed_work_sync(struct delayed_work *w)
 
 void shutdown(void)
 {
+	struct mctc_irq_control control = { .set_enabled = set_enabled };
 	unsigned caps, up, down;
 	struct mctc m = { .base = base, .ready = true, .check.pending = 1,
 		.has_skew = caps & 8, .nch = 21,
 		.has_falling = caps & 1, .has_pout = caps & 2, .pout_on = caps & 4,
 		.rising = up, .falling = down, .enabled = up | down };
 	struct platform_device p = { .dev.data = &m };
+	bool controlled = caps & 128;
+	m.control = controlled ? &control : NULL;
 	__CPROVER_assume(!m.pout_on || m.has_pout);
 	if (m.pout_on) wr(0x6c, 0);
 	wr(16, 0);
@@ -710,7 +736,8 @@ void shutdown(void)
 		}
 	}
 	if (m.has_pout) wr(0x6c, 0);
-	mctc_shutdown(&p);
+	mctc_platform_shutdown(&p);
+	assert(irq_trace == controlled);
 	assert(cancelled == 1 && !m.check.pending);
 	assert(pos == length && !locked && !m.ready && !m.pout_on);
 	assert(!m.rising && !m.falling && !m.enabled);

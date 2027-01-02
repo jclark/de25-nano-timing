@@ -1,8 +1,8 @@
 #!/bin/sh
-# Build the MCTC's kernel module as a check, and its DKMS package.
+# Build the MCTC's kernel modules as a check, and its DKMS package.
 #
 # Usage: kernel/build.sh
-# Output: build/kernel/ptp_jclark_mctc.ko
+# Output: build/kernel/ptp_jclark_mctc.ko and ptp_jclark_mctc_core.ko
 #         build/kernel/jclark-mctc-dkms_<version>_all.deb
 #
 # The package holds the driver's source, which dkms on the board compiles for every installed
@@ -10,9 +10,9 @@
 # depends on dkms, gcc, make and linux-headers-de25-nano, the base's package for the headers
 # of its newest kernel. The version is in kernel/VERSION.
 #
-# Before packaging, the module is compiled against the build tree of de25-nano-debian's kernel
+# Before packaging, the modules are compiled against the build tree of de25-nano-debian's kernel
 # (its Task K, kernel/build.sh), work/linux-obj, with the compiler that built that kernel; the
-# module is in build/kernel, for loading by hand on a board that runs that kernel.
+# modules are in build/kernel, for loading by hand on a board that runs that kernel.
 #
 # The base is found as in board/de25-nano/build.sh:
 #   BASE        the path of a checkout of de25-nano-debian; or
@@ -48,13 +48,13 @@ obj=$out/obj
 rm -rf "$obj"
 mkdir -p "$obj"
 
-# The source files of the module: those tracked in kernel/driver, but not the Makefile, which
+# The source files of the modules: those tracked in kernel/driver, but not the Makefile, which
 # dkms does not use.
 sources=$(git -C "$here/driver" ls-files | grep -v -x Makefile)
 [ -n "$sources" ] || fail "no source files in $here/driver"
 
 build='make -C "$here/driver" KDIR="$kdir" OUT="$obj"'
-# The module must be compiled by the compiler that compiled the kernel, which the kernel's
+# The modules must be compiled by the compiler that compiled the kernel, which the kernel's
 # configuration records. Use it if it is on this machine, and the base's kernel container
 # otherwise.
 want=$(sed -n 's/^CONFIG_CC_VERSION_TEXT="\(.*\)"$/\1/p' "$kdir/.config")
@@ -80,10 +80,22 @@ else
     docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e HOME=/tmp -e here="$here" -e kdir="$kdir" -e obj="$obj" \
         -v "$base":"$base" -v "$kdir":"$kdir" -v "$here":"$here":ro -v "$out":"$out" -w "$here" de25-nano-kernel sh -euc "$build"
 fi
-ko=$obj/ptp_jclark_mctc.ko
-# The module's version string, read from the file itself (modinfo may not be on this machine).
-strings "$ko" | grep -q "^vermagic=$release " || fail "the module's vermagic is not $release"
-cp "$ko" "$out/"
+# Check both modules and the platform autoload path without requiring modinfo.
+platform=ptp_jclark_mctc
+core=${platform}_core
+for module in "$core" "$platform"; do
+    strings "$obj/$module.ko" | grep -q "^vermagic=$release " ||
+        fail "$module vermagic is not $release"
+done
+strings "$obj/$platform.ko" | grep -E "^depends=([^,]+,)*$core(,|$)" >/dev/null ||
+    fail "$platform does not depend on $core"
+strings "$obj/$platform.ko" | grep -Fxq 'alias=of:N*T*Cjclark,mctc' ||
+    fail "missing platform alias"
+for option in clock:int ref_rate:uint; do
+    strings "$obj/$platform.ko" | grep -Fxq "parmtype=$option" ||
+        fail "missing platform parameter $option"
+done
+cp "$obj/$core.ko" "$obj/$platform.ko" "$out/"
 
 # The DKMS package. The DKMS parts of its maintainer scripts follow dh_dkms.
 pkg=jclark-mctc-dkms
@@ -97,8 +109,10 @@ for f in $sources; do cp "$here/driver/$f" "$src/"; done
 cat > "$src/dkms.conf" <<EOF
 PACKAGE_NAME="$name"
 PACKAGE_VERSION="$version"
-BUILT_MODULE_NAME[0]="ptp_jclark_mctc"
+BUILT_MODULE_NAME[0]="$core"
 DEST_MODULE_LOCATION[0]="/updates/dkms"
+BUILT_MODULE_NAME[1]="$platform"
+DEST_MODULE_LOCATION[1]="/updates/dkms"
 AUTOINSTALL="yes"
 EOF
 cat > "$root/usr/share/doc/$pkg/copyright" <<EOF
@@ -120,8 +134,9 @@ Depends: dkms, gcc, make, linux-headers-de25-nano
 Section: kernel
 Priority: optional
 Description: PTP clock driver for the multi-channel timestamping clock (MCTC), for DKMS
- The source of the kernel module ptp_jclark_mctc, which dkms compiles for every
- installed kernel that has its headers. It is loaded when the core image
+ The source of the platform module $platform and its dependency
+ $core. DKMS builds both for each installed kernel with
+ headers. The platform module loads when the core image
  de25-nano-core-timing is the one running. A udev rule gives the clock the
  stable name /dev/ptp_mctc.
 EOF
