@@ -29,7 +29,7 @@ run_cmd do
     ``Record.observed, ``Record.convert, ``Delivery.Reported.public_event,
     ``Delivery.capture_to_notification, ``Delivery.board_delivery, ``Examples.Delivery.edge,
     ``Startup.restored, ``Startup.busy_refuses, ``Startup.Attempt.continues, ``Startup.Attempts.sound,
-    ``initial_tables, ``Session.tables, ``Tables.read, ``Session.safe, ``Session.removed, ``Probe.start, ``Probe.channels, ``Probe.names, ``convert.exact, ``Lifetime.Prefix.live,
+    ``initial_tables, ``Session.tables, ``Tables.read, ``Session.safe, ``Session.rearm, ``Session.removed, ``Probe.start, ``Probe.channels, ``Probe.names, ``convert.exact, ``Lifetime.Prefix.live,
     ``Enable.authorized, ``Enable.success_masks, ``Enable.other, ``Enable.errors,
     ``History.publish, ``History.boundary, ``Halt.off, ``Lock.Execution.visible, ``Lock.Execution.published,
     ``Memory.missing_readback, ``Memory.Load.after_store, ``Memory.after_readback,
