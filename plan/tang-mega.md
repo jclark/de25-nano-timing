@@ -12,7 +12,10 @@ before fixing the pinout and the register interface.
 Keep `tang-mega` as a working prototype for comparison. Start both
 refactoring branches from the same current `main`. Each must build, pass
 its own tests and be useful if the other takes longer. Merge them in either
-order. Start the production branch from `main` with both changes included.
+order. Production hardware and PCIe work can start on the driver branch's
+tip while calibration is being refactored. Integrate both refactors before
+adding the Dock to the calibration program and review the final production
+diff against the merged base.
 
 | Branch and PR | Scope | Evidence for review |
 |---|---|---|
@@ -200,7 +203,7 @@ tests. Review the combined verification coverage again at the final tip.
 
 - **Refactors.** Compare with `main` independently. Exercise the existing
   driver contracts and calibration tests, including old calibration files.
-  Verify the combined result before adding PCIe behaviour.
+  Verify the combined result before testing the complete system.
 - **Hardware and driver.** Replace the prototype's fixed eight-channel
   description and ten-step delivery bound in the Lean model. Derive the
   bound from the production channel count. Check reported capabilities
