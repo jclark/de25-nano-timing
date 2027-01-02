@@ -47,7 +47,7 @@ def main : IO Unit := do
   IO.println "static const unsigned pci_contract[][11] = {"
   for n in [:4096] do
     let b := n.testBit
-    let f : Pci.Facts := ⟨b 0,b 1,b 2,b 3,if b 4 then 1048576 else 4096,b 5,
+    let f : Pci.Facts := ⟨b 0,if b 1 then 0x4d4322c2 else 0x110022c2,b 2,b 3,if b 4 then 1048576 else 4096,b 5,
       if b 6 then 0x4d435431 else 0,if b 7 then (if b 8 then 3 else 2) else 4,
       if b 9 then 0x4d534931 else 0,if b 10 then 1 else 2, 1, if b 11 then 1 else 0⟩
     let row := (Pci.probe f).map fun op => toString (match op with

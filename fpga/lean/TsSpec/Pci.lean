@@ -3,11 +3,11 @@ import TsSpec.MsiService
 namespace TsSpec.Driver.Pci
 open Micro Micro.Msi
 
-/-- The PCI ID is shared. Selection also requires an explicit address.
+/-- The PCI ID is provisional. Selection also requires an explicit address.
 The operator checks the image digest and pin directions separately. -/
 structure Facts where
   selected : Bool
-  device : Bool
+  device : Nat
   memory : Bool
   assigned : Bool
   bytes : Nat
@@ -20,7 +20,7 @@ structure Facts where
   image : BitVec 128
 
 def eligible (f : Facts) :=
-  f.selected && f.device && f.memory && f.assigned && f.bytes == 1048576 && f.idle
+  f.selected && f.device == 0x4d4322c2 && f.memory && f.assigned && f.bytes == 1048576 && f.idle
 
 inductive Op where
   | read (offset : Nat)
@@ -44,7 +44,7 @@ def probe (f : Facts) : List Op := Id.run do
   return build ++ control false
 
 theorem authorized (f : Facts) (v : Bool) :
-    Op.post v ∈ probe f ↔ v = false ∧ f.selected ∧ f.device ∧ f.memory ∧
+    Op.post v ∈ probe f ↔ v = false ∧ f.selected ∧ f.device = 0x4d4322c2 ∧ f.memory ∧
       f.assigned ∧ f.bytes = 1048576 ∧ f.idle ∧ f.signature = 0x4d435431 ∧
       (f.version = 2 ∨ f.version = 3) ∧ f.transport = 0x4d534931 ∧ f.revision = 1 ∧
       f.expected ≠ 0 ∧ f.image = f.expected := by

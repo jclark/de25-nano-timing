@@ -43,7 +43,7 @@ def exclusive(board, name):
         check(_dock.read(override) in ("", "(null)"), "PCI driver override already set")
         check(not BACKUP.exists(), f"recover previous session from {BACKUP} first")
         check((dev/"resource0").stat().st_size == 1 << 20 and
-              _dock.read(dev/"vendor") == "0x22c2" and _dock.read(dev/"device") == "0x1100",
+              _dock.read(dev/"vendor") == "0x22c2" and _dock.read(dev/"device") == "0x4d43",
               "wrong PCI function")
         for path in (ptp.MCTC_DEV, dev/"resource0"):
             result = subprocess.run(["fuser", "-s", path])

@@ -72,6 +72,8 @@ def identify(bdf, manifest):
     require((dev/"driver").resolve().name == "ptp-jclark-mctc" and
             read(params/"pci_bdf") == bdf and read(params/"image_id") == manifest["image_id"],
             "wrong device or build")
+    require(manifest["pci_id"] == "22c2:4d43" and read(dev/"vendor") == "0x22c2" and
+            read(dev/"device") == "0x4d43", "wrong PCI identity")
     require(manifest["part"] == "GW5AST-138C" and manifest["board"] == "neo-dock-31005" and
             manifest["frequency"] == 100000000 and manifest["bins"] == 14 and
             manifest["inputs"] == "P19 R19 T21 U21 P16 R17 R18 T18".split(), "wrong layout")

@@ -7,7 +7,7 @@
 #include "mctc_core.h"
 
 #define MCTC_VENDOR	0x22c2
-#define MCTC_DEVICE	0x1100
+#define MCTC_DEVICE	0x4d43
 #define MCTC_MSI_ID	0x100
 #define MCTC_MSI_REV	0x104
 #define MCTC_MSI_ARM	0x108
@@ -133,7 +133,7 @@ static void mctc_pci_shutdown(struct pci_dev *pdev)
 	pci_clear_master(pdev);
 }
 
-/* No MODULE_DEVICE_TABLE. The demo and pad fixtures use the same ID. */
+/* No MODULE_DEVICE_TABLE until the development ID has an allocation. */
 static const struct pci_device_id mctc_pci_ids[] = {
 	{ PCI_DEVICE(MCTC_VENDOR, MCTC_DEVICE) },
 	{}

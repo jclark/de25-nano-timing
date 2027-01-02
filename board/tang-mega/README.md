@@ -102,8 +102,11 @@ Each message consumes one arm. Acknowledgement releases the busy flag.
 A rearm during transmission remains effective when acknowledgement
 arrives. The host must flush posted control writes with a read before
 leaving the interrupt lock. The register clock must continue to run if the
-sampler stops. The prototype PCI ID is shared with unrelated images
-and cannot identify this function for automatic binding.
+sampler stops. The controller uses Gowin’s default
+vendor ID with a local development device number, `22c2:4d43`.
+Both initialization sequences use this value. The number distinguishes
+this design from the `22c2:1100` example and old fixtures on the bench.
+It has no allocation. Do not use it for automatic binding or distribution.
 
 ## Building the image
 
@@ -132,8 +135,8 @@ Use `make -C kernel/driver MCTC_PCI=y` with matching kernel headers.
 This builds `ptp_jclark_mctc_core` and `ptp_jclark_mctc_pci` under
 `build/kernel/obj`. The default build still selects the platform driver.
 The PCI module requires the full domain, bus, slot and function in
-`pci_bdf` and the manifest’s 32 lower-case hex digits in `image_id`. There is no automatic module alias. The shared ID 22c2:1100
-also identifies unrelated images. Confirm the loaded bitstream and
+`pci_bdf` and the manifest’s 32 lower-case hex digits in `image_id`. There is no
+automatic module alias. The module rejects the original demo ID. Confirm the loaded bitstream and
 wiring before loading the driver. The two register signatures alone
 cannot distinguish fixtures that drive the inputs.
 
@@ -298,6 +301,17 @@ output pulse back through simulated inputs. The physical design
 connects each pad directly to its IDES14 cell. Gowin rejects a
 fabric switch between the buffer and IDES14 (CK0013). The switch
 cannot supply automatic bin measurements on these pads.
+
+For a check of one channel, copy [test/bins.py](test/bins.py) into
+the unpacked release directory, build the native helper there and run
+`sudo python3 bins.py "$BDF"` on an idle card. Channel 8 needs no jumper.
+For an external channel, connect pin 14 to its J14 input as above and
+add `--channel N`. The test requires distinct active fractions. It
+uses two separate fixed-divider captures. Add `--compare-variable`
+to train with varying division and validate with fixed division. It prints a candidate
+table without applying it. A good histogram does not establish input
+accuracy. [test/offline.py](test/offline.py) exercises interruption
+and correction restore from the same directory without a jumper.
 
 The [divider](../../fpga/src/ts_skew_div.sv) uses the PCIe reference,
 independent of the onboard oscillator. The sysfs name `ring` selects

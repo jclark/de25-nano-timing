@@ -101,7 +101,7 @@ static void pci_free_irq_vectors(struct pci_dev *p)
 static unsigned pci_case(unsigned n, unsigned failure, bool fault, unsigned mismatch)
 {
 	struct pci_dev card = {
-		.vendor = 0x22c2, .device = n & 2 ? 0x1100 : 0,
+		.vendor = 0x22c2, .device = n & 2 ? 0x4d43 : 0x1100,
 		.flags = n & 4 ? IORESOURCE_MEM : IORESOURCE_MEM | IORESOURCE_PREFETCH,
 		.start = n & 8, .size = n & 16 ? 1048576 : 4096, .cmd = n & 32 ? 0 : 4,
 	};

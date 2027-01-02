@@ -25,6 +25,17 @@ def prepare(out, image_id):
     src = out / 'src'
     subprocess.run([sys.executable, vendor / 'tools/csr_rom.py', 'src/serdes/serdes.csr',
                     '--check', 'src/include/serdes_reinit_rom.vh'], cwd=out, check=True)
+    # One private development ID in both the configuration-time and
+    # late-reference initialization sequences. Never edit the vendor tree.
+    serdes = src / 'serdes'
+    for ipc in [serdes / 'serdes.ipc', serdes / 'pcie_controller/pcie_controller.ipc']:
+        ipc.write_text(replace(ipc.read_text(), 'Device_ID=1100', 'Device_ID=4D43'))
+    for csr in [serdes / 'serdes.csr', serdes / 'pcie_controller/temp/pcie/pcie_configure.csr']:
+        csr.write_text(replace(csr.read_text(), '0xb000c8,0x110022C2', '0xb000c8,0x4D4322C2'))
+    rom = src / 'include/serdes_reinit_rom.vh'
+    with rom.open('w') as dest:
+        subprocess.run([sys.executable, vendor / 'tools/csr_rom.py', 'src/serdes/serdes.csr'],
+                       stdout=dest, cwd=out, check=True)
     with (src / 'bridge.v').open('w') as dest:
         subprocess.run([os.environ['LITEX_PYTHON'], here / 'bridge.py'], stdout=dest, check=True)
     top = src / 'top.v'

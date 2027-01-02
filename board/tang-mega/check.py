@@ -26,6 +26,9 @@ def check(project):
             if src.is_file():
                 path = src.relative_to(fresh)
                 require(src.read_bytes() == (project / path).read_bytes(), f'stale {path}')
+    word = "24'hB000C8, 32'h4D4322C2"
+    require((project / 'src/include/serdes_reinit_rom.vh').read_text().count(word) == 1,
+            'wrong PCI identity in late reference replay')
     pnr = project / 'impl/pnr'
     image = pnr / 'pcie_dma_demo.fs'
     require('Bitstream generation completed' in (project / 'build.log').read_text(), 'incomplete build')
@@ -69,7 +72,7 @@ def check(project):
     check_routes(project, tr)
     digest = hashlib.sha256(image.read_bytes()).hexdigest()
     manifest = dict(image_id=image_id, sha256=digest, part='GW5AST-138C',
-                    board='neo-dock-31005', mctc=3, frequency=100000000,
+                    board='neo-dock-31005', pci_id='22c2:4d43', mctc=3, frequency=100000000,
                     bins=14, inputs=pins, perout='C18', skew='W21', internal=1, automatic=False)
     record = project / 'manifest.json'
     if record.exists():

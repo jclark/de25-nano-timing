@@ -8,7 +8,7 @@ image_id=$2
 bins=14
 here=$(cd "$(dirname "$0")" && pwd)
 cd "/sys/bus/pci/devices/$bdf"
-[[ $(cat vendor) == 0x22c2 && $(cat device) == 0x1100 ]]
+[[ $(cat vendor) == 0x22c2 && $(cat device) == 0x4d43 ]]
 [[ $(cat current_link_width) == 1 && $(cat current_link_speed) == "5.0 GT/s PCIe" ]]
 [[ ! -e driver && ! -d /sys/module/ptp_jclark_mctc_core && $(cat enable) == 0 ]]
 [[ $(setpci -s "$bdf" COMMAND) == 0000 ]]
