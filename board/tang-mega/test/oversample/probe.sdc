@@ -1,0 +1,6 @@
+create_clock -name ref50 -period 20 [get_ports {clk50}]
+create_generated_clock -name f0 -source [get_ports {clk50}] -multiply_by 8 [get_pins {pll/CLKOUT0}]
+create_generated_clock -name f90 -source [get_ports {clk50}] -multiply_by 8 -phase 90 [get_pins {pll/CLKOUT1}]
+create_generated_clock -name f180 -source [get_ports {clk50}] -multiply_by 8 -phase 180 [get_pins {pll/CLKOUT2}]
+create_generated_clock -name f270 -source [get_ports {clk50}] -multiply_by 8 -phase 270 [get_pins {pll/CLKOUT3}]
+create_generated_clock -name wordclk -source [get_pins {pll/CLKOUT0}] -divide_by 4 [get_pins {divider/CLKOUT}]
