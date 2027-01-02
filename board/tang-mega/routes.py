@@ -2,7 +2,8 @@
 import re
 
 
-def check_routes(project, report, *, ref10=False):
+def check_routes(project, report, *, ref10=False, sampled_reference=False):
+    lanes = 10 if sampled_reference else 9
     vg = (project / 'impl/gwsynthesis/pcie_dma_demo.vg').read_text()
     sdf = (project / 'impl/pnr/pcie_dma_demo.sdf').read_text().replace('\\', '')
     if '(TIMESCALE 1 ns)' not in sdf:
@@ -100,7 +101,7 @@ def check_routes(project, report, *, ref10=False):
         wire(core+'lock_m_0_s0/D', lock)
         wire('clocks/pll/ENCLK0', source)
         last = wire('clocks/divider/RESETN', lock)
-        for i in range(9):
+        for i in range(lanes):
             lane = f'ch[{i}].sampler/cell_in'
             last = max(last, inverse(lane+'/RESET', lock))
         # Charge all launch insertion and tCQ against the four periods
@@ -139,16 +140,16 @@ def check_routes(project, report, *, ref10=False):
         startup()
         for bit in range(64):
             wire(core + f'cnt_f_{bit}_s0/CLK', count)
-        payload = held(r"u_capture/(ts_f\[\d\]_\d+|edg_f_\d)", 9*69)
+        payload = held(r"u_capture/(ts_f\[\d\]_\d+|edg_f_\d)", lanes*69)
         snapshot = held(r"u_snapshot/now_f_\d+", 64)
-        idle = held(r"u_capture/disabled_f_\d", 9)
+        idle = held(r"u_capture/disabled_f_\d", lanes)
         target = held(r"u_perout/pt_s_\d+", 64, True)
         end = held(r"u_perout/pf_s_\d+", 64, True)
         print("ps, payload/snapshot/idle/target/end", payload, snapshot, idle, target, end)
         if max(payload, snapshot, idle, end) >= 20000 or target >= 10000:
             raise ValueError("held data delay")
         skew = 0
-        for ch in range(9):
+        for ch in range(lanes):
             cap = core + 'u_capture/'
             arrivals = [crossing(cap+f'miss_m1[{ch}]_{bit}_s0', cap+f'gray_f[{ch}]_{bit}')
                         for bit in range(4)]
@@ -157,7 +158,8 @@ def check_routes(project, report, *, ref10=False):
             wire('clocks/divider/HCLKIN', fast)
             wire(cell+'FCLK', fast)
             wire(cell+'PCLK', count)
-            wire(cell+'D', f'pps_{ch}_ibuf/O' if ch < 8 else 'skew_io/O')
+            wire(cell+'D', f'pps_{ch}_ibuf/O' if ch < 8 else
+                 'ref10_ibuf/O' if ch < lanes-1 else 'skew_io/O')
         wire('skew_io/OEN', 'GND_cZ/G')
         source = 'skew_source/'
         # The SDF uses the routed GTR pin name for FABRIC_CMU_CK_REF_O.
@@ -178,6 +180,6 @@ def check_routes(project, report, *, ref10=False):
         notice = abs(crossing(output+'pfr_m1_s0', output+'pfire_f') -
                      crossing(output+'pack_m1_s0', output+'parm_f'))
         print('corner', corner, 'ps, Gray skew', skew, 'PEROUT skew', notice,
-              '9 IDES14 routes')
+              lanes, 'IDES14 routes')
         if skew >= 10000 or notice >= 5000:
             raise ValueError('routed sampling or CDC margin')

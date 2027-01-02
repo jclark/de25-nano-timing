@@ -5,10 +5,11 @@ clock that starts at boot. Start with the functions demonstrated by the
 `serial` prototype. Use the DE25-Nano to compare behaviour and document
 differences. Choose the input count to suit the Dock and its wiring.
 
-The onboard oscillator is for bring-up and fallback. The production
-counter and sampler must lock to a single external **10 MHz, 3.3 V
-CMOS square wave**. All clock generation belongs on the Tang. Resolve
-this clock path before further precision work. Continue through the
+The production clock must derive elapsed time from a single external
+**10 MHz, 3.3 V CMOS square wave**. All clock generation belongs on
+the Tang. Choose the sampling clock independently. Evaluate timestamp
+error, output phase, continuity and recovery on the actual Dock.
+Resolve this timebase before further precision work. Continue through the
 [hardware options](#hardware-options), [guided skew calibration](#guided-skew-calibration)
 and finally [precision](#precision). If a dependency holds up one task,
 advance the others and return to it when the dependency clears. Apply
@@ -170,11 +171,12 @@ tests. Review the combined verification coverage again at the final tip.
   and measure PEROUT externally. Train and validate on separate data.
   Repeat after cold start and relock. Test fixtures with empty headers
   cannot establish external accuracy.
-- **10 MHz lock.** Measure the counter rate and PEROUT phase against
-  the original 10 MHz source over time. Vary its frequency by a known
-  amount and verify tracking with PHC rate adjustment disabled. Check
-  acquisition, absence at startup, loss, return and lane alignment after
-  relock. Timestamping the reference alone does not establish lock.
+- **10 MHz tracking.** Measure PHC rate, timestamp intervals and PEROUT
+  phase against the original reference. Vary its frequency by a known
+  amount with software rate adjustment disabled. Check startup, missing
+  and extra edges, loss, return and capture continuity. Compare jitter
+  and drift over different averaging intervals. A loopback test sharing
+  the timebase cannot establish tracking.
 - **Review material.** Publish build, wiring, installation, calibration,
   recovery and verification instructions with the implementation. Keep
   run logs and machine details outside the repository. Summarise measured
@@ -186,16 +188,27 @@ Investigate each option after bringing up the eight-input system.
 Implement and qualify the improvements that the hardware and wiring
 support. Document the evidence and trade-offs for each decision.
 
-- **10 MHz reference.** Evaluate J13 pin 38 for the 3.3 V CMOS input.
-  The 138C PLL needs at least 19 MHz at both its input and its phase
-  detector. Investigate closed-loop control of the sampling clock
-  using the incoming rising edges. Require no external multiplier.
-  Monitor the original input independently of the controlled clock.
-  Timestamp every 10,000,000th rising edge
-  for 1 Hz measurements (24-bit DIV = 9,999,999). Retain the eight
-  timestamp inputs and PEROUT. Verify the physical path before adding
-  probe-time selection with `clock` and `ref_rate`. Bound fallback during
-  selection and invalidate time on loss. Never switch a live PHC silently.
+- **10 MHz reference.** Start with a dedicated sampler on J13 pin 38
+  and keep the local 700 MHz sampling clock running continuously.
+  Count reference rising edges in the sampling domain. Track the
+  relation between local ticks and groups of 100 ns intervals in the
+  FPGA. Check every interval for dropouts, glitches and ambiguous
+  edges. Keep the tracking path independent of PCI service and the FIFO.
+  Provide divided reference timestamps separately for observation.
+
+  Use the same continuous time conversion for clock reads and captured
+  events. Preserve the conversion in effect at capture through FIFO
+  delays and rate changes. Schedule PEROUT against that time, including
+  corrections made while a pulse is pending. Keep PHC epoch and software
+  adjustments separate from reference tracking. Detect loss before a
+  missing cycle can cause a 100 ns step. Define the validity of pending
+  events and pulses during loss and reacquisition.
+
+  Compare with direct reference counting plus fine interpolation and
+  the internal frequency doubler. The former needs coherent sampling
+  across the 100 ns boundary. The latter depends on both half-periods
+  and PLL behaviour. Retain all eight J9 inputs. Use J13 for PEROUT
+  and the calibration source. J14 is an unpopulated footprint.
 - **Automatic bin calibration.** Establish whether an asynchronous source
   can reach each physical IDES14 sampler with its pad remaining input-only.
   The simulated switch alone cannot establish that. If external wiring

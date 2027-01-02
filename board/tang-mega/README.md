@@ -32,6 +32,9 @@ is a dedicated **output**, even when idle. The ninth sampler reads
 that pad. Never connect an external source to it. J14 pin 12 is
 ground, pin 11 is **5 V**.
 
+J14 is an unpopulated footprint on the standard Dock. Its pin numbers
+identify shared nets. Use the fitted J9 sockets for capture.
+
 The two PMOD connectors each offer eight signals and two grounds.
 J8 shares all eight signals with the camera and J14 pins 21–28.
 Neither 40-pin footprint adds a second ground beyond pin 12.
@@ -87,10 +90,17 @@ the 1 ns maximum PLL input period jitter in DS1239E table 3-18.
 With the source enabled, check LOCKED and counter progress before
 binding. Use an independent clock to check tracking and stop the
 source with clients idle to check loss. For a separate loopback test
-jumper J13 pin 40 to J14 pin 2 (upper header, top left) with J9
-empty. Run `phc /dev/ptpN single` on the bound idle clock. This tests
+jumper J13 pin 40 to J9 pin 11 (channel 0). Run `phc /dev/ptpN single` on the bound idle clock. This tests
 channel 0 and both pulse edges. Loopback shares the clock and cannot
 establish its absolute rate or jitter.
+
+The separate [input fit](test/fit_input.py) explores a free-running
+sampler with an additional lane for the 10 MHz signal. Run
+`python3 -B board/tang-mega/test/fit_input.py` in the build environment.
+It places the reference at J13 pin 38, PEROUT at pin 40 and skew feedback
+at pin 14 on **J13**. It checks routing only. Never load its output.
+It contains no time conversion for the reference. The released bench
+builds still use W21 for skew and cannot expose that signal on J13.
 
 ## Sampler
 
@@ -252,8 +262,9 @@ can bring back an unsafe flash image. Keep the headers clear.
 ## Guided calibration
 
 Use `./mctc-skew --dry-run tang-mega-138k` with no hardware.
-For physical use verify the running and boot images first. A fitted
-J14 header is required. Leave J9 and J8 empty. The program guides
+The current physical workflow requires an added J14 header. Skip
+this procedure on the standard Dock. With a fitted header, verify
+the running and boot images first. Leave J9 and J8 empty. The program guides
 a female-to-female jumper from J14 pin 14 to J14 pins 1–8. Pin 11
 is **5 V**. Never short the output to a supply or ground. The
 corrections include the path from J14. Check delays independently

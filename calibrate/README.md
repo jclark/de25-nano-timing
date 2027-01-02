@@ -5,7 +5,7 @@ It runs on the board and shows a web page that guides you in connecting a jumper
 The result is a file of corrections that you can load into the driver.
 
 For the Tang Mega 138K use the [Dock guide](../board/tang-mega/README.md#guided-calibration).
-It uses J14 pin 14 and channel 8. A stock kernel can use the offline PCI reader.
+The current jumper procedure requires a fitted J14 header and uses pin 14 and channel 8. A stock kernel can use the offline PCI reader.
 The wiring and installation instructions below are for the DE25-Nano.
 
 The fractional PTP reader needs Python 3 and nothing outside its standard library.
