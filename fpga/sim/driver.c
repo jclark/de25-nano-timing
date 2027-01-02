@@ -47,6 +47,7 @@ struct mctc {
     struct mctc_irq_control *control;
     struct ptp_clock_info info;
     char *base;
+    u32 measurement;
     bool has_skew, has_pout, pout_on, ready, has_falling, bad;
     unsigned rising, falling, enabled, calibrating, nch, fifo_depth;
     u64 anchor_ns, anchor_cyc, mult, base_mult, generation;

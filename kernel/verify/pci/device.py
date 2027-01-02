@@ -14,28 +14,35 @@ class Dock:
                            (0x34, 0x40), (0x40, 0x00800005)]:  # 64-bit MSI
             self.cfg[off:off+4] = pack("<I", value)
         self.reg = {
-            0: 0x4d435431, 4: 0xb00609, 8: 100000000, 12: 0x101, 0x1c: 256,
-            0x84: 511, 0x80: 3, 0x90: 14, 0x100: 0x4d534931, 0x104: 1,
+            0: 0x4d435431, 4: 0xb0060b, 8: 100000000, 12: 0x101, 0x1c: 1024, 0x68: 0x300,
+            0x84: 2047, 0x80: 3, 0x90: 14, 0x100: 0x4d534931, 0x104: 1,
             0x110: 0x01234567, 0x114: 0x89abcdef, 0x118: 0x76543210, 0x11c: 0xfedcba98,
         }
         for i, word in enumerate(unpack_from("<4I", b"bin_centers".ljust(16, b"\0"))):
             self.reg[0xac + 4*i] = word
         self.events = []
+        self.div = {}
 
     def write(self, off, value):
         r = self.reg
         r[off] = value
+        if off == 0x94:
+            assert r[0x8c] in (8, 9) and r[0x84] & (1 << r[0x8c])
+            self.div[r[0x8c]] = value
         if off == 0x98:  # CAL completes immediately
             r[off] = 1024 | (value & 31)
         if off == 0x18:
-            r[0x84] = 511 & ~value
+            r[0x84] = 2047 & ~value
             if value == 256:
+                assert self.div == {8: 9999, 9: 9999999}
                 self.events = [(0x80084000, r[32]+500), (0x80082000, r[32]+600)]
         if self.irq is not None and self.events and r.get(0x108) and r.get(16):
             r[0x108] = 0
             os.eventfd_write(self.irq, 1)
 
     def read(self, off):
+        if off == 0x94:
+            return self.div.get(self.reg[0x8c], 0)
         if off == 12:
             return self.reg[12] | len(self.events) << 16
         if off == 32:

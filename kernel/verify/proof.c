@@ -73,7 +73,7 @@ static bool good(u32 word) { return (word & 0x28b) == 1; }
 void enable(void)
 {
 	struct mctc m = { .base = base };
-	unsigned ch, nch, flags, j;
+	unsigned ch, nch, flags, j, measurement;
 	u32 rising, falling, reservation, status, cal, idle, miss, lo, hi, last;
 	unsigned options;
 	bool on = options & 1, ready = options & 2, bad = options & 4;
@@ -92,6 +92,7 @@ void enable(void)
 #endif
 	m.nch = nch;
 	m.has_falling = has_fall;
+	m.measurement = measurement;
 	m.has_pout = has_pout;
 	m.pout_on = has_pout && !bad;
 	m.ready = ready;
@@ -109,7 +110,7 @@ void enable(void)
 	bool down = flags & 4, up = !down || (flags & 2);
 	bool same = up == !!(rising & bit) && down == !!(falling & bit);
 	bool busy = (cal & 512) && (cal & 31) == ch;
-	unsigned index = (down && !has_fall) + 2*on + 4*ready + 8*(!bad && good(status))
+	unsigned index = (down && (!has_fall || (on && (measurement & bit)))) + 2*on + 4*ready + 8*(!bad && good(status))
 		+ 16*!!(reservation & bit) + 32*busy + 64*same + 128*!!(idle & bit)
 		+ 256*good(last);
 	enum decision action = contract[index];
@@ -823,4 +824,39 @@ void source(void)
 	assert(locked && m.lock);
 	release(&m.lock);
 	assert(pos == length && result == source_contract[n]);
+}
+
+void measurement(void)
+{
+	unsigned n, ch;
+	u32 div, actual, cal;
+	__CPROVER_assume(n < 256 && ch < 32);
+	__CPROVER_assume(div == 0 || div == 9999 || div == 9999999);
+	__CPROVER_assume((actual == div) == !!(n & 64));
+	__CPROVER_assume(((cal & 512) && (cal & 31) == ch) == !!(n & 16));
+	u32 bit = 1U << ch;
+	struct mctc m = { .base = base, .nch = 32, .ready = n & 1,
+		.enabled = n & 4 ? bit : 0, .calibrating = n & 8 ? bit : 0 };
+	if (n & 1) {
+		rd(12, n & 2 ? 1 : 0);
+		if (!(n & 2)) {
+			masks(false, 0, 0);
+		} else {
+			rd(0x98, cal);
+			if (!(n & 28)) {
+				rd(0x84, n & 32 ? bit : 0);
+				if (n & 32) {
+					wr(0x8c, ch);
+					wr(0x94, div);
+					rd(0x94, actual);
+					rd(12, n & 128 ? 1 : 0);
+					if (!(n & 128)) masks(false, 0, 0);
+				}
+			}
+		}
+	}
+	int result = mctc_set_prescaler(&m, ch, div);
+	assert(locked && m.lock);
+	release(&m.lock);
+	assert(pos == length && result == measurement_contract[n]);
 }

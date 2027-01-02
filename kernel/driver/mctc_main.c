@@ -38,6 +38,8 @@
  * driver chooses it once, at probe, before the clock is registered (module
  * parameter "clock"); the rate is the same whatever the reference. Each 10 MHz input is also a channel with a
  * divider, which timestamps every Nth edge (module parameter "ref_rate").
+ * On fixed-clock devices DIVMASK instead identifies rising-only measurement
+ * inputs, each with an independent prescaler set while disabled.
  *
  * A reset, unexpected switch, lost lock or failed snapshot invalidates
  * the PHC mapping. Stop the channels and output until the next probe.
@@ -176,9 +178,9 @@
 
 struct mctc_channel {
 	struct device_attribute attr;
-	struct device_attribute skew_attr;
+	struct device_attribute skew_attr, prescaler_attr;
 	struct attribute_group group;
-	struct attribute *attrs[3];
+	struct attribute *attrs[4];
 	char name[16];
 	unsigned int length;
 	bool can_calibrate;
@@ -209,6 +211,7 @@ struct mctc {
 	u64 generation;		/* changes with the mapping */
 	u64 mult;
 	u64 base_mult;
+	u32 measurement;	/* rising-only channels with independent dividers */
 	u32 enabled;		/* channels on: rising | falling */
 	u32 rising;		/* ENABLE */
 	u32 falling;		/* FALLING */
@@ -904,7 +907,8 @@ static int mctc_enable(struct ptp_clock_info *info,
 	edges = rq->extts.flags & PTP_EXTTS_EDGES;
 	if (!edges)
 		edges = PTP_RISING_EDGE;
-	if ((edges & PTP_FALLING_EDGE) && !mctc->has_falling)
+	if ((edges & PTP_FALLING_EDGE) &&
+	    (!mctc->has_falling || (on && (mctc->measurement & BIT(ch)))))
 		return -EOPNOTSUPP;
 
 	spin_lock_irqsave(&mctc->lock, flags);
@@ -1383,6 +1387,7 @@ static int mctc_clock_setup(struct mctc *mctc, unsigned int nref,
 	if (ret)
 		return ret;
 
+	mctc->measurement = nref ? 0 : divmask;
 	rate = ref_rate;
 	if (nref && !mctc_rate_ok(refhz, rate)) {
 		dev_warn(dev, "invalid ref_rate=%u for %u Hz, trying 1\n", rate, refhz);
@@ -1390,7 +1395,7 @@ static int mctc_clock_setup(struct mctc *mctc, unsigned int nref,
 	}
 	for (k = 0; k < mctc->nch; k++) {
 		unsigned int i;
-		u32 actual, div = 0;
+		u32 actual, div = nref ? 0 : 9999999;
 
 		if (!(divmask & BIT(k)))
 			continue;
@@ -1727,6 +1732,68 @@ static ssize_t skew_store(struct device *dev, struct device_attribute *attr,
 	return len;
 }
 
+/* Hold cal_lock across CHSEL and DIV, and exclude enables until readback. */
+static int mctc_set_prescaler(struct mctc *mctc, unsigned int ch, u32 div)
+{
+	u32 idle, cal, actual;
+
+	guard(spinlock_irqsave)(&mctc->lock);
+	if (!mctc->ready || mctc_failed(mctc))
+		return -EIO;
+	cal = mctc_read(mctc, MCTC_CAL);
+	if (((mctc->calibrating | mctc->enabled) & BIT(ch)) ||
+	    ((cal & MCTC_CAL_BUSY) && FIELD_GET(MCTC_CAL_CHAN, cal) == ch))
+		return -EBUSY;
+	if (readl_poll_timeout_atomic(mctc->base + MCTC_IDLE, idle,
+				      idle & BIT(ch), 1, 200))
+		return -ETIMEDOUT;
+	mctc_write(mctc, MCTC_CHSEL, ch);
+	mctc_write(mctc, MCTC_DIV, div);
+	actual = mctc_read(mctc, MCTC_DIV);
+	return mctc_failed(mctc) || actual != div ? -EIO : 0;
+}
+
+static ssize_t prescaler_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mctc_channel *chan = container_of(attr, struct mctc_channel, prescaler_attr);
+	struct mctc *mctc = dev_get_drvdata(dev);
+	u32 div;
+
+	guard(mutex)(&mctc->cal_lock);
+	scoped_guard(spinlock_irqsave, &mctc->lock) {
+		if (!mctc->ready || mctc_failed(mctc))
+			return -EIO;
+		mctc_write(mctc, MCTC_CHSEL, chan - mctc->channels);
+		div = mctc_read(mctc, MCTC_DIV);
+		if (mctc_failed(mctc) || div > MCTC_DIV_MAX)
+			return -EIO;
+	}
+	return sysfs_emit(buf, "%u\n", div + 1);
+}
+
+static ssize_t prescaler_store(struct device *dev, struct device_attribute *attr,
+			       const char *buf, size_t len)
+{
+	struct mctc_channel *chan = container_of(attr, struct mctc_channel, prescaler_attr);
+	struct mctc *mctc = dev_get_drvdata(dev);
+	u32 div;
+	int ret;
+
+	if (len >= PAGE_SIZE || memchr(buf, '\0', len))
+		return -EINVAL;
+	if (sysfs_streq(buf, "10000000"))
+		div = 9999999;
+	else if (sysfs_streq(buf, "10000"))
+		div = 9999;
+	else if (sysfs_streq(buf, "1"))
+		div = 0;
+	else
+		return -EINVAL;
+	guard(mutex)(&mctc->cal_lock);
+	ret = mctc_set_prescaler(mctc, chan - mctc->channels, div);
+	return ret ? ret : (ssize_t)len;
+}
+
 /* 1 to 15 printable characters, usable as a file name, then only NULs. */
 static bool mctc_name_ok(const char *name, unsigned int size)
 {
@@ -1893,6 +1960,21 @@ int mctc_setup(struct device *dev, void __iomem *base, resource_size_t size,
 	if (ret)
 		return ret;
 
+	for (ch = 0; ch < mctc->nch; ch++) {
+		struct mctc_channel *chan = &mctc->channels[ch];
+		struct device_attribute *attr = &chan->prescaler_attr;
+
+		if (!(mctc->measurement & BIT(ch)))
+			continue;
+		if (!strcmp(chan->name, "prescaler"))
+			return dev_err_probe(dev, -EINVAL, "reserved calibration name\n");
+		sysfs_attr_init(&attr->attr);
+		attr->attr.name = "prescaler";
+		attr->attr.mode = 0644;
+		attr->show = prescaler_show;
+		attr->store = prescaler_store;
+		chan->attrs[chan->length ? 2 : 1] = &attr->attr;
+	}
 	mctc_write(mctc, MCTC_CLEAR, MCTC_CLEAR_ALL);
 	val = mctc_read(mctc, MCTC_STATUS);
 	if (!mctc_healthy(val))

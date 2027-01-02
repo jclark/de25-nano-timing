@@ -8,7 +8,7 @@ src=$PWD/kernel/verify/pci
 mkdir -p build/verify
 cd "$(mktemp -d build/verify/pci.XXXXXXXX)"
 echo "$PWD"
-mkdir -p ram/dev
+mkdir -p ram/dev ram/sys
 cp "$modules/ptp_jclark_mctc_core.ko" ram/core.ko
 cp "$modules/ptp_jclark_mctc_pci.ko" ram/pci.ko
 aarch64-linux-gnu-gcc -Wall -Werror -fno-stack-protector -ffreestanding -nostdlib -static -O2 \

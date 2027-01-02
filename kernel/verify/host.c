@@ -138,7 +138,13 @@ int devm_device_add_group(struct device *d, const struct attribute_group *g)
 	snprintf(name, sizeof(name), "channel%u", group);
 	assert(g == &c->group && !strcmp(g->name, name));
 	assert(g->attrs[0] == &c->skew_attr.attr && !strcmp(g->attrs[0]->name, "skew"));
-	assert(g->attrs[1] == (c->length ? &c->attr.attr : NULL) && !g->attrs[2]);
+	unsigned next = 1;
+	if (c->length) assert(g->attrs[next++] == &c->attr.attr);
+	if (driver->measurement & BIT(group)) {
+		assert(g->attrs[next++] == &c->prescaler_attr.attr);
+		assert(!strcmp(c->prescaler_attr.attr.name, "prescaler"));
+	}
+	assert(!g->attrs[next]);
 	if (c->length) assert(!strcmp(c->attr.attr.name, (char *)&REG(0xac)));
 	group++;
 	push(remove_group, (void *)g);
@@ -324,7 +330,8 @@ static void apply(unsigned off, u32 v)
 		REG(12) = 0x101 | (v << 4);
 		break;
 	case 0x94:
-		assert(!phc.live && (REG(0x68) & BIT(k)));
+		assert(REG(0x68) & BIT(k));
+		assert(!phc.live || (locked && driver->cal_lock.held && !(driver->enabled & BIT(k))));
 		divs[k] = v;
 		return;
 	case 0x8c:
@@ -1244,10 +1251,51 @@ static void source(void)
 	}
 }
 
+static void measurement(void)
+{
+	struct device *d = &pdev.dev;
+	char buf[4096];
+
+	init(2, 6, 14, 1);
+	name("prescaler");
+	REG(0x68) = 2;
+	assert(probe() == -EINVAL);
+	unwind();
+
+	init(11, 6, 14, 11);
+	REG(8) = 100000000;
+	REG(0x80) = 3;
+	REG(0x1c) = BIT(10);
+	REG(0x68) = BIT(8) | BIT(9);
+	assert(!probe() && driver->measurement == REG(0x68));
+	assert(divs[8] == 9999999 && divs[9] == 9999999);
+	struct device_attribute *a = &driver->channels[8].prescaler_attr;
+	assert(a->show(d, a, buf) == 9 && !strcmp(buf, "10000000\n"));
+	assert(!edge(0, 6, 1) && !edge(9, 2, 1));
+	assert(edge(8, 6, 1) == -EOPNOTSUPP && edge(9, 4, 1) == -EOPNOTSUPP);
+	assert(a->store(d, a, "0", 1) == -EINVAL);
+	assert(a->store(d, a, "1\0x", 3) == -EINVAL);
+	assert(a->store(d, a, "10000\n", 6) == 6);
+	assert(a->show(d, a, buf) == 6 && !strcmp(buf, "10000\n"));
+	assert(!edge(8, 2, 1));
+	assert(a->store(d, a, "1", 1) == -EBUSY);
+	assert(!edge(8, 2, 0));
+	idle_delay = 2;
+	assert(a->store(d, a, "1", 1) == -ETIMEDOUT);
+	assert(divs[8] == 9999 && divs[9] == 9999999);
+	assert(a->store(d, a, "1", 1) == 1 && !divs[8]);
+	wrong_div = 1;
+	assert(a->store(d, a, "10000000", 8) == -EIO);
+	assert(driver->enabled == (BIT(0) | BIT(9)));
+	agree();
+	unwind();
+}
+
 #include "pci_host.h"
 
 int main(void)
 {
+	measurement();
 	pci_cases();
 	source();
 	providers();

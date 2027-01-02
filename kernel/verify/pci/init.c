@@ -52,11 +52,12 @@ static int receive(long fd, u32 fraction)
 
 void _start(void)
 {
-	long console, fd, timespec[2];
+	long console, fd, divider, timespec[2];
 	u32 request[] = {8, 1 | 2 | 32, 0, 0}; /* rising, fractional */
 
 	invoke(40, (long)"devtmpfs", (long)"/dev", (long)"devtmpfs", 0, 0);
 	call(57, 0, 0, 0);
+	require(!invoke(40, (long)"sysfs", (long)"/sys", (long)"sysfs", 0, 0));
 	console = call(56, -100, "/dev/console", 2);
 	call(24, console, 1, 0);
 	require(!load("/core.ko", ""));
@@ -64,7 +65,14 @@ void _start(void)
 	fd = call(56, -100, "/dev/ptp0", 2 | 2048);
 	require(fd >= 0);
 	require(!call(113, ((~(u32)fd) << 3) | 3, timespec, 0)); /* clock_gettime */
+	divider = call(56, -100, "/sys/bus/pci/devices/0000:00:03.0/channel8/prescaler", 2);
+	require(divider >= 0);
+	require(call(64, divider, "10000", 5) == 5);
+	request[1] = 1 | 4 | 32;
+	require(call(29, fd, EXTTS_REQUEST2, request) == -95);
+	request[1] = 1 | 2 | 32;
 	require(!call(29, fd, EXTTS_REQUEST2, request));
+	require(call(68, divider, "1", 1) == -16); /* pwrite64 at offset zero, EBUSY */
 	/* 1/4 and 1/8 of a 10 ns tick become -0.5 and +0.25 ns. */
 	require(receive(fd, 0x80000000));
 	require(receive(fd, 0x40000000));

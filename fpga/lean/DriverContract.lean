@@ -1,3 +1,4 @@
+import TsSpec.Measurement
 import TsSpec.Pci
 import TsSpec.Session
 import TsSpec.SkewDriver
@@ -41,6 +42,17 @@ def main : IO Unit := do
       | .service => 2
       | .rearm => 3) 0
     IO.println s!"{trace}u,"
+  IO.println "};"
+  IO.println "static const int measurement_contract[] = {"
+  for n in [:256] do
+    let b := n.testBit
+    let v : Measurement.View := ⟨b 0,b 1,b 2,b 3,b 4,b 5,b 7,if b 6 then 9999 else 0⟩
+    let rc := match (Measurement.store v 9999).2 with
+      | .io => "-EIO"
+      | .timeout => "-ETIMEDOUT"
+      | .busy => "-EBUSY"
+      | .success => "0"
+    IO.println s!"{rc},"
   IO.println "};"
   IO.println "#ifdef PCI_TEST"
   -- Encode the accepted prefix in order, with bit 12 marking a write.

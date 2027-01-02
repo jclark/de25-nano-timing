@@ -181,6 +181,14 @@ is allowed. Discard records of disabled channels, unselected directions
 and ticks earlier than the new snapshot. This comparison assumes no
 wrap within the service interval.
 
+DIVMASK is independent of NREF. With NREF zero the Linux driver treats
+each divider as a rising-only measurement input. Its channel directory
+reserves the name `prescaler` for N. Probe sets N to 10000000. Write
+10000 for a 1 kHz stream from 10 MHz, or 1 for slow calibration pulses.
+Read back N before enabling. Missing input edges pause the countdown.
+MISSED counts losses after selection. It cannot diagnose a spurious
+transition or a missing edge before division.
+
 Each selected edge that the sampler resolves must be pending transfer,
 inserted exactly once or accounted for as missed. This rule applies
 between resets, clears and clock switches. An implementation must

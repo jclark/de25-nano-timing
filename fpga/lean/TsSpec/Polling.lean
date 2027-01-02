@@ -9,7 +9,7 @@ NOW uses an in-device timeout and needs no polling loop. -/
 def polls : List (List Job × Nat) :=
   [([.disable],200), ([.cancel],200), ([.disable],200), ([.disable],1000), ([.switch],200000),
    ([.measure,.switch],300000), ([.switch],200000), ([.disable],200),
-   ([.calibrate],200000), ([.disable],200), ([.calibrate],200000)]
+   ([.calibrate],200000), ([.disable],200), ([.disable],200), ([.calibrate],200000)]
 
 def budget (jobs : List Job) := (jobs.map Job.limit).sum
 
