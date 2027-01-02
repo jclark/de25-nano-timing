@@ -12,19 +12,19 @@
     ts_skew_div skew_source (.ring_clk(serdes_refclk), .run(mode[0]), .fixed_div(mode[1]),
         .burst(1'b0), .ethernet(1'b0), .power(), .level(drive), .sample());
     IOBUF skew_io (.IO(skew_pad), .I(drive), .O(sense), .OEN(1'b0));
-    wire [8:0] lanes = {sense,pps};
-    wire [63:0] count, tick [9];
-    wire [8:0] hit, falling;
-    wire [3:0] bin [9];
-    for (genvar k=0; k<9; k++) begin: ch
+    wire [10:0] lanes = {sense,osc,pps};
+    wire [63:0] count, tick [11];
+    wire [10:0] hit, falling;
+    wire [3:0] bin [11];
+    for (genvar k=0; k<11; k++) begin: ch
         ts_ides14 sampler (.fast(fast), .clk_f(count_clk), .locked(locked),
             .pin(lanes[k]), .cnt_f(count), .hit(hit[k]), .falling(falling[k]),
             .tick(tick[k]), .bin(bin[k]), .ambiguous());
     end
-    dock_endpoint #(.NCH(9), .HAS_SKEW(1), .IMAGE(128'h@BUILD_ID@)) endpoint (
+    dock_endpoint #(.NCH(11), .PRESCALE(32'h300), .HAS_SKEW(1), .IMAGE(128'h@BUILD_ID@)) endpoint (
         .clk(tlp_clk), .rst(tlp_rst || !link_sync[1]), .busdev(tl_cfg_busdev),
         .clk_f(count_clk), .locked(locked),
-        .tin(9'b0), .hit(hit), .falling(falling), .tick(tick), .bin(bin),
+        .tin(11'b0), .hit(hit), .falling(falling), .tick(tick), .bin(bin),
         .cnt_f(count), .sample_data(), .cal_in(1'b0), .cal_run(), .skew_mode(mode), .pout(pout),
         .rx_sop(tl_rx_sop), .rx_eop(tl_rx_eop), .rx_valid(tl_rx_valid),
         .rx_data(tl_rx_data), .rx_err(nc_rx_err), .bar(tl_bardec), .rx_wait(tl_rx_wait),

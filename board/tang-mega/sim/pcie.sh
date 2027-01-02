@@ -15,7 +15,7 @@ tb=$b/sim/tb_pcie.sv
 # Lower those processes alone for the pre-synthesis vendor simulation.
 yosys -ql "$d/lower.log" -p "read_verilog $d/bridge.v; hierarchy -top litepcie_bridge;
     proc; opt_clean; scc -expect 0; write_verilog -noattr $d/lowered.v"
-for n in 8 9 17; do
+for n in 11 8 17; do
     echo "PCIe simulation with $n channels"
     dir=$d/$n
     mkdir -p "$dir"

@@ -34,7 +34,7 @@ clocks=(ptp/ptp*)
 [[ ${#clocks[@]} == 1 && $(cat "${clocks[0]}/clock_name") == "jclark MCTC" ]]
 ptp=/dev/${clocks[0]##*/}
 echo "$bdf $ptp MSI $irq"
-for ch in {0..8}; do
+for ch in {0..10}; do
     file=channel$ch/bin_centers
     initial=$(cat "$file")
     [[ $(wc -w <<<"$initial") == "$bins" ]]
@@ -50,11 +50,19 @@ for ch in {0..8}; do
     [[ $(cat channel"$ch"/skew) == -1.375 ]]
     echo default >channel"$ch"/skew
 done
+[[ $(cat channel8/prescaler) == 10000000 && $(cat channel9/prescaler) == 10000000 ]]
+for c in 8 9; do
+    echo 10000 >channel$c/prescaler
+    [[ $(cat channel$c/prescaler) == 10000 ]]
+    if echo 0 >channel$c/prescaler 2>/dev/null; then exit 1; fi
+done
+echo 10000000 >channel9/prescaler
+[[ $(cat channel8/prescaler) == 10000 && $(cat channel9/prescaler) == 10000000 ]]
 # A rebind resets both the PHC epoch and the table.
 echo "$values" >channel0/bin_centers
 echo "$bdf" >driver/unbind
 echo "$bdf" >/sys/bus/pci/drivers/ptp-jclark-mctc/bind
-[[ $(cat channel0/bin_centers) == "$initial" ]]
+[[ $(cat channel0/bin_centers) == "$initial" && $(cat channel8/prescaler) == 10000000 ]]
 clocks=(ptp/ptp*)
 ptp=/dev/${clocks[0]##*/}
 vectors=(msi_irqs/*)

@@ -42,7 +42,7 @@ int main(int argc, char **argv)
 	check(0x80, 3);
 	check(0x100, 0x4d534931);
 	check(0x104, 1);
-	check(4, 0x00b00609);
+	check(4, 0x00b0060b);
 	check(8, 100000000);
 	check(0x10, 0);
 	check(0x18, 0);
@@ -53,7 +53,10 @@ int main(int argc, char **argv)
 		snprintf(id + 8*i, 9, "%08x", rd(0x110 + 4*i));
 	if (strcmp(id, argv[1]))
 		errx(1, "running build %s differs from %s", id, argv[1]);
-	check(0x1c, 256);
+	check(0x1c, 1024);
+	check(0x60, 0);
+	check(0x64, 0);
+	check(0x68, 0x300);
 	check(0xbc, 0);
 	check(0x90, 14);
 	uint64_t a = tick();

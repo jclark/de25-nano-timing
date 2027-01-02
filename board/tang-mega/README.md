@@ -1,19 +1,22 @@
 # Tang Mega 138K NEO Dock
 
-The 138C build uses the onboard 50 MHz reference. Eight input-only
-lanes share a 100 MHz counter and a 64-entry event FIFO. One periodic
-output uses the 10 ns counter grid. Each channel supports both edges,
-a manual 14-entry bin table and software skew. MCTC 0.3 adds an internal
-reference on channel 8.
-There is no automatic calibration source or external clock selection.
+The 138C uses its onboard 50 MHz oscillator for continuous 700 MHz
+DDR sampling and a common 100 MHz counter. Eight J9 inputs and two
+prescaled J13 inputs share a 64-entry FIFO. A dedicated calibration
+output feeds channel 10 through the same pad. Each lane has a manual
+14-entry bin table and software skew. PEROUT uses a 10 ns grid.
 
 ## Wiring
 
-Keep J9 and J14 clear until the running **and boot** images are known
-to be input-only on the eight shared nets. A volatile load leaves flash unchanged.
-The diagnostic and pad fixtures can drive these pins. Disconnect any
-expansion modules using the same nets. Use 3.3 V logic on Dock 31005.
-J9 pins 3 and 4 are grounds. Pins 1 and 2 are power.
+Keep J9, J13 and J14 clear until you identify both the running and
+boot images. The diagnostic and pad fixtures can drive timestamp pins.
+Older images can drive J14 pin 14. Disconnect expansion modules using
+the same nets. Turn off and disconnect all sources before reloading.
+Use 3.3 V CMOS signals on Dock 31005.
+
+J9 pins 3 and 4 are grounds. Pins 1 and 2 are power. J14 is an
+unpopulated footprint sharing the eight J9 signals. Use the fitted
+J9 sockets. Channels 0–7 support rising, falling or both edges.
 
 | Channel | J9 pin | FPGA pin | Shared J14 pin |
 |---|---|---|---|
@@ -26,81 +29,56 @@ J9 pins 3 and 4 are grounds. Pins 1 and 2 are power.
 | 6 | 5 | R18 | 8 |
 | 7 | 6 | T18 | 7 |
 
-J13 pin 40 (C18) drives PEROUT. J13 pin 12 is ground.
-Leave pin 38 (E19) free for reference experiments. J14 pin 14 (W21)
-is a dedicated **output**, even when idle. The ninth sampler reads
-that pad. Never connect an external source to it. J14 pin 12 is
-ground, pin 11 is **5 V**.
+With the PCIe contacts down and switches on the right, J13 is the
+lower double row. Pin 1 is at the upper right. The bottom row has
+even numbers increasing to the left. **Never drive pins 14 or 40.**
+Pin 11 directly above ground is **5 V**.
 
-J14 is an unpopulated footprint on the standard Dock. Its pin numbers
-identify shared nets. Use the fitted J9 sockets for capture.
+| J13 pin | FPGA pin | Direction | Function |
+|---|---|---|---|
+| 12 | — | Ground | Signal return |
+| 14 | A15 | Output | Calibration source with channel 10 readback |
+| 16 | B20 | Input | 10 MHz channel 9 |
+| 38 | E19 | Input | 10 MHz channel 8 |
+| 40 | C18 | Output | PEROUT |
 
-The two PMOD connectors each offer eight signals and two grounds.
-J8 shares all eight signals with the camera and J14 pins 21–28.
-Neither 40-pin footprint adds a second ground beyond pin 12.
-J13 has 38 non-supply positions before reserving two for PEROUT
-and the reference. J14 has 38 before the eight J9, eight J8 and
-one source positions. The configurable links at 29 and 30 can also
-tie positions to another signal or a supply. These counts describe
-positions, not independent short-return signal paths. The build
-keeps the eight J9 lanes. Simultaneous capture on a second PMOD
-would need separate qualification with the camera disconnected.
+Connect ground first with the source off. Keep the return short.
+J13 has only one ground. For two sources use a common low-impedance
+return and check ringing at both pins. Pin 16 adds a second sampler
+close to the return. Further J13 pins would share that return.
+J8 shares its signals with the camera and J14 pins 21–28.
+The fit covers two oscillator channels. Electrical performance with
+both sources connected requires separate measurement.
 
-The 138C PLL needs at least 19 MHz at CLKIN and its phase detector
-(Gowin DS1239E, table 3-18). The planned 10 MHz, 3.3 V CMOS square
-wave therefore cannot drive the PLL directly. The current image uses
-only the onboard clock. Leave the proposed reference input disconnected.
+## 10 MHz measurements
 
-## 10 MHz trial
-
-The separate [SRAM trial](test/ref10.py) uses a single 10 MHz, 3.3 V
-CMOS square wave. There is no fallback. Run the following in the build
-environment from the repository root. Use the printed project path
-as an argument to the last command to repeat the checks. The trial has
-a separate bench.json and cannot be packaged by the release script.
+The PHC stays on the local timebase. A 10 MHz square wave on either
+oscillator input supplies events only. NREF, REFINFO and REFFREQ are
+zero and DIVMASK is 0x300. Both inputs default to one timestamp per
+10,000,000 rising edges. The following sets channel 8 to 1 kHz and
+channel 9 to 1 Hz on the bound, idle device.
 
 ```sh
-fpga/lean/check-rtl.sh DoubleEdge
-iverilog -g2012 -s double_tb -o build/double_tb board/tang-mega/test/{dock_double,double_tb}.sv
-vvp build/double_tb
-python3 -B board/tang-mega/test/ref10.py
+dev=/sys/bus/pci/devices/$BDF
+echo 10000 | sudo tee "$dev/channel8/prescaler"
+echo 10000000 | sudo tee "$dev/channel9/prescaler"
+cat "$dev"/channel{8,9}/prescaler
 ```
 
-Use volatile recovery below with the checked trial file. Verify the
-build ID in BAR0 before wiring. Face the component side with the PCIe
-contacts down and switches on the right. J13 is the lower 40-pin header.
-Pin 1 is at its upper right. With the source off, connect ground to
-pin 12 (bottom row, sixth from right) then signal to pin 38 (bottom
-row, second from left). Pin 11 directly above ground is **5 V**.
-Use a short return. Leave J13 pin 40 free unless looping PEROUT
-to an input. Turn the source off and disconnect before any reload.
+Request rising edges through PTP_EXTTS_REQUEST2. Each stream retains
+the original tick and calibrated fraction of the first rising edge
+after enable and every Nth rising edge thereafter. A stopped source
+pauses its countdown. Disable and re-enable to restart the phase.
+Disable before changing N. Reserve N = 1 for a slow calibration source
+with the 10 MHz source disconnected. A rebind restores both defaults.
+Phase starts independently of GPS. Compare changes in phase against
+simultaneous PPS and use the PPS interval to estimate local rate error.
+The missed counters cover selected events only.
 
-The [doubler](test/dock_double.sv) starts a pulse on each input
-transition. A three-stage delay clocked at 100 MHz ends it. Gowin
-synthesis can trace the delay clock to CLKIN and warn CK3000. Inspect
-the XOR, its direct input, the three delay registers and the routed
-20 MHz constraint at CLKIN. The PLL multiplies by 35. The [model](../../fpga/lean/TsSpec/Micro/DoubleEdge.lean)
-covers the digital pulses after synchronization. The pulse-width
-estimate uses correlated delay corners. Neither establishes input jitter
-or metastability margin. Each half-cycle of the source becomes one
-PLL period. Unequal high and low times add alternating period error,
-even with a perfectly stable input frequency. Check duty, jitter and
-the 1 ns maximum PLL input period jitter in DS1239E table 3-18.
-
-With the source enabled, check LOCKED and counter progress before
-binding. Use an independent clock to check tracking and stop the
-source with clients idle to check loss. For a separate loopback test
-jumper J13 pin 40 to J9 pin 11 (channel 0). Run `phc /dev/ptpN single` on the bound idle clock. This tests
-channel 0 and both pulse edges. Loopback shares the clock and cannot
-establish its absolute rate or jitter.
-
-The separate [input fit](test/fit_input.py) explores a free-running
-sampler with an additional lane for the 10 MHz signal. Run
-`python3 -B board/tang-mega/test/fit_input.py` in the build environment.
-It places the reference at J13 pin 38, PEROUT at pin 40 and skew feedback
-at pin 14 on **J13**. It checks routing only. Never load its output.
-It contains no time conversion for the reference. The released bench
-builds still use W21 for skew and cannot expose that signal on J13.
+For PEROUT loopback use a jumper from J13 pin 40 to J9 pin 11
+(channel 0) with other sources removed. Run `phc /dev/ptpN single`
+on the bound idle clock. Loopback shares the oscillator. Use a
+separate time interval counter for absolute rate and jitter.
 
 ## Sampler
 
@@ -262,13 +240,12 @@ can bring back an unsafe flash image. Keep the headers clear.
 ## Guided calibration
 
 Use `./mctc-skew --dry-run tang-mega-138k` with no hardware.
-The current physical workflow requires an added J14 header. Skip
-this procedure on the standard Dock. With a fitted header, verify
-the running and boot images first. Leave J9 and J8 empty. The program guides
-a female-to-female jumper from J14 pin 14 to J14 pins 1–8. Pin 11
-is **5 V**. Never short the output to a supply or ground. The
-corrections include the path from J14. Check delays independently
-if moving signals to J9.
+For this build leave J14 empty. Verify the running and boot images.
+Disconnect all signals, including both oscillators. Keep one end of
+the jumper on J13 pin 14 and move the other to each indicated J9
+socket or J13 input. Use a male plug for J9. Use a mating jumper or
+adapter for J13. Keep the same wire length and measure any added
+adapter delay. Avoid J13 pin 11 (**5 V**), pin 40 and the J9 supplies.
 
 Install the matching manifest and a unique label for this physical
 card. Replace `dock1` when exchanging cards. Use the same label
@@ -336,6 +313,7 @@ The Gowin tools, simulation models and device IP are external inputs.
 ```sh
 fpga/lean/check-rtl.sh PcieRx PcieRegs Msi
 board/tang-mega/sim/pcie.sh
+board/tang-mega/sim/prescale.sh
 ```
 
 The bench sends packets through the generated bridge, the AXI adapter
@@ -348,8 +326,10 @@ saturation. Icarus runs the vendor lanes before and after generic
 Yosys synthesis. The first Icarus run lowers the generated bridge's
 combinational processes to avoid repeated scheduling in zero time.
 
-The eight-channel bench checks MCTC 0.2. The nine-channel bench
-checks the production MCTC 0.3 capabilities. Both reject START. A separate 17-channel stress
+The eight-channel bench checks MCTC 0.2. The eleven-channel bench
+checks MCTC 0.3 with two independent dividers, a signal gap and a
+restart. The accelerated capture bench checks the full 10,000 and
+10,000,000 counts, retained tick and bin and a forced miss. Both reject START. A separate 17-channel stress
 case includes a simulated calibration switch. The benches feed the
 output pulse back through simulated inputs. The physical design
 connects each pad directly to its IDES14 cell. Gowin rejects a
@@ -358,8 +338,8 @@ cannot supply automatic bin measurements on these pads.
 
 For a check of one channel, copy [test/bins.py](test/bins.py) into
 the unpacked release directory, build the native helper there and run
-`sudo python3 bins.py "$BDF"` on an idle card. Channel 8 needs no jumper.
-For an external channel, connect pin 14 to its J14 input as above and
+`sudo python3 bins.py "$BDF"` on an idle card. Channel 10 needs no jumper.
+For an external channel, connect J13 pin 14 to its input as above and
 add `--channel N`. The test requires distinct active fractions. It
 uses two separate fixed-divider captures. Add `--compare-variable`
 to train with varying division and validate with fixed division. It prints a candidate
@@ -373,7 +353,7 @@ varying division and `fixed` selects 65536 source cycles per half
 period. Both feed the same I/O buffer. A stopped clock cannot prevent
 asynchronous shutdown. With the card idle and bound, run
 `sudo python3 board/tang-mega/test/source.py "$BDF"` to check both
-edges on channel 8 across restarts without a jumper.
+edges on channel 10 across restarts without a jumper.
 
 Gowin reports the 700 MHz clock and uses general routing from V22 to
 the PLL. The timing report omits paths inside IDES14. Digital tests
@@ -397,4 +377,4 @@ Set the actual source frequency with `--hz`. The reader rejects lost,
 duplicate and incomplete groups. Applied errors use the saved software
 skew. Residuals use the mean pair delay for that polarity from training.
 Repeat with interchanged cables and after relock. For a reader check
-on channel 8 alone, use `capture` with `--internal` and no jumper.
+on channel 10 alone, use `capture` with `--internal` and no jumper.

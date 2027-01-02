@@ -3,6 +3,7 @@
 module dock_endpoint #(
     parameter logic [127:0] IMAGE = 0,
     parameter int NCH = 8,
+    parameter logic [31:0] PRESCALE = 0,
     parameter bit HAS_SKEW = 0, AUTO_CAL = 0
 ) (
     input wire clk, rst, clk_f, locked,
@@ -79,7 +80,7 @@ module dock_endpoint #(
         .arm(value[0]), .irq, .ack(int_ack), .armed, .busy(int_status), .req(int_req));
 
     // Only images with a skew source have an internal channel.
-    ts #(.NCH(NCH), .BINS(14), .FREQ_HZ(100000000), .INTERNAL(HAS_SKEW ? 32'd1 << (NCH-1) : 0),
+    ts #(.NCH(NCH), .BINS(14), .PRESCALE(PRESCALE), .FREQ_HZ(100000000), .INTERNAL(HAS_SKEW ? 32'd1 << (NCH-1) : 0),
          .HAS_PEROUT(1'b1), .HAS_SKEW(HAS_SKEW), .AUTO_CAL(AUTO_CAL)) core (
         .clk_s(clk), .rst_s_n(!rst), .clk_f, .cnt_f, .hit, .falling, .tick, .bin,
         .tin, .sample_data, .pout, .irq, .pll_locked(locked),

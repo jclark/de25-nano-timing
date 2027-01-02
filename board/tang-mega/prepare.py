@@ -40,7 +40,7 @@ def prepare(out, image_id):
         subprocess.run([os.environ['LITEX_PYTHON'], here / 'bridge.py'], stdout=dest, check=True)
     top = src / 'top.v'
     text = top.read_text()
-    ports = 'input [7:0] pps, output pout, inout skew_pad'
+    ports = 'input [1:0] osc, input [7:0] pps, output pout, inout skew_pad'
     endpoint = (here / 'endpoint.vh').read_text()
     endpoint = replace(endpoint, '@BUILD_ID@', image_id)
     text = replace(text, 'output [3:0]    led', ports)
@@ -54,11 +54,14 @@ def prepare(out, image_id):
     lines = [line for line in original.splitlines() if '"led[' not in line]
     mapping = {f'pps[{n}]': pin for n, pin in enumerate(pins)}
     mapping['pout'] = 'C18'
-    mapping['skew_pad'] = 'W21'
+    mapping['osc[0]'] = 'E19'
+    mapping['osc[1]'] = 'B20'
+    mapping['skew_pad'] = 'A15'
     for name, pin in mapping.items():
         drive = '8' if name in ('pout', 'skew_pad') else 'OFF'
+        pull = 'DOWN' if name.startswith('osc[') else 'NONE'
         lines += [f'IO_LOC "{name}" {pin};',
-                  f'IO_PORT "{name}" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE={drive} BANK_VCCIO=3.3;']
+                  f'IO_PORT "{name}" IO_TYPE=LVCMOS33 PULL_MODE={pull} DRIVE={drive} BANK_VCCIO=3.3;']
     # Keep the combinational UPAR ready path to and from the hard block short.
     region = 'R[28:39]C[102:115]'
     lines += ['GROUP arb = { "u_pcie_ctrl/upar_arbiter_wrap_SerDes_Top_inst/u_upar_arbiter/*" };',
@@ -94,6 +97,7 @@ set_csr src/serdes/serdes.csr
 set_option -verilog_std sysv2017
 set_option -gen_sdf 1
 set_option -place_option 1
+set_option -maxfan 64
 run all
 """)
 

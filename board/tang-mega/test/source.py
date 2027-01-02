@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the dedicated Dock output through the bound clock's ninth lane."""
+"""Exercise the dedicated Dock output through the bound clock's internal lane."""
 import collections
 import fcntl
 import os
@@ -18,7 +18,7 @@ fd = os.open("/dev/" + clock.name, os.O_RDWR | os.O_NONBLOCK)
 
 
 def enable(flags):
-    fcntl.ioctl(fd, 0x40103d0b, struct.pack("=II8x", 8, flags))
+    fcntl.ioctl(fd, 0x40103d0b, struct.pack("=II8x", 10, flags))
 
 
 def capture(mode):
@@ -38,7 +38,7 @@ def capture(mode):
                 if not select.select([fd], [], [], 0.5)[0] or time.monotonic() > end:
                     raise ValueError(f"timeout after {len(stamps)}")
                 for sec, ns, frac, ch, flags in event.iter_unpack(os.read(fd, 30 * event.size)):
-                    if ch != 8 or frac:
+                    if ch != 10 or frac:
                         raise ValueError("unexpected event")
                     stamps.append(sec * 10**9 + ns)
         finally:

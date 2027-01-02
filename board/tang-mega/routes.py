@@ -2,15 +2,15 @@
 import re
 
 
-def check_routes(project, report, *, ref10=False, sampled_reference=False):
-    lanes = 10 if sampled_reference else 9
+def check_routes(project, report):
+    lanes = 11
     vg = (project / 'impl/gwsynthesis/pcie_dma_demo.vg').read_text()
     sdf = (project / 'impl/pnr/pcie_dma_demo.sdf').read_text().replace('\\', '')
     if '(TIMESCALE 1 ns)' not in sdf:
         raise ValueError('SDF units')
     params = dict(re.findall(r'defparam pll\.(\w+)="?([0-9]+)"?;', vg))
-    for key, n in dict(IDIV_SEL=1, FBDIV_SEL=1, FCLKIN=20 if ref10 else 50,
-                       MDIV_SEL=35 if ref10 else 14,
+    for key, n in dict(IDIV_SEL=1, FBDIV_SEL=1, FCLKIN=50,
+                       MDIV_SEL=14,
                        ODIV0_SEL=1).items():
         if int(params[key]) != n:
             raise ValueError(key)
@@ -51,11 +51,13 @@ def check_routes(project, report, *, ref10=False, sampled_reference=False):
     for dst, (src, _) in nets.items():
         fanout.setdefault(src, []).append(dst)
 
-    def paths(src, receiver):
+    def paths(src, receiver, expected):
         for dst in fanout.get(src, []):
             inst, pin = dst.rsplit('/', 1)
             if inst+'/CLK' in nets:
                 if nets[inst+'/CLK'][0] == receiver:
+                    if expected and dst != expected:
+                        raise ValueError(f'{dst} instead of {expected}')
                     setup = re.findall(r'\(SETUPHOLD \(\w+ ' + pin +
                                        r'\) \(\w+ CLK\) \(([^)]+)\)', cells[inst])
                     if not setup:
@@ -63,7 +65,7 @@ def check_routes(project, report, *, ref10=False, sampled_reference=False):
                     yield wire(dst, src) + max(map(ps, setup))
                 continue
             for to in re.findall(r'\(IOPATH ' + pin + r' (\w+) ', cells[inst]):
-                for tail in paths(inst+'/'+to, receiver):
+                for tail in paths(inst+'/'+to, receiver, expected):
                     yield wire(dst, src) + arc(inst, pin+' '+to) + tail
 
     def held(pattern, size, to_counter=False):
@@ -73,8 +75,16 @@ def check_routes(project, report, *, ref10=False, sampled_reference=False):
             raise ValueError(f'{pattern}: {len(names)} sources, expected {size}')
         a, b = ('uut_div2/CLKOUT', count) if to_counter else (count, 'uut_div2/CLKOUT')
         worst = 0
+        destinations = set()
         for name in names:
-            delay = max(paths(name+'/Q', b), default=None)
+            expected = None
+            if match := re.fullmatch(core+r'div_s\[([89])\]_(\d+)_s\d+', name):
+                ch, bit = match.groups()
+                expected = core+f'u_capture/pre_f_pre_f_RAMREG_{ch}_G[{bit}]_s0/D'
+                if int(bit) >= 24 or expected in destinations:
+                    raise ValueError('duplicate or invalid divider bit ' + name)
+                destinations.add(expected)
+            delay = max(paths(name+'/Q', b, expected), default=None)
             if delay is None:
                 raise ValueError('missing crossing ' + name)
             worst = max(worst, wire(name+'/CLK', a) + arc(name, 'CLK Q') + delay)
@@ -111,38 +121,18 @@ def check_routes(project, report, *, ref10=False, sampled_reference=False):
         if last >= 40000:
             raise ValueError('reset can overlap FCLK startup')
 
-    def doubler():
-        if "defparam doubled_Z_s.INIT=4'h6;" not in vg:
-            raise ValueError("missing XOR")
-        direct = "ref10_ibuf/O"
-        lut = "doubler/doubled_Z_s"
-        reg = [f"doubler/delay_{i}_s0" for i in range(3)]
-        for i, stage in enumerate(reg):
-            wire(stage+"/CLK", "uut_div2/CLKOUT")
-            wire(stage+"/CE", "VCC_cZ/V")
-            wire(stage+"/CLEAR", "GND_cZ/G")
-            wire(stage+"/D", reg[i-1]+"/Q" if i else direct)
-        wire("clocks/pll/CLKIN", lut+"/F")
-        # Start and end use the same LUT output net. The first sampling
-        # edge can fall anywhere within one system period of the input.
-        adjust = (wire(reg[0]+"/D", direct) - wire(lut+"/I0", direct)
-                  + wire(reg[2]+"/CLK", "uut_div2/CLKOUT")
-                  - wire(reg[0]+"/CLK", "uut_div2/CLKOUT")
-                  + arc(reg[2], "CLK Q") + wire(lut+"/I1", reg[2]+"/Q")
-                  + arc(lut, "I1 F") - arc(lut, "I0 F"))
-        print("estimated high time ps", 20000+adjust, 30000+adjust)
-        if abs(adjust) > 4000:
-            raise ValueError("insufficient duty margin")
-
     for corner in range(3):
-        if ref10:
-            doubler()
+        wire('clocks/pll/CLKIN', 'sys_clk_p_ibuf/O')
         startup()
         for bit in range(64):
             wire(core + f'cnt_f_{bit}_s0/CLK', count)
-        payload = held(r"u_capture/(ts_f\[\d\]_\d+|edg_f_\d)", lanes*69)
+        payload = held(r"u_capture/(ts_f\[\d+\]_\d+|edg_f_\d+)", lanes*69)
         snapshot = held(r"u_snapshot/now_f_\d+", 64)
-        idle = held(r"u_capture/disabled_f_\d", lanes)
+        idle = held(r"u_capture/disabled_f_\d+", lanes)
+        divider = held(r"div_s\[[89]\]_\d+", 48, True)
+        print("ps, divider", divider)
+        if divider >= 20000:
+            raise ValueError("divider crossing")
         target = held(r"u_perout/pt_s_\d+", 64, True)
         end = held(r"u_perout/pf_s_\d+", 64, True)
         print("ps, payload/snapshot/idle/target/end", payload, snapshot, idle, target, end)
@@ -159,7 +149,7 @@ def check_routes(project, report, *, ref10=False, sampled_reference=False):
             wire(cell+'FCLK', fast)
             wire(cell+'PCLK', count)
             wire(cell+'D', f'pps_{ch}_ibuf/O' if ch < 8 else
-                 'ref10_ibuf/O' if ch < lanes-1 else 'skew_io/O')
+                 f'osc_{ch-8}_ibuf/O' if ch < lanes-1 else 'skew_io/O')
         wire('skew_io/OEN', 'GND_cZ/G')
         source = 'skew_source/'
         # The SDF uses the routed GTR pin name for FABRIC_CMU_CK_REF_O.

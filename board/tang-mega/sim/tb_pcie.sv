@@ -24,12 +24,13 @@ module tb_pcie #(parameter integer N=17);
     wire [1:0] skew_mode;
     wire cal_run;
     bit cal_in;
+    bit [N-1:0] stimulus;
 `ifdef DIRECT
     bit [3:0] cal_bin;
     bit pulse;
-    assign #0.3 tin = {N{pout || pulse}};
+    assign #0.3 tin = stimulus | {N{pout || pulse}};
 `else
-    assign #0.3 tin = {N{pout}};
+    assign #0.3 tin = stimulus | {N{pout}};
 `endif
     bit [12:0] busdev=13'h25;
     bit [255:0] rx_data;
@@ -182,6 +183,81 @@ module tb_pcie #(parameter integer N=17);
         $display("PASS saturation, %0d received, %0d missed",received,missed);
     endtask
 `endif
+    task automatic wait_idle(input [31:0] mask);
+        reg [31:0] status;
+        integer left;
+        begin
+            left=16;
+            do begin
+                fetch('h84,status);
+                left--;
+            end while (status!==mask && left!=0);
+            if (status!==mask) $fatal(1,"IDLE timeout %h",status);
+        end
+    endtask
+    // Real bridge, reduced periods. A missing source does not advance
+    // its divider. A disable, unlike a gap, restarts its phase.
+    task automatic measure;
+        reg [31:0] hdr, t, first_tick;
+        integer seen_mask;
+        if (N == 11) begin
+            wr('h8c,8); wr('h94,9999999); expect_word('h94,9999999);
+            wr('h8c,9); wr('h94,9999); expect_word('h94,9999);
+            wr('h8c,8); expect_word('h94,9999999);
+            wr('h94,2); wr('h8c,9); wr('h94,4);
+            wr('h18,'h301); expect_word('h18,'h301);
+            wr('h94,0); expect_word('h94,4);
+            @(negedge clk_f);
+            for (int k=0;k<12;k++) begin
+                stimulus=N'('h200 | (k==1 || k==2 ? 0 : 'h100) | (k==0 || k==5 ? 1 : 0));
+                repeat (5) @(negedge clk_f);
+                stimulus=0;
+                repeat (5) @(negedge clk_f);
+            end
+            repeat (24) @(negedge clk);
+            seen_mask=0;
+            repeat (9) begin
+                fetch('h28,hdr); fetch('h2c,t); expect_word('h30,0);
+                if (seen_mask==0) first_tick=t;
+                if (hdr[31:30] !== 2 || (t-first_tick)%10 != 0) $fatal(1,"bad measurement");
+                case (hdr[23:16])
+                    0: case (t-first_tick)
+                        0: seen_mask |= 1;
+                        50: seen_mask |= 2;
+                        default: $fatal(1,"PPS tick");
+                    endcase
+                    8: case (t-first_tick)
+                        0: seen_mask |= 4;
+                        50: seen_mask |= 8;
+                        80: seen_mask |= 16;
+                        110: seen_mask |= 32;
+                        default: $fatal(1,"oscillator A tick");
+                    endcase
+                    9: case (t-first_tick)
+                        0: seen_mask |= 64;
+                        50: seen_mask |= 128;
+                        100: seen_mask |= 256;
+                        default: $fatal(1,"oscillator B tick");
+                    endcase
+                    default: $fatal(1,"unexpected channel");
+                endcase
+            end
+            if (seen_mask!=511) $fatal(1,"missing measurement");
+            expect_word('h28,0); expect_word('h48,0);
+            wr('h18,1); wait_idle((1<<N)-2);
+            wr('h18,'h301); expect_word('h18,'h301);
+            stimulus=N'('h300); repeat(5) @(negedge clk_f); stimulus=0;
+            repeat(20) @(negedge clk);
+            seen_mask=0;
+            repeat(2) begin
+                fetch('h28,hdr); seen_mask |= 1<<hdr[23:16];
+            end
+            if (seen_mask!='h300) $fatal(1,"restart");
+            wr('h18,0); wait_idle((1<<N)-1);
+            wr('h94,0); wr('h8c,8); wr('h94,0); expect_word('h94,0);
+            $display("PASS independent dividers, gap and restart");
+        end
+    endtask
     initial #2000000 $fatal(1,"timeout after %d replies",replies);
     integer i, ch, seen;
     reg [31:0] v, target;
@@ -191,6 +267,8 @@ module tb_pcie #(parameter integer N=17);
         expect_word(0,32'h4d435431);
         expect_word(4,(AUTO ? 32'hf00600 : SKEW ? 32'hb00600 : 32'h300600)+N);
         expect_word(8,100000000);
+        expect_word('h60,0); expect_word('h64,0);
+        expect_word('h68,N==11 ? 'h300 : 0);
         expect_word('h80,SKEW ? 3 : 2);
         expect_word('h1c,SKEW ? 1<<(N-1) : 0);
         expect_word('h100,32'h4d534931);
@@ -266,6 +344,7 @@ module tb_pcie #(parameter integer N=17);
         stopped=0; repeat(20) @(negedge clk);
         wr('h14,1); expect_word(12,'h101);
         wr('h10c,1); expect_word('h10c,0);
+        measure();
 `ifdef DIRECT
         stress();
 `endif

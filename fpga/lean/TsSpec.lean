@@ -19,7 +19,6 @@ import TsSpec.Micro.Capture
 import TsSpec.Micro.Clock
 import TsSpec.Micro.Msi
 import TsSpec.Micro.SerialStart
-import TsSpec.Micro.DoubleEdge
 import TsSpec.Micro.IdesAlign
 import TsSpec.Micro.Fabric
 import TsSpec.Micro.Fifo
