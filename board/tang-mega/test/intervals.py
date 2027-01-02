@@ -2,6 +2,7 @@
 """Read simultaneous unrounded intervals on an idle Dock with 10 MHz on pin 38."""
 import argparse
 import json
+from collections import Counter
 from pathlib import Path
 import statistics
 import sys
@@ -18,6 +19,11 @@ def report(ch, stamps, nominal):
     mean = statistics.mean(intervals)
     print(ch, len(intervals), "intervals, mean ns", mean, "SD ps",
           statistics.pstdev(intervals)*1000, "range ns", min(intervals), max(intervals))
+    # FIFO timestamps on both channels share an integer tick origin.
+    counts = Counter((v // (10 * Q32)) % 4 for v in stamps)
+    print(ch, "tick modulo 4 counts", [counts[i] for i in range(4)],
+          "estimated widths ns (uniform phase only)",
+          [round(40 * counts[i] / len(stamps), 3) for i in range(4)])
     if ch == 8:
         spans = [(b-a)/Q32 for a, b in zip(stamps[::4], stamps[4::4])]
         print("4 ms nonoverlapping spans", len(spans), "SD ps",

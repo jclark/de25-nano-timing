@@ -4,8 +4,10 @@ module dock_clock (
     output wire clk_f, fast, locked
 );
     wire run, raw_lock;
+    // Gowin UG306, PLL static loop filter. Use C2 to suppress the
+    // four-tick timing error seen with the default C0 at 700 MHz.
     PLL #(.FCLKIN("50"), .IDIV_SEL(1), .FBDIV_SEL(1),
-          .MDIV_SEL(14), .CLKFB_SEL("INTERNAL"),
+          .MDIV_SEL(14), .LPF_CAP(2'b10), .CLKFB_SEL("INTERNAL"),
           .CLKOUT0_EN("TRUE"), .ODIV0_SEL(1),
           .CLKOUT1_EN("FALSE")) pll (
         .CLKIN(reference), .LOCK(raw_lock), .CLKOUT0(fast), .CLKOUT1(),

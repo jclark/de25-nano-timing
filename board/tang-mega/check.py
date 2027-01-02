@@ -36,7 +36,7 @@ def check(project):
         header = f.read(1024).decode('ascii').splitlines()
     for field in ('Device Version: C', 'Device-package: GW5AST-138C-PBGA484A',
                   'Part Number: GW5AST-LV138PG484AC1/I0', 'LoadingRate: 105.000MHz',
-                  'CRCCheck: ON', 'JTAGAsRegularIO: OFF'):
+                  'CRCCheck: ON', 'JTAGAsRegularIO: OFF', 'BackgroundProgramming: OFF'):
         require('//' + field in header, 'missing ' + field)
     report = (pnr / 'pcie_dma_demo.rpt.txt').read_text()
     ports = report.split('7. Pinout by Port Name')[-1].split('8. All Package Pins')[0]

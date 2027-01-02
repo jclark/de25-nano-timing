@@ -11,7 +11,13 @@ output feeds channel 10 through the same pad. Each lane has a manual
 Keep J9, J13 and J14 clear until you identify both the running and
 boot images. The diagnostic and pad fixtures can drive timestamp pins.
 Older images can drive J14 pin 14. Disconnect expansion modules using
-the same nets. Turn off and disconnect all sources before reloading.
+the same nets. For a powered SRAM reload, check the current,
+replacement and boot images against the wiring. A 10 MHz source on
+pin 38 and a jumper from 40 to 16 can stay connected if 38 and 16
+remain inputs and 40 remains PEROUT. These are ordinary GPIOs.
+During normal programming their outputs are high impedance (Gowin
+UG704, Edit Mode). Disconnect conflicting sources before changing
+pin functions.
 Use 3.3 V CMOS signals on Dock 31005.
 
 J9 is PMOD0, the left of the two black horizontal sockets along the
@@ -139,10 +145,16 @@ and jitter.
 
 [The clock module](clock.sv) takes a 50 MHz reference and an independent
 system clock. The PLL supplies 700 MHz for double data rate sampling.
-CLKDIV divides by seven for the 100 MHz counter. Loss of PLL lock clears
-the startup sequence asynchronously. After four system clock edges with
-lock, the divider and lanes leave reset. Four more edges enable the PLL
-output. All lanes must see reset released before the first sampling edge.
+CLKDIV divides by seven for the 100 MHz counter. The PLL uses the
+largest internal loop filter capacitor (C2, `LPF_CAP=2'b10`, Gowin
+UG306). The default C0 setting can produce a repeating variation in
+sampling time across four counter ticks. The netlist check requires
+C2. The divider ratios and nominal sample spacing stay the same.
+
+Loss of PLL lock clears the startup sequence asynchronously. After
+four system clock edges with lock, the divider and lanes leave reset.
+Four more edges enable the PLL output. All lanes must see reset
+released before the first sampling edge.
 
 [Each lane](ides14.sv) uses IDES14 with CALIB low. The last four samples
 of one word and the first ten of the next form one counter tick. At the
@@ -232,7 +244,7 @@ It uses one MSI vector and flushes masking and rearming with a read
 at 0x108. The core supplies bracketed system offsets. The PCI attachment
 has no hardware cross-timestamp provider.
 
-For a checked image in SRAM, with the headers clear and the function
+For a checked image in SRAM, with the wiring verified and the function
 idle, put the two modules, [test/run.sh](test/run.sh) and the binaries
 from `test/bar.c` and `test/phc.c` in one directory. Compile each with
 `cc -O2 -Wall -Wextra`, naming the programs `bar` and `phc`. Run
@@ -279,7 +291,7 @@ are gone. Install a higher revision or use
 For an idle test system, [test/restore.sh](test/restore.sh) takes the BDF
 in the unpacked release directory and exercises rebind and rollback.
 
-For volatile recovery keep the shared connectors empty. Verify the
+For volatile recovery check the pin directions as above. Verify the
 archive and check the JTAG target with
 `openFPGALoader -b tangmega138k --detect`. On a Pi with a dedicated
 PCIe controller check the function is its only endpoint, the driver
@@ -290,7 +302,8 @@ platform controller from `brcm-pcie`. Load the checked file with
 If the load fails leave the controller offline and retry with a
 known good release. Rebind the controller, check Gen2 ×1, confirm
 the BDF and repeat the module and correction steps. A power cycle
-can bring back an unsafe flash image. Keep the headers clear.
+reloads the image from flash. Check that image’s pin directions
+before cycling power.
 
 ## Guided calibration
 
@@ -403,8 +416,14 @@ exclusive offline access, sets both dividers to 10,000 and records
 channel 8 alongside fixed-divider feedback on channel 10. The program
 reports the standard deviation of single intervals and of nonoverlapping
 four-interval spans on channel 8. Periodic timing error can cancel over
-some spans. These statistics include oscillator noise. They do not
-establish precision between channels. Reset the PHC time after rebind.
+some spans. The report also groups events by counter tick modulo four.
+If the source sweeps uniformly through all phases, each group's share
+of 40 ns estimates the duration of that tick. Compare the two channels
+within a capture. The first event sets the common tick origin, so the
+order may rotate between captures. A synchronous source can give uneven
+counts even with a uniform clock. These statistics include oscillator
+noise. They do not establish precision between channels. Reset the PHC
+time after rebind.
 
 For a check of one channel with [bins.py](test/bins.py), build the native
 helper in the unpacked release directory and run

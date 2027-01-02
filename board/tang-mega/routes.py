@@ -8,6 +8,8 @@ def check_routes(project, report):
     sdf = (project / 'impl/pnr/pcie_dma_demo.sdf').read_text().replace('\\', '')
     if '(TIMESCALE 1 ns)' not in sdf:
         raise ValueError('SDF units')
+    if re.findall(r"defparam pll\.LPF_CAP=([^;]+);", vg) != ["2'b10"]:
+        raise ValueError('sampling PLL loop filter')
     params = dict(re.findall(r'defparam pll\.(\w+)="?([0-9]+)"?;', vg))
     for key, n in dict(IDIV_SEL=1, FBDIV_SEL=1, FCLKIN=50,
                        MDIV_SEL=14,

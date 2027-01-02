@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run as root with an idle checked SRAM image and disconnected headers.
+# Run as root with an idle checked SRAM image and compatible wiring.
 set -euo pipefail
 [[ $# == 2 && $1 =~ ^[[:xdigit:]]{4}:[[:xdigit:]]{2}:[[:xdigit:]]{2}\.[0-7]$ ]]
 bdf=$1
