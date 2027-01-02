@@ -103,7 +103,7 @@ AUTOINSTALL="yes"
 EOF
 cat > "$root/usr/share/doc/$pkg/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Source: https://github.com/jclark/de25-nano-timing
+Source: https://github.com/jclark/ptp-mctc
 
 Files: *
 Copyright: 2026 James Clark

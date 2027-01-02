@@ -194,7 +194,7 @@ Altera's documented procedure for changing the PLL's settings registers ends wit
 
 Calling the block a "time interval counter" would undersell it, even though it can be used as one.
 It is a clock with many timestamping inputs, a periodic output, a hardware cross-timestamp and selectable frequency references, hence "multi-channel timestamping clock" (MCTC).
-The repository is `de25-nano-timing` and the FPGA core is `timing` (`de25-fpga select timing`, package `de25-nano-core-timing`).
+The repository is `ptp-mctc` and the FPGA core is `timing` (`de25-fpga select timing`, package `de25-nano-core-timing`).
 Inside the FPGA design, the timestamping module is named `ts` rather than `timing`, because "timing" in Quartus refers to static timing analysis.
 
 The Linux names follow the register interface so that other boards can use the same driver.

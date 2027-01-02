@@ -1,6 +1,6 @@
 ---
 name: mctc-review
-description: Review an MCTC change for correctness problems that could escape automated verification. Check that all affected verification code is current. Trace the affected production paths across driver C, RTL and Lean assumptions using only this repository. Use for a diff, commit, branch or named operation in de25-nano-timing. For a project-wide review of the verification process use mctc-verification-review.
+description: Review an MCTC change for correctness problems that could escape automated verification. Check that all affected verification code is current. Trace the affected production paths across driver C, RTL and Lean assumptions using only this repository. Use for a diff, commit, branch or named operation in ptp-mctc. For a project-wide review of the verification process use mctc-verification-review.
 ---
 
 # MCTC change review

@@ -1,6 +1,6 @@
 ---
 name: mctc-verification-review
-description: Review how de25-nano-timing verifies the functional correctness of its FPGA timestamping clock and Linux PTP driver, including the mctc-review skill. Use for an occasional project-wide assessment of coverage, assumptions and priorities for improving verification. For routine change review use mctc-review.
+description: Review how ptp-mctc verifies the functional correctness of its FPGA timestamping clock and Linux PTP driver, including the mctc-review skill. Use for an occasional project-wide assessment of coverage, assumptions and priorities for improving verification. For routine change review use mctc-review.
 ---
 
 # MCTC verification review
