@@ -2,6 +2,8 @@
 module tb_pcie #(parameter integer N=17);
     bit clk, stopped, fast;
     localparam BINS=14;
+    localparam bit SKEW = N != 8, AUTO = N == 17;
+    localparam EDGES = N < 16 ? 12 : 6;
     bit locked;
     bit rst=1;
 `ifdef DIRECT
@@ -126,36 +128,38 @@ module tb_pcie #(parameter integer N=17);
     task automatic stress;
         reg [31:0] value;
         int missed, received;
-        // Feed each bin exactly 320 rising edges. Leave channel 1 live.
-        wr('h18,2);
-        wr('h98,'h100);
-        expect_word('h98,'h200);
-        if (!cal_run) $fatal(1,"missing burst");
-        repeat (50) @(negedge clk);
-        pulse=1; @(negedge clk); pulse=0;
-        for (int k=0;k<BINS;k++) begin
-            cal_bin=k[3:0];
-            repeat (320) begin
-                cal_in=1; repeat (2) @(negedge clk);
-                cal_in=0; repeat (2) @(negedge clk);
+        if (AUTO) begin
+            // Feed each bin exactly 320 rising edges. Leave channel 1 live.
+            wr('h18,2);
+            wr('h98,'h100);
+            expect_word('h98,'h200);
+            if (!cal_run) $fatal(1,"missing burst");
+            repeat (50) @(negedge clk);
+            pulse=1; @(negedge clk); pulse=0;
+            for (int k=0;k<BINS;k++) begin
+                cal_bin=k[3:0];
+                repeat (320) begin
+                    cal_in=1; repeat (2) @(negedge clk);
+                    cal_in=0; repeat (2) @(negedge clk);
+                end
+            end
+            fetch('h28,value);
+            if (value[31:16] !== 16'h8001) $fatal(1,"capture during calibration");
+            expect_word('h28,0);
+            repeat (51000) @(negedge clk);
+            wait_done();
+            if (cal_run) $fatal(1,"burst still active");
+            for (int k=0;k<BINS;k++) begin
+                wr('h9c,k);
+                expect_word('ha0,320);
             end
         end
-        fetch('h28,value);
-        if (value[31:16] !== 16'h8001) $fatal(1,"capture during calibration");
-        expect_word('h28,0);
-        repeat (51000) @(negedge clk);
-        wait_done();
-        if (cal_run) $fatal(1,"burst still active");
-        for (int k=0;k<BINS;k++) begin
-            wr('h9c,k);
-            expect_word('ha0,320);
-        end
 
-        // Six simultaneous edges per channel exceed the FIFO and the
+        // Simultaneous edges per channel exceed the FIFO and the
         // individual holding slots. Allow time for every handshake.
         wr('h18,(1<<N)-1); wr('h3c,(1<<N)-1);
         expect_word('h3c,(1<<N)-1);
-        repeat (6) begin
+        repeat (EDGES) begin
             repeat (48) @(negedge clk);
             pulse=!pulse;
         end
@@ -170,12 +174,12 @@ module tb_pcie #(parameter integer N=17);
         do begin
             fetch('h28,value);
             if (value[31]) received++;
-        end while (value[31] && received<=6*N);
-        if (received!=64+N || received+missed!=6*N)
+        end while (value[31] && received<=EDGES*N);
+        if (received!=64+N || received+missed!=EDGES*N)
             $fatal(1,"delivered %d missed %d",received,missed);
         wr('h18,0); wr('h3c,0); wr('h14,1);
         expect_word(12,'h101);
-        $display("PASS concurrent calibration, %0d received, %0d missed",received,missed);
+        $display("PASS saturation, %0d received, %0d missed",received,missed);
     endtask
 `endif
     initial #2000000 $fatal(1,"timeout after %d replies",replies);
@@ -185,14 +189,24 @@ module tb_pcie #(parameter integer N=17);
     initial begin
         repeat (12) @(negedge clk); rst=0;
         expect_word(0,32'h4d435431);
-        expect_word(4,32'h00f00600+N);
+        expect_word(4,(AUTO ? 32'hf00600 : SKEW ? 32'hb00600 : 32'h300600)+N);
         expect_word(8,100000000);
-        expect_word('h80,3);
-        expect_word('h1c,1<<(N-1));
+        expect_word('h80,SKEW ? 3 : 2);
+        expect_word('h1c,SKEW ? 1<<(N-1) : 0);
         expect_word('h100,32'h4d534931);
         expect_word('h104,1);
+        for (i=0;i<4;i++) wr(20'('h110+4*i),32'hffffffff);
+        expect_word('h110,32'h12345678);
+        expect_word('h114,32'h91abcdef);
+        expect_word('h118,32'h789abcde);
+        expect_word('h11c,32'h00224466);
+        expect_word('h120,0);
         expect_word('h108,0);
-        expect_word('h90,'h10000+BINS);
+        for (i=0; i<=N; i++) begin
+            wr('h8c,i);
+            expect_word('h90,i==N ? 0 : (AUTO ? 'h10000 : 0)+BINS);
+        end
+        wr('h8c,0);
         expect_word('h80028,0);
         for (i=9;i<20;i++) begin
             wr((1<<i)|'h18,1);
@@ -226,10 +240,18 @@ module tb_pcie #(parameter integer N=17);
         repeat(16) @(negedge clk);
         expect_word(12,'h109);
         wr('h14,1); expect_word(12,'h101);
-        wr('hbc,3); expect_word('hbc,3);
-        if (skew_mode !== 3) $fatal(1,"skew source");
+        wr('hbc,3); expect_word('hbc,SKEW ? 3 : 0);
+        if (skew_mode !== (SKEW ? 2'd3 : 2'd0)) $fatal(1,"skew source");
         wr('h98,'h100); expect_word('h98,0);
         wr('hbc,0); expect_word('hbc,0);
+        if (!AUTO) begin
+            // Reject START alone and in combination with either table operation.
+            for (i=0;i<4;i++) begin
+                wr('h98,'h100 | (i<<11));
+                expect_word('h98,0);
+                if (cal_run) $fatal(1,"unexpected burst");
+            end
+        end
         expect_word('ha0,0);
         wr('h98,'h1000); expect_word('h98,0);
         for (i=0;i<BINS;i++) begin

@@ -299,7 +299,9 @@ Use `fpga/formal/check.py --list` to check the inventory alone.
   It uses the full burst length with two channels and allows any response from the counter side.
   It checks acceptance even with a previous acknowledgement high and failure if it persists at gate opening.
   It checks the idle and fault guards on the skew source and mutual exclusion with bin calibration.
-  Its covers include both divider selections, competing writes in both orders, counting while another channel is enabled, reset and loss of lock.
+  A second instance with automatic calibration disabled checks direct input wiring,
+  refusal of START and continued acceptance of DEFAULT and REPLACE.
+  The skew-enabled instance’s covers include both divider selections, competing writes in both orders, counting while another channel is enabled, reset and loss of lock.
 - `tsclk.sby` proves clock controller properties by unbounded k-induction: the PLL reference mux changes only while the PLL is held in reset (with the required wait before and after), `ts_done` toggles once per request, a successful switch ends on the requested reference with a settled PLL lock, a failed switch stays on the previous reference or falls back to reference 0, the PLL input always matches the mux selection (with reference 0 from the divide-by-5 counter), and a steady input is reported not present.
   Its `bmc` task bounds how long a switch can take, and its `cover` task shows every outcome can happen.
 - `ts10m.sby` checks the timestamper across independent clocks, with the counter clock stopped or running during switches and a system reset at any cycle.

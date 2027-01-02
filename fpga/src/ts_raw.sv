@@ -14,6 +14,7 @@ module ts_raw #(
     parameter int DIV_W = 24,
     parameter int NOW_TO = 256,              // system clocks a NOW_LO read waits at most
     parameter bit HAS_PEROUT = 1'b0,         // there is a periodic output
+    parameter bit AUTO_CAL = 1'b1,           // START and the input switch
     localparam int BIN_W = BINS > 1 ? $clog2(BINS) : 1
 ) (
     // System side
@@ -88,7 +89,7 @@ module ts_raw #(
     (* keep = 1 *) logic [NCH-1:0] sample_in;
     assign sample_data = sample_in;
     for (genvar i = 0; i < NCH; i++) begin : g_mux
-        assign sample_in[i] = cal_mux_s[i] ? cal_in : tin[i];
+        assign sample_in[i] = AUTO_CAL && cal_mux_s[i] ? cal_in : tin[i];
     end
 
     // ---------------------------------------------------------------- system side
@@ -175,7 +176,7 @@ module ts_raw #(
 
     ts_cal #(.NCH(NCH), .BINS(BINS)) u_cal (
         .clk_s, .clk_f, .rst_s_n, .clk_busy, .locked(lock_m[1]),
-        .start(avs_write && reg_i == R_CAL && &avs_byteenable[1:0] && avs_writedata[8]),
+        .start(AUTO_CAL && avs_write && reg_i == R_CAL && &avs_byteenable[1:0] && avs_writedata[8]),
         .cal_wch(avs_writedata[4:0]), .idle, .hit, .falling, .bin,
         .cal_mux_s, .cal_mask, .cal_run_s(cal_run), .cal_busy, .cal_done, .cal_ch, .cal_count);
 
@@ -258,7 +259,7 @@ module ts_raw #(
         rdata = 32'd0;
         case (reg_i)
             R_ID:       rdata = 32'h4D43_5431;
-            R_INFO:     rdata = {9'd0, 1'b1, HAS_PEROUT, 1'b1, 4'(NREF), 8'(FIFO_AW), 8'(NCH)};
+            R_INFO:     rdata = {9'd0, AUTO_CAL, HAS_PEROUT, 1'b1, 4'(NREF), 8'(FIFO_AW), 8'(NCH)};
             R_FREQ:     rdata = 32'(FREQ_HZ);
             R_STATUS:   rdata = {3'd0, 13'(level), 6'd0, reset_seen, NREF == 0 || cst_s[1],
                                  now_bad, cur_l, lost || lost_now, fail_l, clk_busy, lock_m[1]};
@@ -276,12 +277,12 @@ module ts_raw #(
             R_IDLE:     rdata = 32'(idle);
             R_UNCERTAIN:rdata = '0;
             R_CHSEL:    rdata = 32'(chsel);
-            R_CHINFO:   if (32'(chsel) < NCH) rdata = {15'd0, 1'b1, 16'(BINS)};
+            R_CHINFO:   if (32'(chsel) < NCH) rdata = {15'd0, AUTO_CAL, 16'(BINS)};
             R_DIV:      for (int i = 0; i < NCH; i++)
                             if (PRE[i] && chsel == 5'(i)) rdata = 32'(div_s[i]);
             R_CALBIN:   rdata = 32'(calbin);
             R_CAL_COUNT: for (int k = 0; k < BINS; k++)
-                            if (cal_done && calbin == 16'(k)) rdata = 32'(cal_count[k]);
+                            if (AUTO_CAL && cal_done && calbin == 16'(k)) rdata = 32'(cal_count[k]);
             R_CAL:      rdata = {21'd0, cal_done, cal_busy, 4'd0, cal_ch};
             R_CTRL:     rdata = {31'd0, irq_en};
             R_ENABLE:   rdata = 32'(en_s);

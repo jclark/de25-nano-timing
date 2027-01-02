@@ -28,6 +28,19 @@ module cal_fv (
         .clk_done(clk_done), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
         .ref_ok(7'd0), .ref_valid(1'b0));
 
+    wire manual_run;
+
+    wire [1:0] manual_data;
+    ts #(.AUTO_CAL(0), .NCH(2), .FIFO_AW(1), .NREF(1), .NOW_TO(4)) manual (
+        .clk_s(clk), .rst_s_n(rst_n), .avs_address(addr), .avs_read(1'b0),
+        .avs_write(wr), .avs_writedata(data), .avs_byteenable(be),
+        .avs_readdata(), .avs_readdatavalid(), .avs_waitrequest(),
+        .clk_f(clk), .cnt_f(), .sample_data(manual_data), .hit, .falling, .tick, .bin,
+        .pll_locked(lock),
+        .tin, .cal_in, .skew_mode(), .cal_run(manual_run), .cnt_out(), .pout(), .irq(), .clk_sel(), .clk_req(),
+        .clk_done(clk_done), .clk_cur(3'd0), .clk_fail(1'b0), .clk_lost(1'b0),
+        .ref_ok(7'd0), .ref_valid(1'b0));
+
     wire [1:0] enabled = dut.u_raw.en_s | dut.u_raw.fall_s;
     wire [1:0] mask = dut.u_raw.cal_mask;
     wire busy = dut.u_raw.cal_busy;
@@ -40,6 +53,12 @@ module cal_fv (
                        dut.idle[1] && !dut.busy && !busy;
     logic past = 1'b0, initialized = 1'b0;
     always_ff @(posedge clk) begin
+        Manual_pins: assert (manual_data == tin);
+        Manual_off: assert (!manual_run && !manual.cal_busy && !manual.cal_done);
+        Manual_start: assert (manual.command != 1 && !(manual.raw_write && addr[7:2] == 6'h26));
+        C_manual_default: cover (manual.accept && manual.command == 2);
+        C_manual_replace: cover (manual.accept && manual.command == 4);
+        C_manual_ignore: cover (start && manual.ready && !manual.accept);
         past <= 1'b1;
         if (!rst_n) initialized <= 1;
         if (initialized && dut.busy) begin

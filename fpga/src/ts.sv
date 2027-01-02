@@ -61,6 +61,7 @@ module ts #(
     parameter int NOW_TO = 256,              // system clocks a NOW_LO read waits at most
     parameter bit HAS_PEROUT = 1'b0,         // there is a periodic output
     parameter bit HAS_SKEW = 1'b0,           // skew signal on the last channel
+    parameter bit AUTO_CAL = 1'b1,           // START and the input switch
     localparam int BIN_W = BINS > 1 ? $clog2(BINS) : 1
 ) (
     // System side
@@ -123,7 +124,8 @@ module ts #(
         assign skew_mode = 0;
         assign skew_readback = 0;
     end
-    wire [2:0] command = !skew_mode[0] && avs_write && reg_i == R_CAL && &avs_byteenable[1:0] ?
+    wire [2:0] command = !skew_mode[0] && avs_write && reg_i == R_CAL &&
+        &avs_byteenable[1:0] && (AUTO_CAL || !avs_writedata[8]) ?
         {avs_writedata[12:11], avs_writedata[8]} : 0;
     wire [4:0] requested = avs_writedata[4:0];
     wire [NCH-1:0] selected = NCH'(1) << requested;
@@ -136,7 +138,8 @@ module ts #(
         (reg_i != R_CAL || (accept && command == 1));
 
     ts_raw #(.NCH(NCH), .FIFO_AW(FIFO_AW), .FREQ_HZ(FREQ_HZ), .INTERNAL(INTERNAL), .BINS(BINS), .NREF(NREF), .REF_INFO(REF_INFO),
-             .REF_HZ(REF_HZ), .PRESCALE(PRESCALE), .DIV_W(DIV_W), .NOW_TO(NOW_TO), .HAS_PEROUT(HAS_PEROUT)) u_raw (
+             .REF_HZ(REF_HZ), .PRESCALE(PRESCALE), .DIV_W(DIV_W), .NOW_TO(NOW_TO), .HAS_PEROUT(HAS_PEROUT),
+             .AUTO_CAL(AUTO_CAL)) u_raw (
         .avs_write(raw_write), .avs_writedata(raw_write_data), .avs_readdata(raw_data), .*);
 
     logic [63:0] value;

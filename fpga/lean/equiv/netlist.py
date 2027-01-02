@@ -222,6 +222,8 @@ class Netlist:
                 cut = f'  cases active : {subject} <;>\n'
                 steps += ', active, System.step, Fabric.step, Ring.step'
                 steps += ', Integrated.step, Integrated.command' if 'Engine.step' in unfold else ', command'
+            elif 'Fabric.step' in unfold:
+                steps += ', Fabric.step'
             cut += ('  cases edge : e.sys <;> simp only [edge, Bool.false_eq_true, '
                    f'ite_false, ite_true, {steps}]\n')
         target = ' at active ⊢' if cut and 'Engine.step' in unfold else ''

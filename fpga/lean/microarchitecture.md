@@ -44,7 +44,7 @@ names are also the command-line arguments.
 | [Axi](TsSpec/Micro/Axi.lean) | `ts_axi_lite_regs`, 8-bit byte address, 32-bit data, arbitrary strobes | AW and W pairing, arbitration, stalled requests, response order, payload and reset. |
 | [Sampler](TsSpec/Micro/Sampler.lean), `SamplerReduced` | `ts_multiphase`, one channel in group A with twelve or four phases respectively | Eight arbitrary periods of resolved samples give the expected edge, polarity, bin and tick for the second period, including borrow at wrap. |
 | [PcieRx](TsSpec/Micro/PcieRx.lean) | `ts_pcie_rx` | Stalled packet stability, address normalization, requester, payload and direction for a single-word transfer. |
-| [PcieRegs](TsSpec/Micro/PcieRegs.lean) | `ts_pcie_regs` | Only a checked BAR0 word can reach the core or MSI control. Transport reads sample the pre-edge state. |
+| [PcieRegs](TsSpec/Micro/PcieRegs.lean) | `ts_pcie_regs` | Only a checked BAR0 word can reach the core or MSI control. Transport reads sample the pre-edge state. The four image words are constant. |
 | [Msi](TsSpec/Micro/Msi.lean) | `ts_msi`, one message in flight | Sending consumes an arm. Writes take priority over IRQ. A mask or rearm survives an arbitrary wait for acknowledgement. |
 | [SerialStart](TsSpec/Micro/SerialStart.lean) | `ts_serial_start` | Loss of lock clears both enables even with a stopped clock. Reset release and clock start follow four and eight good system edges respectively. |
 | [IdesAlign](TsSpec/Micro/IdesAlign.lean) | `ts_ides_align` | Reassemble a tick from two IDES14 words, subtract two counts modulo 2⁶⁴ and mask old hits through reset. |
@@ -58,6 +58,7 @@ names are also the command-line arguments.
 | [Skew](TsSpec/Micro/Skew.lean) | `ts_skew` | Idle and calibration guards, registered readback and fault priority. |
 | [SkewDiv](TsSpec/Micro/SkewDiv.lean) | `ts_skew_div`, one fast edge per rising ring edge | Preload bound, all 255 nonzero preloads before repeating, toggle at terminal count and asynchronous clear even when the ring stops. |
 | [SkewPort](TsSpec/Micro/SkewPort.lean) | `ts`, two channels and four bins with skew source | Child wiring, discovery, source selection, readback and exclusion of calibration and clock writes. |
+| [ManualPort](TsSpec/Micro/ManualPort.lean) and [ManualFabric](TsSpec/Micro/ManualFabric.lean) | Same reduced port and fabric with automatic calibration off | Reject START including mixed commands, preserve DEFAULT and REPLACE, disable injection and histogram reads, clear both discovery bits. The Dock dimensions are checked separately for eight inputs with or without a ninth internal channel. |
 | [Port](TsSpec/Micro/Port.lean) | `ts`, two channels and four bins without skew source | Raw event to fraction, command decode, status and channel reservation. |
 | [Centers](TsSpec/Micro/Centers.lean) | `ts_centers`, two channels and four bins at 400 MHz | Equal centres and Q16 fractions, writes to the inactive bank. |
 | [CalControl](TsSpec/Micro/CalControl.lean), [Banks](TsSpec/Micro/Banks.lean) | `ts_cal_control`, `ts_banks` | Loss of readiness aborts a command. The other channel keeps its bank. |

@@ -66,6 +66,8 @@ import TsSpec.Micro.Divide
 import TsSpec.Micro.Banks
 import TsSpec.Micro.CalControl
 import TsSpec.Micro.Port
+import TsSpec.Micro.ManualPort
+import TsSpec.Micro.ManualFabric
 import TsSpec.Micro.Centers
 import TsSpec.Micro.Public
 import TsSpec.Micro.Interface

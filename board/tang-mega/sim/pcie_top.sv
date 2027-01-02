@@ -23,7 +23,8 @@ module pcie_top #(parameter integer N = 17) (
     wire [N-1:0] sample_data, hit, falling;
     wire [63:0] cnt_f, tick [N];
     wire [3:0] bin [N];
-    dock_endpoint #(.NCH(N)) endpoint (.*);
+    dock_endpoint #(.IMAGE(128'h12345678_91abcdef_789abcde_00224466),
+                    .NCH(N), .HAS_SKEW(N != 8), .AUTO_CAL(N == 17)) endpoint (.*);
     for (genvar k=0; k<N; k++) begin: ch
 `ifdef DIRECT
         // Only the Verilator transport bench uses resolved samples.

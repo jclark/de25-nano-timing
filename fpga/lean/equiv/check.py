@@ -29,7 +29,7 @@ jobs['PcieRx'] = dict(
 jobs['PcieRegs'] = dict(
     top='ts_pcie_regs', clocks={'clk': 'e.sys'},
     inputs={k: 'i.' + k for k in ('reset', 'rd', 'wr', 'stall', 'armed', 'busy', 'reply',
-                                   'addr', 'bytes', 'data')},
+                                   'addr', 'bytes', 'data', 'image')},
     registers=dict(extra='s.extra', selector='s.selector', status='s.status'),
     outputs=dict(core_read='read i', core_write='write i', msi_write='control i',
                  valid='valid s i', result='result s i'),
@@ -65,7 +65,16 @@ jobs['SkewDiv'] = dict(
                    lfsr='s.random', level='s.level'),
     outputs=dict(power='power i', level='s.level', sample='sample s i'),
     unfold='step, advance, reload, power, sample')
+jobs['ManualFabric'] = dict(
+    fabric, params=fabric['params'] + ' -G AUTO_CAL=0',
+    outputs=dict(fabric['outputs'], sample_data='i.pins'),
+    unfold='step, addr, lock, busy, lostNow, control, clear, write, resync, mask, ' +
+           ', '.join(('Fabric.' + word if '.' not in word else word)
+                     for word in fabric['unfold'].split(', ') if word != 'sampleData'))
 jobs['Port'] = port
+jobs['ManualPort'] = dict(port, params=port['params'] + ' -G AUTO_CAL=0',
+                          unfold=port['unfold'] + ', Port.step, Port.command, Port.result, Port.rawData, '
+                          'Port.requested, Port.write, Port.sel')
 jobs['SkewPort'] = dict(port, params=port['params'] + ' -G HAS_SKEW=1',
                         outputs=dict(avs_readdata='result s i', skew_mode='i.mode'),
                         unfold=port['unfold'] + ', active, Port.step, Port.command, Port.result, '
@@ -220,9 +229,9 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
     extra = ''
     if name == 'Centers':
         extra = '../src/ts_divide.sv ../src/ts_banks.sv ../src/ts_cal_control.sv'
-    if name in ('Port', 'SkewPort', 'Public'):
+    if name in ('Port', 'ManualPort', 'SkewPort', 'Public'):
         extra = ' '.join(str(p) for p in Path('../src').glob('ts_*.sv'))
-    if name in ('Fabric', 'Integrated'):
+    if name in ('Fabric', 'ManualFabric', 'Integrated'):
         extra = ' '.join(f'../src/{kind}.sv' for kind, _ in children.values())
     flatten = 'flatten -noscopeinfo;' if name == 'Public' else ''
     command = (f'read_slang --top {top} {params} ../src/{top}.sv {extra}; '
@@ -233,15 +242,20 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
     inputs, outputs = inputs.copy(), outputs.copy()
     if name == 'Centers':
         centers_boundary(module, inputs, outputs)
-    if name in ('Port', 'SkewPort'):
+    if name in ('Port', 'ManualPort', 'SkewPort'):
         port_boundary(module, inputs, outputs, name == 'SkewPort')
     if name == 'Fabric':
         boundary(module, inputs, outputs)
+    elif name == 'ManualFabric':
+        kind, mapping = children['u_cal']
+        boundary(module, inputs, outputs, dict(children, u_cal=(kind, dict(mapping, start='false'))))
     elif name == 'Integrated':
         registers, unfold = bindings(module, jobs)
     elif name == 'Public':
         registers, unfold = public_bindings(module, jobs)
     model, state, init = name, 'State', 'initial'
+    if name == 'ManualFabric':
+        init += ', Fabric.initial'
     if top == 'ts_multiphase':
         # Give each bit of the unpacked arrays its own name for the scalar model.
         n = 2 * len(clocks['clk_s'])
@@ -283,7 +297,7 @@ def check(name, top, inputs, registers, outputs, unfold, params='', clocks=None)
 def inventory():
     # Some tops have both a reduced and a composed or production comparison.
     required = {
-        'ts': {'Port', 'SkewPort', 'Public'}, 'ts_raw': {'Fabric', 'Integrated'},
+        'ts': {'Port', 'ManualPort', 'SkewPort', 'Public'}, 'ts_raw': {'Fabric', 'ManualFabric', 'Integrated'},
         'ts_pcie_rx': {'PcieRx'}, 'ts_pcie_regs': {'PcieRegs'},
         'ts_msi': {'Msi'},
         'ts_serial_start': {'SerialStart'}, 'ts_ides_align': {'IdesAlign'},

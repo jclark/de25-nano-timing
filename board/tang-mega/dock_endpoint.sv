@@ -1,7 +1,9 @@
 // The register clock is independent of the sampler. The clock source,
 // calibration path and lane wiring belong to the board integration.
 module dock_endpoint #(
-    parameter int NCH = 17
+    parameter logic [127:0] IMAGE = 0,
+    parameter int NCH = 8,
+    parameter bit HAS_SKEW = 0, AUTO_CAL = 0
 ) (
     input wire clk, rst, clk_f, locked,
     input wire [NCH-1:0] tin, hit, falling,
@@ -71,14 +73,14 @@ module dock_endpoint #(
 
     ts_pcie_regs pages (
         .clk, .reset(rst), .rd(read), .wr(write), .stall, .armed, .busy(int_status),
-        .reply(core_reply), .addr, .bytes, .data(core_data),
+        .image(IMAGE), .reply(core_reply), .addr, .bytes, .data(core_data),
         .core_read, .core_write, .msi_write, .valid(reply), .result);
     ts_msi notify (.clk, .reset(rst), .wr(msi_write),
         .arm(value[0]), .irq, .ack(int_ack), .armed, .busy(int_status), .req(int_req));
 
-    // The last channel is the internal copy of the skew source.
-    ts #(.NCH(NCH), .BINS(14), .FREQ_HZ(100000000), .INTERNAL(32'd1 << (NCH-1)),
-         .HAS_PEROUT(1'b1), .HAS_SKEW(1'b1)) core (
+    // Only images with a skew source have an internal channel.
+    ts #(.NCH(NCH), .BINS(14), .FREQ_HZ(100000000), .INTERNAL(HAS_SKEW ? 32'd1 << (NCH-1) : 0),
+         .HAS_PEROUT(1'b1), .HAS_SKEW(HAS_SKEW), .AUTO_CAL(AUTO_CAL)) core (
         .clk_s(clk), .rst_s_n(!rst), .clk_f, .cnt_f, .hit, .falling, .tick, .bin,
         .tin, .sample_data, .pout, .irq, .pll_locked(locked),
         .avs_address(addr[7:0]), .avs_read(core_read), .avs_write(core_write),

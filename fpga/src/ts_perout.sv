@@ -49,8 +49,8 @@ module ts_perout #(parameter bit HAS_PEROUT = 0) (
     // Two registers, always equal: pout_r drives the pin and nothing else, plv_f is the level
     // that PEROUT[4] reads. Low at once when the PLL is not locked, whether or not the clock runs; the
     // enable's synchroniser too, so that a stopped clock leaves no enable behind in it.
-    (* preserve, dont_merge *) logic pout_r = 1'b0;
-    (* preserve, dont_merge *) logic plv_f = 1'b0;
+    (* preserve, dont_merge, syn_preserve = 1, syn_keep = 1 *) logic pout_r = 1'b0;
+    (* preserve, dont_merge, syn_preserve = 1, syn_keep = 1 *) logic plv_f = 1'b0;
     always_ff @(posedge clk_f or negedge pll_locked)
         if (!pll_locked) begin
             pen_m1 <= 1'b0; pen_f <= 1'b0;
