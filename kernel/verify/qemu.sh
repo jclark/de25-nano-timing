@@ -43,8 +43,14 @@ mkdir -p /run/udev
 cd /run
 tar xf /dev/vdc
 dpkg-deb -x *.deb /
-mkdir -p /lib/modules/$(uname -r)/updates/dkms
-cp *.ko /lib/modules/$(uname -r)/updates/dkms/
+source /usr/src/jclark-mctc-*/dkms.conf
+test "$AUTOINSTALL" = yes
+test "${#BUILT_MODULE_NAME[@]}" = 2
+for n in 0 1; do
+    test "${DEST_MODULE_LOCATION[n]}" = /updates/dkms
+    install -Dm644 "${BUILT_MODULE_NAME[n]}.ko" \
+        "/lib/modules/$(uname -r)${DEST_MODULE_LOCATION[n]}/${BUILT_MODULE_NAME[n]}.ko"
+done
 depmod -a
 /usr/lib/systemd/systemd-udevd --daemon
 echo 'options ptp_jclark_mctc clock=0 ref_rate=10' >/etc/modprobe.d/ptp-jclark-mctc.conf
@@ -52,7 +58,7 @@ d=/sys/bus/platform/devices/5e000000.mctc
 modprobe "$(cat $d/modalias)"
 udevadm settle
 ls -l /dev/ptp*
-cat /proc/modules
+test -L /sys/module/ptp_jclark_mctc_core/holders/ptp_jclark_mctc
 test -L /dev/ptp_mctc
 test "$(cat /sys/module/ptp_jclark_mctc/parameters/ref_rate)" = 10
 test "$(cat /sys/module/ptp_jclark_mctc/parameters/clock)" = 0

@@ -25,7 +25,8 @@ BASE=/path/to/de25-nano-debian kernel/verify/qemu.sh
 
 An optional argument selects a different base SD image. The test boots a
 temporary snapshot on QEMU's Arm virt machine with networking disabled.
-It extracts the packaged udev rule and uses the two prebuilt modules.
+It extracts the packaged udev rule and uses the module names and paths
+from `dkms.conf` to install the two prebuilt modules in the guest.
 An idle register page in guest RAM outside Linux's memory limit supplies
 the clock identity, capabilities and status. The test loads by the device
 tree alias, checks module options, sysfs and `/dev/ptp_mctc`, unbinds
