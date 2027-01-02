@@ -15,6 +15,25 @@ trace for the first failing assertion of each job, go in `build/verify/driver`.
 The [kernel build](../../doc/build.md#kernel-module) checks the actual Linux
 types, macros, format strings and module linkage for the chosen kernel.
 
+For the optional Linux lifecycle test, first build the driver package
+and the base's kernel and SD image. Install `qemu-system-aarch64`,
+`fdtput` (device-tree-compiler), GNU tar and coreutils on the host.
+
+```
+BASE=/path/to/de25-nano-debian kernel/verify/qemu.sh
+```
+
+An optional argument selects a different base SD image. The test boots a
+temporary snapshot on QEMU's Arm virt machine with networking disabled.
+It extracts the packaged udev rule and uses the two prebuilt modules.
+An idle register page in guest RAM outside Linux's memory limit supplies
+the clock identity, capabilities and status. The test loads by the device
+tree alias, checks module options, sysfs and `/dev/ptp_mctc`, unbinds
+during a blocking read and unloads both modules with a descriptor open.
+After reload the stale descriptor must return `ENODEV` and the device
+link must open the new PHC. The console log goes in `build/verify/qemu/`.
+The host checks below exercise changing register values, IRQs and SMTG.
+
 ## Scope
 
 The [independent Lean model](../../fpga/lean/driver.md) has its own
