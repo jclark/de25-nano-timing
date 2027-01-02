@@ -50,6 +50,33 @@ static int receive(long fd, u32 fraction)
 	return 0;
 }
 
+#ifdef WITH_PLATFORM
+#define PLATFORM "/sys/bus/platform/devices/5e000000.mctc"
+#define PCI "/sys/bus/pci/devices/0000:00:03.0"
+
+/* Each device must retain its own corrections even with a single core. */
+static int write_skew(const char *path, char value)
+{
+	long attr = call(56, -100, path, 2);
+	char text[] = {value, '.', '5'};
+	int ok = attr >= 0 && call(64, attr, text, sizeof(text)) == sizeof(text);
+
+	call(57, attr, 0, 0);
+	return ok;
+}
+
+static int read_skew(const char *path, char value)
+{
+	char text[8];
+	long attr = call(56, -100, path, 0);
+	int ok = attr >= 0 && call(63, attr, text, sizeof(text)) == 4 &&
+			 text[0] == value && text[1] == '.' && text[2] == '5' && text[3] == '\n';
+
+	call(57, attr, 0, 0);
+	return ok;
+}
+#endif
+
 void _start(void)
 {
 	long console, fd, divider, timespec[2];
@@ -65,6 +92,23 @@ void _start(void)
 	fd = call(56, -100, "/dev/ptp0", 2 | 2048);
 	require(fd >= 0);
 	require(!call(113, ((~(u32)fd) << 3) | 3, timespec, 0)); /* clock_gettime */
+#ifdef WITH_PLATFORM
+	require(!load("/platform.ko", "clock=0"));
+	long other = call(56, -100, "/dev/ptp1", 2);
+	require(other >= 0);
+	require(!call(113, ((~(u32)other) << 3) | 3, timespec, 0));
+	require(write_skew(PLATFORM "/channel0/skew", '1'));
+	require(write_skew(PCI "/channel0/skew", '2'));
+	require(read_skew(PLATFORM "/channel0/skew", '1'));
+	require(read_skew(PCI "/channel0/skew", '2'));
+	long unbind = call(56, -100, PLATFORM "/driver/unbind", 1);
+	require(unbind >= 0);
+	require(call(64, unbind, "5e000000.mctc", 13) == 13);
+	require(call(113, ((~(u32)other) << 3) | 3, timespec, 0) == -19);
+	require(!call(113, ((~(u32)fd) << 3) | 3, timespec, 0));
+	require(read_skew(PCI "/channel0/skew", '2'));
+	print("PASS shared platform and PCI core\n");
+#endif
 	divider = call(56, -100, "/sys/bus/pci/devices/0000:00:03.0/channel8/prescaler", 2);
 	require(divider >= 0);
 	require(call(64, divider, "10000", 5) == 5);

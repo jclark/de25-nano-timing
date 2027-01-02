@@ -23,7 +23,8 @@ and the base's kernel and SD image. Install `qemu-system-aarch64`,
 BASE=/path/to/de25-nano-debian kernel/verify/qemu.sh
 ```
 
-An optional argument selects a different base SD image. The test boots a
+The first optional argument selects a different base SD image and
+the second selects a directory of freshly built platform modules. The test boots a
 temporary snapshot on QEMU's Arm virt machine with networking disabled.
 It extracts the packaged udev rule and uses the module names and paths
 from `dkms.conf` to install the two prebuilt modules in the guest.
@@ -47,6 +48,21 @@ kernel/verify/pci/run.sh /path/to/Image /path/to/modules
 
 This boots a separate initramfs without a disk or network. A small
 [device fixture](pci/device.py) presents a synthetic BAR0 and one MSI.
+For a cross-platform check, pass the directory containing the platform
+module built for the same kernel as a third argument. This also needs
+`fdtput`. Use separate Kbuild output directories for the two attachments.
+
+```sh
+kernel/verify/pci/run.sh /path/to/Image /path/to/pci-modules /path/to/platform-modules
+```
+
+The combined guest loads a single core module and both attachments.
+It reads the 100 MHz PCI clock and a 400 MHz platform clock, writes
+different fractional skew corrections on channel 0 of each and checks
+both. Removing the platform device must invalidate its descriptor
+while leaving the PCI clock and its correction intact. The platform
+page is static and omits SMTG. Both guest devices are synthetic.
+
 The guest programs channel 8 for 1 kHz and leaves channel 9 at 1 Hz.
 It checks falling-edge rejection and a busy write while channel 8 is enabled through
 PTP_EXTTS_REQUEST2. Two Q16 events must reach userspace with signed

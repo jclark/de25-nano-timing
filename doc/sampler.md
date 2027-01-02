@@ -17,6 +17,32 @@ Its output goes to the header and the last channel's normal data input.
 A replacement oscillator must meet the divider's clock and pulse width
 constraints. A design without this output can leave `HAS_SKEW` clear.
 
+## Board integrations
+
+Both boards instantiate [ts](../fpga/src/ts.sv) and the same
+[AXI register adapter](../fpga/src/ts_axi_lite_regs.sv). The
+[platform](../kernel/driver/mctc_platform.c) and
+[PCI](../kernel/driver/mctc_pci.c) attachments pass their mappings,
+interrupts and optional operations to [one PHC driver](../kernel/driver/mctc_main.c).
+The [combined guest test](../kernel/verify/README.md) exercises them together.
+
+| Interface | [DE25-Nano](../board/de25-nano/ext/logic.svh) | [Tang Mega 138K](../board/tang-mega/dock_endpoint.sv) |
+|---|---|---|
+| Sampling | Six phases, both edges, 12 bins at 400 MHz | IDES14, 14 bins at 100 MHz |
+| Channels | 16 general, four reference, one feedback | Eight general, two measurement, one feedback |
+| Counter clock | Onboard or selectable reference | Onboard only |
+| Bin tables | Automatic or manual | Manual, no input switch |
+| Register access | SoC bridge and level IRQ | PCIe BAR and MSI |
+| System time | Optional SMTG capture | Bracketed reads |
+
+The [IDES14 lane](../board/tang-mega/ides14.sv) aligns two consecutive
+words and subtracts its pipeline delay before reporting the tick.
+Both samplers feed the same edge selection, prescaling, arbitration,
+FIFO and bin lookup. The Linux core reads the counter frequency and
+channel capabilities from the register interface. Nominal sampling
+intervals of 208 ps and 714 ps describe the two grids. Measuring
+relative delay between physical pins still requires a common stimulus.
+
 ## Signals at the boundary
 
 The core and sampler share `clk_f` and the same channel numbering.
