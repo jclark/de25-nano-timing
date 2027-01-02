@@ -43,6 +43,8 @@ names are also the command-line arguments.
 |---|---|---|
 | [Axi](TsSpec/Micro/Axi.lean) | `ts_axi_lite_regs`, 8-bit byte address, 32-bit data, arbitrary strobes | AW and W pairing, arbitration, stalled requests, response order, payload and reset. |
 | [Sampler](TsSpec/Micro/Sampler.lean), `SamplerReduced` | `ts_multiphase`, one channel in group A with twelve or four phases respectively | Eight arbitrary periods of resolved samples give the expected edge, polarity, bin and tick for the second period, including borrow at wrap. |
+| [PcieRx](TsSpec/Micro/PcieRx.lean) | `ts_pcie_rx` | Stalled packet stability, address normalization, requester, payload and direction for a single-word transfer. |
+| [PcieRegs](TsSpec/Micro/PcieRegs.lean) | `ts_pcie_regs` | Only a checked BAR0 word can reach the core or MSI control. Transport reads sample the pre-edge state. |
 | [Msi](TsSpec/Micro/Msi.lean) | `ts_msi`, one message in flight | Sending consumes an arm. Writes take priority over IRQ. A mask or rearm survives an arbitrary wait for acknowledgement. |
 | [SerialStart](TsSpec/Micro/SerialStart.lean) | `ts_serial_start` | Loss of lock clears both enables even with a stopped clock. Reset release and clock start follow four and eight good system edges respectively. |
 | [IdesAlign](TsSpec/Micro/IdesAlign.lean) | `ts_ides_align` | Reassemble a tick from two IDES14 words, subtract two counts modulo 2⁶⁴ and mask old hits through reset. |
@@ -63,6 +65,12 @@ names are also the command-line arguments.
 | [Fabric](TsSpec/Micro/Fabric.lean) | `ts_raw`, two channels with dividers, two FIFO slots, four bins, four references, periodic output enabled | Register decoding, byte writes, registered response, clock result publication, IRQ and child wiring. Each child output is an arbitrary input. |
 | [Integrated](TsSpec/Micro/Integrated.lean) | The same `ts_raw` flattened with all five children, full-word transfers, idle cycles and reset | [`cycle`](TsSpec/Micro/Contract.lean) compares every aligned offset, stalls and idle cycles with the bus specification, including concurrent activity. |
 | [Public](TsSpec/Micro/Public.lean) | Flattened `ts` without skew source including that raw engine, calibration port, controller, divider and both banks at 400 MHz | [`cycle`](TsSpec/Micro/Interface.lean) covers the public bus. [`transaction`](TsSpec/Micro/Transaction.lean) relates START, DEFAULT and REPLACE to `CalPort.execute` through completion. |
+
+The PCIe address proof assumes the hard controller decodes a 1 MiB BAR
+and that LitePCIe and the AXI adapter preserve the normalized ten-bit
+address. The [endpoint simulation](../../board/tang-mega/README.md#verification)
+exercises that path from the packet pins through both register pages
+and back to the completion. It excludes link training and the hard controller.
 
 The endpoint must reset `Msi` before use. A request is a one-cycle
 pulse. The endpoint must accept it and return an acknowledgement on a

@@ -19,6 +19,21 @@ os.chdir(lean)
 os.environ['PATH'] = str(Path.home() / '.elan/bin') + ':' + os.environ['PATH']
 
 jobs = {'Axi': axi, 'Fabric': fabric}
+jobs['PcieRx'] = dict(
+    top='ts_pcie_rx', clocks={'clk': 'e.sys'},
+    inputs={k: 'i.' + k for k in ('reset', 'ready', 'sop', 'eop', 'lanes', 'err', 'bar', 'rx')},
+    registers=dict(full='s.full', store='s.store', data='s.data', requester='s.requester',
+                   word_index='s.word', tc='s.tc', attr='s.attr'),
+    outputs=dict(blocked='blocked s i', valid='valid s i', packet='packet s'),
+    unfold='step, accept, lanes, wide, store, load, decode, offset, addr, payload, blocked, valid, packet')
+jobs['PcieRegs'] = dict(
+    top='ts_pcie_regs', clocks={'clk': 'e.sys'},
+    inputs={k: 'i.' + k for k in ('reset', 'rd', 'wr', 'stall', 'armed', 'busy', 'reply',
+                                   'addr', 'bytes', 'data')},
+    registers=dict(extra='s.extra', selector='s.selector', status='s.status'),
+    outputs=dict(core_read='read i', core_write='write i', msi_write='control i',
+                 valid='valid s i', result='result s i'),
+    unfold='step, core, read, write, control, select, valid, result')
 jobs['Msi'] = dict(
     top='ts_msi', clocks={'clk': 'e.sys'},
     inputs={k: 'i.' + k for k in ('reset', 'wr', 'arm', 'irq', 'ack')},
@@ -269,6 +284,7 @@ def inventory():
     # Some tops have both a reduced and a composed or production comparison.
     required = {
         'ts': {'Port', 'SkewPort', 'Public'}, 'ts_raw': {'Fabric', 'Integrated'},
+        'ts_pcie_rx': {'PcieRx'}, 'ts_pcie_regs': {'PcieRegs'},
         'ts_msi': {'Msi'},
         'ts_serial_start': {'SerialStart'}, 'ts_ides_align': {'IdesAlign'},
         'ts_serdes_decode': {'Serial'},

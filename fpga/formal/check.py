@@ -12,6 +12,7 @@ JOBS = {
     'axi': {f'{mode}{width}': mode for width in (8, 10) for mode in PAIR} | {'core': 'cover'},
     'decode': PAIR,
     'msi': PAIR,
+    'pcie': PAIR,
     'serial': PAIR,
     'event': {f'{mode}_{width}': mode for width in range(1, 17) for mode in PAIR},
     'arbiter': PAIR,

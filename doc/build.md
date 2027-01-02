@@ -279,6 +279,8 @@ Use `fpga/formal/check.py --list` to check the inventory alone.
   Once the pipeline fills, a window with at most one transition gives the correct hit, direction, tick and bin, including the borrow at counter wrap.
 - `msi.sby` proves one request per software arm, with at most one message in flight.
   Covers include masking, reset during transmission and rearming before, during or after acknowledgement.
+- `pcie.sby` proves single-word packet framing, format conversion, address isolation and stability during stalls.
+  Covers include an out-of-range EVT alias, a four-word-header MSI write and a delayed acceptance.
 - `serial.sby` proves the four-bin and fourteen-bin serial decoder by induction.
   It checks adjacent valid words, ambiguity, bin, polarity and the original tick.
   Run `fpga/sim/run-serial.sh` to compare every window with Lean and Verilator.

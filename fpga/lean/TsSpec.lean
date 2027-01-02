@@ -72,3 +72,5 @@ import TsSpec.Micro.Interface
 import TsSpec.Micro.Skew
 import TsSpec.Micro.SkewDiv
 import TsSpec.Micro.SkewPort
+import TsSpec.Micro.PcieRx
+import TsSpec.Micro.PcieRegs
