@@ -220,11 +220,49 @@ support. Document the evidence and trade-offs for each decision.
   Expand beyond eight only for a useful wiring arrangement that passes
   routing, clock and simultaneous capture checks. The 16 simulated lanes
   exercise the design at scale and set no minimum for the board.
+- **PMOD inputs.** Use four EXTS inputs on each socket with identical
+  wiring for a four-SMA daughterboard. Number J8 before J9.
+
+  | Socket | Pin 11 | Pin 7 | Pin 5 | Pin 6 |
+  |---|---|---|---|---|
+  | J8 | EXTS 0 | EXTS 1 | EXTS 2 | EXTS 3 |
+  | J9 | EXTS 4 | EXTS 5 | EXTS 6 | EXTS 7 |
+
+  Use OSIDES64 on pins 11 and 7 and IDES8 on pins 5 and 6. Defer
+  carry-chain interpolation.
+
+  The [experimental image](../board/tang-mega/osides/README.md#wiring)
+  numbers J9 first and drives J9 pin 5. Change the FPGA mapping,
+  manifest, calibration wiring and loopback tests together. Verify the
+  channel number with a pulse on each pin before using the new map.
+- **J13 timing.** For the eight-input PMOD design, use the first four
+  even pins. With PCIe contacts down and switches on the right, start
+  at the bottom right corner and count left. Leave pin 10 free.
+
+  | J13 pin | FPGA pad | Function |
+  |---|---|---|
+  | 2 | E13 | PEROUT |
+  | 4 | C14 | Calibration output with channel 10 feedback |
+  | 6 | C13 | 10 MHz A, prescaled EXTS 8 |
+  | 8 | A13 | 10 MHz B, prescaled EXTS 9 |
+  | 12 | — | Ground, opposite 5 V on pin 11 |
+
+  Retain 700 MHz IDES14 sampling for both inputs and the calibration
+  feedback. The baseline and experimental images use the old J13 map.
+  Check all pin directions against the running and boot images before
+  rewiring.
+
+  The divided signal starts at an arbitrary phase relative to GPS PPS.
+  A constant offset between the two sampling clocks cancels in a drift
+  measurement. Verify that each timestamp uses the correct PHC tick,
+  that the offset stays stable during capture and that loss of lock
+  breaks the measurement interval. Check the relative delay after
+  relock before reusing calibration across banks.
 
 ## Guided skew calibration
 
 Qualify a dedicated output on J13 and an internal copy of the same
-edge on the last channel. Guide the jumper to the J9 sockets and
+edge on the last channel. Guide the jumper to the J8 and J9 sockets and
 any fitted measurement inputs. Leave J14 out of the jumper path. Use MCTC 0.3
 with the skew source advertised. Compare asynchronous sources, check
 phase coverage, bias and drift across restarts and keep PEROUT available.
