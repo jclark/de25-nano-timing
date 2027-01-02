@@ -15,7 +15,7 @@
 #include <clocksource/arm_arch_timer.h>
 #include <linux/slab.h>
 
-#include "mctc_capture.h"
+#include "mctc_smtg.h"
 
 /* XGMAC registers used for the SMTG hub (see dwxgmac2.h, stmmac_mdio.c). */
 #define XGMAC_VERSION		0x110

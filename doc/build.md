@@ -1,6 +1,6 @@
 # Building from source
 
-This repository builds two Debian packages: the FPGA core image and the Linux kernel module's source for DKMS.
+This repository builds two Debian packages: the FPGA core image and the Linux driver source for DKMS.
 Both are built against [de25-nano-debian](https://github.com/jclark/de25-nano-debian), which must be built first.
 It also builds the skew calibration program, which needs nothing from there.
 This repository has no standalone FPGA build of its own.
@@ -446,21 +446,25 @@ flowchart LR
   k(["de25-nano-debian<br/>kernel build tree"]) --> m["Check build and package<br/>kernel/build.sh"]
   d(["kernel/driver/"]) --> m
   m --> o1[/"ptp_jclark_mctc.ko"/]
+  m --> o3[/"ptp_jclark_mctc_core.ko"/]
   m --> o2[/"jclark-mctc-dkms_&lt;version&gt;_all.deb"/]
 ```
 
-The driver is one module.
-The package holds its source, a `dkms.conf` and a udev rule for `/dev/ptp_mctc`.
-On the board, dkms compiles the driver for every installed kernel that has its headers.
+The package holds the sources of both modules, a `dkms.conf` and a udev rule for `/dev/ptp_mctc`.
 It depends on dkms, gcc, make and the base's `linux-headers-de25-nano`.
-Before packaging, the script compiles the module against the base's kernel build tree, so that a source that does not compile is found here rather than on a board.
-`kernel/driver/mctc_main.c` implements the PHC and register access.
+DKMS builds both modules for every installed kernel that has its headers.
+
+`kernel/driver/mctc_platform.c` matches the device tree node, maps the registers
+and supplies the interrupt number and module options to the core.
+On systems with the Arm architected timer, the platform module also includes
+`mctc_smtg.c` for optional Agilex cross-timestamps.
+`mctc_core.h` defines the interface between the modules.
+
+`mctc_main.c` implements the common PHC and register access.
 `mctc_event.h` reads a complete event and checks STATUS.
 `mctc_time.h` contains the timestamp arithmetic.
 On a kernel with the [fractional timestamp patch](install.md#reading-timestamps), the same source builds with
 `PTP_TIMESTAMP_FRAC` support: the kernel headers select the layout. Set `KDIR` to the build tree of such a kernel to check it here.
-On systems with the ARM architected timer, `mctc_smtg.c` provides the optional
-Agilex capture operation in `mctc_capture.h`.
 
 ### Prerequisites
 
@@ -478,10 +482,13 @@ The build takes a few seconds and puts its outputs in `build/kernel/`:
 
 | File | Description |
 |---|---|
-| `ptp_jclark_mctc.ko` | The module compiled for the base's kernel, for loading by hand on a board that runs it |
-| `jclark-mctc-dkms_<version>_all.deb` | Debian package with the module's source, in `/usr/src/jclark-mctc-<version>/`, which dkms installs to `/lib/modules/<release>/updates/dkms/` |
+| `ptp_jclark_mctc.ko` | Platform module for the base kernel, with the device tree alias and module parameters |
+| `ptp_jclark_mctc_core.ko` | Common clock module, loaded first |
+| `jclark-mctc-dkms_<version>_all.deb` | Sources in `/usr/src/jclark-mctc-<version>/`. DKMS installs the modules in `/lib/modules/<release>/updates/dkms/` |
 
-The script stops if the module's version string does not match the kernel release.
+Before packaging, the script checks both modules against the kernel release.
+It also checks the platform alias, the dependency on the core and the types
+of `clock` and `ref_rate`.
 The package version is in `kernel/VERSION`.
 
 The driver sources are intended for `drivers/ptp/` in a Linux kernel tree, together with the device tree binding in `kernel/binding/`.

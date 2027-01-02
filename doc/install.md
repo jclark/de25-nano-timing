@@ -22,16 +22,17 @@ The `de25-nano-core-timing` package holds the FPGA core image and its device tre
 It depends on `de25-nano-hps-image-base`, which a board running the base core already has in flash.
 Because the HPS image does not change, `de25-fpga select timing` only updates the core image on the SD card for the next boot and does not write to flash.
 
-The `jclark-mctc-dkms` package holds the source of the `ptp_jclark_mctc` kernel module.
+The `jclark-mctc-dkms` package holds both driver modules in source form.
 Installing it also installs dkms, gcc, make and `linux-headers-de25-nano`, which brings the headers of the base's newest kernel.
-dkms compiles the module for every installed kernel that has its headers, and again for each new one:
-when `apt full-upgrade` brings a new kernel, it brings that kernel's headers too, and dkms builds the module for it.
-`sudo dkms status` lists the kernels the module is built for.
-Linux loads it at boot whenever the `timing` core is active.
+DKMS compiles both modules for every installed kernel with headers and repeats the build on kernel upgrades.
+`sudo dkms status` lists the kernels the driver is built for.
+When the `timing` core is active, Linux loads `ptp_jclark_mctc` at boot.
+Its dependency `ptp_jclark_mctc_core` loads automatically.
+Keep module options on `ptp_jclark_mctc`.
 
-**Install core 0.18 with module 0.17.** They use [register interface 0.3](interface.md).
-Module 0.17 also supports interface 0.2 (core 0.17) without the ring output.
-Older modules reject interface 0.3.
+Use FPGA core 0.18 with driver 0.18. They use [register interface 0.3](interface.md).
+Drivers 0.17 and 0.18 also support interface 0.2 (core 0.17) without the ring output.
+Drivers before 0.17 reject interface 0.3.
 
 Update scripts from `bin_centers/channelN` to `channelN/bin_centers` and from
 `skew/channelN` to `channelN/skew`. The old paths have no aliases. The files
@@ -306,8 +307,8 @@ This happens only at shutdown and causes no other harm.
 - **`de25-fpga select timing` says the flash must be written.** The HPS image in the board's flash is not the one the `timing` core was built for.
   This does not happen on a board running the base core.
   Run `sudo de25-fpga status` to see what is in flash and on the SD card.
-- **`modprobe` cannot find `ptp_jclark_mctc`.** dkms builds the module only for kernels whose headers are installed.
-  Run `sudo dkms status`: if the running kernel is not listed, install `linux-headers-$(uname -r)`, and dkms builds the module for it.
+- **`modprobe` cannot find `ptp_jclark_mctc`.** DKMS builds the modules only for kernels whose headers are installed.
+  Run `sudo dkms status`: if the running kernel is not listed, install `linux-headers-$(uname -r)`, and DKMS builds both modules for it.
 - **No `/dev/ptp*` device appears after `modprobe`.** Run `dmesg | grep mctc`.
   A message saying `ID ..., not an MCTC` means a different core (such as the base core) is running.
 - **A 10 MHz input is reported as not present.** Either no 10 MHz signal is reaching the pin, or its frequency is more than 0.24% off 10 MHz.

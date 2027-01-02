@@ -198,6 +198,25 @@ theorem Session.invariant (x : Session d period p b) : Invariant d period p b :=
     exact ⟨.next ih.history (.shutdown stop),.service ih.clock _,
       .next ih.resources (.shutdown stopped),by simp [Shared.quiet,ready],ih.sleeping⟩
 
+/- The attachment can gate interrupts around a bounded drain. The lock
+covers the entire sequence. Use the fault bit *after* the last pop.
+A level line has no attachment operations, even with a capture provider. -/
+inductive IRQAction where
+  | mask | service | rearm
+  deriving DecidableEq
+
+def irqActions (controlled ready bad : Bool) : List IRQAction :=
+  if controlled then
+    [.mask, .service] ++ (if ready && !bad then [.rearm] else [])
+  else [.service]
+
+theorem Session.rearm (x : Session d period p b) (controlled : Bool) :
+    IRQAction.rearm ∈ irqActions controlled b.ram.ready b.ram.bad ↔
+      controlled ∧ Stage.ready.level ≤ b.life.stage.level ∧
+      b.life.halted = false ∧ b.ram.bad = false := by
+  rw [x.invariant.gate]
+  cases controlled <;> simp [irqActions, ready, and_assoc]
+
 theorem Session.safe (x : Session d period p b) (pos : 0 < period) :
     (b.hw.resetSeen = false → Agree d b.hw b.ram.cfg ∧ Owned d b.hw b.ram.cfg b.ram.reserved) ∧
     Honest d period b.hw b.job ∧

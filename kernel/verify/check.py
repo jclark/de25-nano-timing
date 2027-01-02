@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Run the MCTC driver contracts and host integration tests."""
-from concurrent.futures import ThreadPoolExecutor
 import gzip
 import json
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
 import subprocess
 import time
@@ -42,7 +42,7 @@ def binding():
             and props['reg']['maxItems'] == props['interrupts']['maxItems'] == 1,
             'Review binding and optional features')
     compatible = props['compatible']['const']
-    require(f'.compatible = "{compatible}"' in (driver / 'mctc_main.c').read_text(),
+    require(f'.compatible = "{compatible}"' in (driver / 'mctc_platform.c').read_text(),
             'Driver match table disagrees with binding')
     smtg = (driver / 'mctc_smtg.c').read_text()
     require('of_parse_phandle(dev->of_node, "jclark,smtg-mac", 0)' in smtg
@@ -61,11 +61,13 @@ def binding():
 
 def prepare():
     files = set(driver.glob('*.[ch]')) - set(driver.glob('*.mod.c'))
-    expected = {'mctc_main.c', 'mctc_smtg.c', 'mctc_capture.h', 'mctc_time.h', 'mctc_event.h'}
+    expected = {'mctc_main.c', 'mctc_platform.c', 'mctc_smtg.c',
+                'mctc_smtg.h', 'mctc_core.h', 'mctc_time.h', 'mctc_event.h'}
     require({p.name for p in files} == expected, 'Review driver source coverage')
     require((driver / 'Kbuild').read_text().split() == """
-        obj-m := ptp_jclark_mctc.o
-        ptp_jclark_mctc-y := mctc_main.o
+        obj-m := ptp_jclark_mctc_core.o ptp_jclark_mctc.o
+        ptp_jclark_mctc_core-y := mctc_main.o
+        ptp_jclark_mctc-y := mctc_platform.o
         ptp_jclark_mctc-$(CONFIG_ARM_ARCH_TIMER) += mctc_smtg.o""".split(), 'Review Kbuild')
     for path in files:
         source = path.read_text()
@@ -73,7 +75,7 @@ def prepare():
         allowed = ['ifndef ' + path.name.upper().replace('.', '_')] if path.suffix == '.h' else []
         if path.name in ('mctc_main.c', 'mctc_time.h'):
             allowed.append('ifdef PTP_TIMESTAMP_FRAC')
-        if path.name == 'mctc_capture.h':
+        if path.name == 'mctc_smtg.h':
             allowed.append('ifdef CONFIG_ARM_ARCH_TIMER')
         require(guards == allowed, f'Review conditional code in {path.name}')
         # Preserve line numbers, includes of production headers and every C definition.
@@ -104,7 +106,7 @@ def host(frac, timer):
     for line in (here / 'functions').read_text().splitlines():
         block, *names = line.split()
         declared.update(names)
-        if timer or block not in ('hub', 'cross'):
+        if timer or block != 'hub':
             expected.update(names)
     if not timer:
         declared -= {n for n in declared if n.startswith('mctc_hub_')}
@@ -115,9 +117,21 @@ def host(frac, timer):
     return name
 
 
+def direct_irq_calls(code):
+    # CBMC considers every callback of the same arity, including the IRQ
+    # handler itself. Prove the target at each call before calling it directly.
+    pattern = r'mctc->control->set_enabled\(mctc->control, (true|false)\);'
+    require(re.findall(pattern, code) == ['true', 'false', 'false'],
+            'Review interrupt control calls')
+    return re.sub(pattern, r'do { assert(mctc->control->set_enabled == set_enabled); '
+                  r'set_enabled(mctc->control, \1); } while (0);', code)
+
+
 def prove(job):
     name, _, variant = job.partition('-')
     flags = ['-DFRACTIONAL'] if variant == 'frac' else []
+    if name in ('interrupt', 'discovery', 'shutdown'):
+        flags.append('-Iirq')
     if name == 'mdio':
         flags.append('-DCONFIG_ARM_ARCH_TIMER')
     if name in ('cross', 'crosscycles'):
@@ -183,9 +197,11 @@ if __name__ == '__main__':
     require(sorted(builds) == ['frac-arm', 'frac-generic', 'stock-arm', 'stock-generic'],
             'Review driver host variants')
     mutate()
+    code = Path('mctc_main.c').read_text()
+    Path('irq').mkdir(exist_ok=True)
+    Path('irq/mctc_main.c').write_text(direct_irq_calls(code))
     # Model GCC cleanup on the one jump out of a scoped guard. The host
     # build uses the untouched goto and GCC's own cleanup implementation.
-    code = Path('mctc_main.c').read_text()
     require(code.count('goto retry;') == 1, 'Review scoped guard cleanup on retry')
     Path('cross').mkdir(exist_ok=True)
     Path('cross/mctc_main.c').write_text(code.replace(
@@ -198,5 +214,11 @@ if __name__ == '__main__':
     required = entries | {'interrupt-frac', 'timestamp-frac', 'enable-mutant'}
     require(sorted(jobs) == sorted(required),
             f'Review CBMC jobs and variants: {sorted(required ^ set(jobs))}')
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(prove, jobs))
+    # Limit solver memory after the sanitizer builds, which reserve a large
+    # virtual address range. Respect any tighter inherited limit.
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    limit = 2 * 1024**3
+    if soft == resource.RLIM_INFINITY or soft > limit:
+        resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+    for job in jobs:
+        prove(job)

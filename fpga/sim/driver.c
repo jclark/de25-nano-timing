@@ -5,6 +5,7 @@
 #include <inttypes.h>
 #include <linux/ptp_clock.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -19,7 +20,7 @@ typedef int irqreturn_t;
 #define PTP_CLK_REQ_EXTTS 1
 #define PTP_CLK_REQ_PEROUT 2
 #define PTP_CLOCK_EXTTS 1
-#define container_of(ptr, type, member) ((type *)(ptr))
+#define container_of(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
 #define dev_err(...) ((void)0)
 #define dev_err_probe(dev, err, ...) (err)
 #define ptp_read_system_prets(x) ((void)0)
@@ -39,7 +40,11 @@ struct mctc_channel {
     bool can_calibrate;
     int64_t skew_q32;
 };
+struct mctc_irq_control {
+    void (*set_enabled)(struct mctc_irq_control *, bool);
+};
 struct mctc {
+    struct mctc_irq_control *control;
     struct ptp_clock_info info;
     char *base;
     bool has_skew, has_pout, pout_on, ready, has_falling, bad;

@@ -94,6 +94,13 @@ proves that each further callback preserves the failure, rejects time
 reads and leaves subsequent interrupts unable to deliver events, even
 if hardware status recovers. These results start at an observed fault.
 
+An attachment may mask its interrupt before service and rearm it
+afterwards. `Session.rearm` relates the decision at the end of the
+locked drain to the registration stage, shutdown and the final fault
+bit. A level interrupt requires neither operation. The model covers
+the order of the calls. The attachment is responsible for making each
+call take effect before it returns.
+
 The history projection keeps the state needed for these invariants.
 For instance, output service can change the pulse state while preserving
 the channel registers. Its detailed timing contract is proved separately.

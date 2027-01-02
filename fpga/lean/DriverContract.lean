@@ -1,3 +1,4 @@
+import TsSpec.Session
 import TsSpec.SkewDriver
 import TsSpec.Ownership
 
@@ -30,4 +31,13 @@ def main : IO Unit := do
       | .busy => "-EBUSY"
       | .success => "0"
     IO.println s!"{rc},"
+  IO.println "};"
+  IO.println "static const unsigned irq_contract[] = {"
+  for n in [:8] do
+    let actions := irqActions (n.testBit 0) (n.testBit 1) (n.testBit 2)
+    let trace := actions.foldl (fun t a => t * 10 + match a with
+      | .mask => 1
+      | .service => 2
+      | .rearm => 3) 0
+    IO.println s!"{trace}u,"
   IO.println "};"

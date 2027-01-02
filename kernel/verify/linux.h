@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Linux boundary for the two production translation units. */
+/* Linux boundary for the production translation units. */
 #include <assert.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -67,7 +67,10 @@ static u64 adjust_by_scaled_ppm(u64 x, long ppm)
 #define CSID_ARM_ARCH_COUNTER 1
 #define HZ 250
 #define PAGE_SIZE 4096UL
-#define THIS_MODULE NULL
+typedef u64 resource_size_t;
+struct module { int refs; };
+static struct module platform_module;
+#define EXPORT_SYMBOL_GPL(sym)
 #define GFP_KERNEL 0
 #define MODULE_DESCRIPTION(x)
 #define MODULE_LICENSE(x)
@@ -102,7 +105,7 @@ struct ptp_clock_event {
 #endif
 };
 struct ptp_clock_info {
-	void *owner;
+	struct module *owner;
 	const char *name;
 	int max_adj, n_ext_ts, n_per_out;
 	unsigned supported_extts_flags, supported_perout_flags;
@@ -139,8 +142,7 @@ struct clk { int refs, on; };
 struct reset_control { int refs, asserted; };
 #define to_delayed_work(w) container_of(w,struct delayed_work,work)
 #define INIT_DELAYED_WORK(w,f) ((w)->work.fn = (f))
-#define platform_set_drvdata(p,m) ((p)->dev.data = (m))
-#define platform_get_drvdata(p) ((p)->dev.data)
+#define dev_set_drvdata(d,m) ((d)->data = (m))
 #define dev_get_drvdata(d) ((d)->data)
 #define resource_size(r) ((r)->size)
 #define dev_name(dev) "mctc"
@@ -237,7 +239,13 @@ int of_address_to_resource(struct device_node *, int, struct resource *);
 void *devm_ioremap_resource(struct device *, struct resource *);
 void of_property_read_u32(struct device_node *, const char *, u32 *);
 
+#ifdef __CPROVER__
+struct mctc_irq_control;
+static void set_enabled(struct mctc_irq_control *, bool);
+#endif
 #include "mctc_main.c"
+#define THIS_MODULE (&platform_module)
+#include "mctc_platform.c"
 #ifdef CONFIG_ARM_ARCH_TIMER
 #include "mctc_smtg.c"
 #endif

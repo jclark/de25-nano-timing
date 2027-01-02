@@ -60,15 +60,14 @@
 #include <linux/mutex.h>
 #include <linux/math64.h>
 #include <linux/module.h>
-#include <linux/of.h>
-#include <linux/platform_device.h>
+#include <linux/slab.h>
 #include <linux/ptp_clock_kernel.h>
 #include <linux/spinlock.h>
 #include <linux/sysfs.h>
 #include <linux/timekeeping.h>
 #include <linux/workqueue.h>
 
-#include "mctc_capture.h"
+#include "mctc_core.h"
 #include "mctc_event.h"
 #include "mctc_time.h"
 
@@ -174,16 +173,6 @@
 #define MCTC_PEROUT_MARGIN	(100 * NSEC_PER_USEC)
 #define MCTC_PEROUT_REARM	(20 * NSEC_PER_USEC)
 
-static int clock = -1;
-module_param(clock, int, 0444);
-MODULE_PARM_DESC(clock,
-	"Reference of the counter's clock, chosen at probe: -1 (default) the first oscillator input present, else 0; 0 the board's own oscillator; 1-4 a 10 MHz input (if it cannot be used: 0)");
-
-static unsigned int ref_rate = 1;
-module_param(ref_rate, uint, 0444);
-MODULE_PARM_DESC(ref_rate,
-	"Timestamps per second on a 10 MHz input's channel (it timestamps every Nth edge): 1 to 1000, dividing the input's frequency exactly; default 1");
-
 struct mctc_channel {
 	struct device_attribute attr;
 	struct device_attribute skew_attr;
@@ -200,6 +189,8 @@ struct mctc {
 	void __iomem *base;
 	unsigned int nch;
 	unsigned int fifo_depth;
+	unsigned int freq;
+	struct mctc_irq_control *control;
 	u32 internal;
 
 	struct ptp_clock_info info;
@@ -1023,6 +1014,13 @@ static bool mctc_pout_irq(struct mctc *mctc)
 	return true;
 }
 
+/* Called under the IRQ lock after enabling CTRL or finishing service. */
+static void mctc_rearm(struct mctc *mctc)
+{
+	if (mctc->control && mctc->ready && !mctc->bad)
+		mctc->control->set_enabled(mctc->control, true);
+}
+
 static irqreturn_t mctc_irq(int irq, void *data)
 {
 	struct ptp_clock_event event = { .type = PTP_CLOCK_EXTTS };
@@ -1036,6 +1034,8 @@ static irqreturn_t mctc_irq(int irq, void *data)
 	int result;
 
 	spin_lock(&mctc->lock);
+	if (mctc->control)
+		mctc->control->set_enabled(mctc->control, false);
 
 	/* Check even on an empty interrupt. */
 	mctc_failed(mctc);
@@ -1079,6 +1079,7 @@ static irqreturn_t mctc_irq(int irq, void *data)
 		mctc_check_missed(mctc);
 	}
 
+	mctc_rearm(mctc);
 	spin_unlock(&mctc->lock);
 
 	return ret;
@@ -1090,6 +1091,7 @@ int mctc_read_tick(struct mctc *mctc, u64 *tick)
 	*tick = mctc_now(mctc, NULL);
 	return mctc->bad ? -EIO : 0;
 }
+EXPORT_SYMBOL_GPL(mctc_read_tick);
 
 struct mctc_xtstamp {
 	ktime_t device;
@@ -1119,7 +1121,7 @@ static int mctc_cross(struct ptp_clock_info *info,
 	int ret, retries = 2;
 
 	/*
-	 * The MDIO reads take a few hundred microseconds, which is too long
+	 * Capture can sleep (for example, during MDIO reads). It can take too long
 	 * to do inside get_device_system_crosststamp(): a timekeeper update
 	 * in that time would make it call back again, and trigger again. So
 	 * capture first. If the timekeeper has started a new interval since
@@ -1138,7 +1140,7 @@ retry:
 	scoped_guard(spinlock_irqsave, &mctc->lock) {
 		if (mctc_failed(mctc))
 			return -EIO;
-		/* MDIO can sleep. Never use a mapping changed mid-capture. */
+		/* Never use a mapping changed mid-capture. */
 		if (!nominal && generation != mctc->generation) {
 			if (retries--)
 				goto retry;
@@ -1166,7 +1168,6 @@ static int mctc_getcrosscycles(struct ptp_clock_info *info,
 }
 
 static const struct ptp_clock_info mctc_info = {
-	.owner			= THIS_MODULE,
 	.name			= "jclark MCTC",
 	.max_adj		= 1000000,
 	.supported_extts_flags	= PTP_RISING_EDGE | PTP_STRICT_FLAGS,
@@ -1213,6 +1214,8 @@ static void mctc_irq_disable(void *data)
 
 	spin_lock_irqsave(&mctc->lock, flags);
 	mctc->ready = false;
+	if (mctc->control)
+		mctc->control->set_enabled(mctc->control, false);
 	if (mctc->pout_on)
 		mctc_pout_off(mctc);
 	mctc_write(mctc, MCTC_CTRL, 0);
@@ -1281,7 +1284,8 @@ static bool mctc_rate_ok(u32 refhz, unsigned int rate)
  * of the reference channels. If the reference asked for cannot be used, the
  * counter goes on reference 0, the board's own oscillator.
  */
-static int mctc_clock_setup(struct mctc *mctc, unsigned int nref)
+static int mctc_clock_setup(struct mctc *mctc, unsigned int nref,
+			    int clock, unsigned int ref_rate)
 {
 	struct device *dev = mctc->dev;
 	u32 ok, refinfo, divmask, refhz, st;
@@ -1797,13 +1801,12 @@ static int mctc_channels_init(struct mctc *mctc, bool has_cal)
 	return 0;
 }
 
-static int mctc_probe(struct platform_device *pdev)
+int mctc_setup(struct device *dev, void __iomem *base, resource_size_t size,
+	       const struct mctc_options *options)
 {
-	struct device *dev = &pdev->dev;
 	unsigned long flags;
-	unsigned int irq, nref, ch;
+	unsigned int nref, ch;
 	struct mctc *mctc;
-	struct resource *res;
 	u32 val, freq, version;
 	int ret;
 
@@ -1811,14 +1814,12 @@ static int mctc_probe(struct platform_device *pdev)
 	if (!mctc)
 		return -ENOMEM;
 	mctc->dev = dev;
+	mctc->base = base;
 	spin_lock_init(&mctc->lock);
 	mctc->info = mctc_info;
+	mctc->info.owner = options->owner;
 
-	mctc->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
-	if (IS_ERR(mctc->base))
-		return PTR_ERR(mctc->base);
-
-	if (resource_size(res) < 256)
+	if (size < 256)
 		return dev_err_probe(dev, -EINVAL, "short register mapping\n");
 	val = mctc_read(mctc, MCTC_ID);
 	if (val != MCTC_ID_MAGIC)
@@ -1859,6 +1860,7 @@ static int mctc_probe(struct platform_device *pdev)
 	freq = mctc_read(mctc, MCTC_FREQ);
 	if (freq < 1000000 || freq > NSEC_PER_SEC)
 		return dev_err_probe(dev, -ERANGE, "unsupported FREQ %u\n", freq);
+	mctc->freq = freq;
 	mctc->base_mult = div_u64(((u64)NSEC_PER_SEC << MCTC_SHIFT) + freq / 2, freq);
 	mctc->mult = mctc->base_mult;
 
@@ -1886,7 +1888,7 @@ static int mctc_probe(struct platform_device *pdev)
 				 !(val & MCTC_CAL_BUSY), 100, 200000);
 	if (ret)
 		return dev_err_probe(dev, ret, "calibration still busy (CAL %#x)\n", val);
-	ret = mctc_clock_setup(mctc, nref);
+	ret = mctc_clock_setup(mctc, nref, options->clock, options->ref_rate);
 	if (ret)
 		return ret;
 
@@ -1926,19 +1928,24 @@ static int mctc_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -EIO, "no counter snapshot\n");
 	mctc->anchor_ns = ktime_get_real_ns();
 
-	ret = mctc_smtg_probe(dev, &mctc->capture);
-	if (ret)
-		return ret;
+	dev_set_drvdata(dev, mctc);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mctc_setup);
 
-	if (mctc->capture) {
+int mctc_register(struct device *dev, unsigned int irq, struct mctc_capture *capture,
+		  struct mctc_irq_control *control)
+{
+	struct mctc *mctc = dev_get_drvdata(dev);
+	unsigned int ch;
+	int ret;
+
+	mctc->control = control;
+	if (capture) {
+		mctc->capture = capture;
 		mctc->info.getcrosststamp = mctc_getcrosststamp;
 		mctc->info.getcrosscycles = mctc_getcrosscycles;
 	}
-
-	ret = platform_get_irq(pdev, 0);
-	if (ret < 0)
-		return ret;
-	irq = ret;
 
 	mctc->info.n_ext_ts = mctc->nch;
 	mctc->ptp = ptp_clock_register(&mctc->info, dev);
@@ -1960,13 +1967,14 @@ static int mctc_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "request IRQ %u\n", irq);
 
-	mctc_write(mctc, MCTC_CTRL, MCTC_CTRL_IRQ_EN);
 	ret = devm_add_action_or_reset(dev, mctc_irq_disable, mctc);
 	if (ret)
 		return ret;
-	spin_lock_irqsave(&mctc->lock, flags);
-	mctc->ready = true;
-	spin_unlock_irqrestore(&mctc->lock, flags);
+	scoped_guard(spinlock_irqsave, &mctc->lock) {
+		mctc_write(mctc, MCTC_CTRL, MCTC_CTRL_IRQ_EN);
+		mctc->ready = true;
+		mctc_rearm(mctc);
+	}
 
 	/* Stopped before anything above is undone (devm runs in reverse). */
 	INIT_DELAYED_WORK(&mctc->check, mctc_check_work);
@@ -1979,10 +1987,9 @@ static int mctc_probe(struct platform_device *pdev)
 		 "ptp%d: %u channels (internal %#x), %s, FIFO %u, %u Hz\n",
 		 ptp_clock_index(mctc->ptp), mctc->nch, mctc->internal,
 		 mctc->has_falling ? "rising and falling edges" : "rising edges",
-		 mctc->fifo_depth, freq);
+		 mctc->fifo_depth, mctc->freq);
 	if (mctc->has_pout)
 		dev_info(dev, "one periodic output\n");
-	platform_set_drvdata(pdev, mctc);
 	if (mctc->has_skew) {
 		ret = devm_device_add_group(dev, &mctc_source_group);
 		if (ret)
@@ -1995,11 +2002,12 @@ static int mctc_probe(struct platform_device *pdev)
 	}
 	return 0;
 }
+EXPORT_SYMBOL_GPL(mctc_register);
 
 /* Nothing may come out of the output, or interrupt, after this (kexec). */
-static void mctc_shutdown(struct platform_device *pdev)
+void mctc_shutdown(struct device *dev)
 {
-	struct mctc *mctc = platform_get_drvdata(pdev);
+	struct mctc *mctc = dev_get_drvdata(dev);
 
 	if (!mctc)
 		return;
@@ -2009,22 +2017,7 @@ static void mctc_shutdown(struct platform_device *pdev)
 	mctc_irq_disable(mctc);
 	mctc_disable_channels(mctc);
 }
+EXPORT_SYMBOL_GPL(mctc_shutdown);
 
-static const struct of_device_id mctc_of_match[] = {
-	{ .compatible = "jclark,mctc" },
-	{ }
-};
-MODULE_DEVICE_TABLE(of, mctc_of_match);
-
-static struct platform_driver mctc_driver = {
-	.probe = mctc_probe,
-	.shutdown = mctc_shutdown,
-	.driver = {
-		.name = "ptp-jclark-mctc",
-		.of_match_table = mctc_of_match,
-	},
-};
-module_platform_driver(mctc_driver);
-
-MODULE_DESCRIPTION("PTP clock for the multi-channel timestamping clock (MCTC)");
+MODULE_DESCRIPTION("Multi-channel timestamping clock (MCTC) core");
 MODULE_LICENSE("GPL");
