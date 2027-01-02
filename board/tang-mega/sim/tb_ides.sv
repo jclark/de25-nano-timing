@@ -29,12 +29,19 @@ module tb_ides;
                         $fatal(1,"bin %d tick %h got %d %h %b%b%b",k,target,bin,tick,hit,ambiguous,falling);
                 end
             end
+            // Two resolved transitions in one tick must not become a hit.
+            @(posedge clk_f);
+            #125 pin = !pin;
+            #300 pin = !pin;
+            repeat (4) @(posedge clk_f);
+            #1;
+            if ({hit,ambiguous} !== 2'b01) $fatal(1,"ambiguous pulse");
             repeat (3) @(posedge clk_f);
             #20 locked = 0;
             #570 locked = 1;
         end
-        if (seen != 56) $fatal(1,"hit count %d",seen);
-        $display("PASS IDES14 every bin and polarity across wrap and relock");
+        if (seen != 58) $fatal(1,"event count %d",seen);
+        $display("PASS IDES14 ambiguity, every bin and polarity across wrap and relock");
         $finish;
     end
 endmodule

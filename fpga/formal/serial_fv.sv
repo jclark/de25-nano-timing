@@ -10,6 +10,7 @@ module serial_fv(input logic clk, valid,
         logic [n-1:0] a;
         always @(posedge clk) begin
             a <= samples[n-1:0];
+            if (history[0] && !history[1]) assert(!hit && !ambiguous);
             if (history[1]) begin
                 assert(hit == ($past(valid,2) && $past(valid) &&
                     $countones($past(a ^ {samples[0],a[n-1:1]})) == 1));

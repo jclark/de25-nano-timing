@@ -17,6 +17,8 @@ module tb_serial #(parameter int N=14);
         int model, file, count, k, expected;
         file = $fopen("vectors","r");
         if (file == 0) $fatal;
+        drive(1,-1,0);
+        if (hit || ambiguous) $fatal(1,"first word has no predecessor");
         for (int v=0; v<(2<<N); v++) begin
             drive(0,~v, -2);
             if (hit || ambiguous) $fatal;
