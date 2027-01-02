@@ -1,11 +1,45 @@
 # Tang Mega 138K NEO Dock
 
-The goal is one production FPGA image for the 138C module on the NEO
-Dock, a Linux PHC that appears at boot and a guided calibration procedure
-that works on a stock Raspberry Pi kernel. Use the DE25-Nano's MCTC
-functions as the baseline.
-Look for better precision, more usable channels and simpler calibration
-before fixing the pinout and the register interface.
+Build one production image for the 138C module and a Linux PTP hardware
+clock that starts at boot. Start with the functions demonstrated by the
+`serial` prototype. Use the DE25-Nano to compare behaviour and document
+differences. Choose the input count to suit the Dock and its wiring.
+
+## Production integration
+
+1. **Linux PCI attachment.** Connect the [PCIe endpoint](../board/tang-mega/README.md)
+   to the shared clock driver. For bring-up, verify the loaded image and
+   select the PCI address explicitly. The prototype ID is shared and even
+   fixtures that drive the inputs can have the same signatures. Validate
+   BAR0, both signatures and supported revisions before register writes.
+   Model and test MSI masking, posted-write flush and rearming across early
+   acknowledgement, bounded service, faults and removal.
+2. **Eight-input image.** Use the onboard 50 MHz oscillator to run a
+   100 MHz counter and eight input-only J9 lanes at 700 MHz DDR with
+   14 bins per tick. Route PEROUT to J13 pin 40. Connect the Gowin controller and
+   SerDes to the Gen2 ×1 bridge. Keep the register clock independent of
+   the sampler. Check the fit, startup and lane alignment after relock.
+3. **Device capabilities.** Keep default and manually supplied bin tables,
+   atomic replacement, readback and software skew correction. Support
+   [MCTC 0.2 and 0.3](../doc/interface.md) in the driver. Use 0.2 for
+   the image without a skew source. Adapt the simulated 0.3 configuration
+   to report the fitted channels and disable automatic calibration in
+   CHINFO where the sampler lacks a source. Test both configurations.
+4. **System checks.** Exercise both edges on all eight inputs, concurrent
+   capture, loss reporting, PHC adjustments, bracketed system offsets,
+   cycle reads where available and PEROUT under load. Check Linux 7.4 and
+   stock Raspberry Pi 6.18. Isolate compatibility code. Advertise precise
+   cross-timestamps only with a working capture provider.
+5. **Installation and recovery.** Package the checked image, manifest and
+   driver. Identify the running build and restore matching corrections
+   before clients start. Test DKMS installation, upgrade, removal and
+   recovery. Check pin directions through configuration, reset and
+   recovery. Exclude images that drive timestamp inputs from both boot
+   and recovery paths.
+
+Pursue a distinct, legitimately assigned PCI identity in parallel. Require
+it for automatic binding and the unattended boot checks. Keep explicit
+selection available for development while the allocation is open.
 
 ## Merge sequence
 
@@ -13,15 +47,15 @@ Keep `tang-mega` as a working prototype for comparison. Start both
 refactoring branches from the same current `main`. Each must build, pass
 its own tests and be useful if the other takes longer. Merge them in either
 order. Production hardware and PCIe work can start on the driver branch's
-tip while calibration is being refactored. Integrate both refactors before
-adding the Dock to the calibration program and review the final production
-diff against the merged base.
+tip while calibration is being refactored. Review the production diff
+against the driver refactor until it lands. Integrate both refactors before the later
+Dock calibration work.
 
 | Branch and PR | Scope | Evidence for review |
 |---|---|---|
 | `mctc-driver-refactor` | Separate the common clock and platform attachment, including module packaging and verification | Existing platform behaviour, capture and user interfaces preserved |
 | `mctc-calibration-refactor` | Separate board descriptions, drawings, measurement sources and event readers in `calibrate/` | Existing workflow and files preserved, a second simulated layout exercises the abstractions |
-| `tang-mega-138k` | PCIe support, Gowin hardware, Tang calibration, installation and board documentation | One reproducible image, both event readers and the hardware checks below |
+| `tang-mega-138k` | PCIe support, Gowin hardware, installation and board documentation | One reproducible eight-input image and the system checks above |
 
 Keep new hardware behaviour, PCI attachment and kernel backports out of
 the two refactors. Prototype experiments can proceed independently. Port
@@ -83,13 +117,99 @@ simulated board with different headers, channel numbering and tick rate.
 Check the full browser workflow, including rotation, wrong pins, skipped
 inputs, retry, cancellation and reload.
 
+## NEO Dock and FPGA modules
+
+The 138K and 60K modules plug into the same NEO Dock. Describe the Dock
+once, including its drawing, connector positions, pin numbers and shared
+nets. Share the MCTC register interface and PCI driver. Keep the same
+user wiring wherever possible.
+
+The FPGA functions available on a given net can differ. For example,
+the candidate direct PLL inputs are J13 pin 38 (E19) on the 138K and
+pin 26 (D14) on the 60K. Check D14 against the reset wiring before use.
+Map functions to Dock pins using the fitted module and running image.
+Use discovered capabilities for channel counts, clock rate and bin tables.
+Keep FPGA part, pin constraints, PLL and clock gating in the hardware
+target. Each target needs its own fit and physical qualification. Keep
+calibration data specific to the physical board, image and signal path.
+Qualify the 138K first. A future 60K port should add only the differences.
+
+## Merge criteria
+
+Model new behaviour in Lean before implementing it. Update the RTL
+comparisons, formal properties, simulations, C checks and replay alongside
+each change. Run the applicable checks and correctness review before board
+tests. Review the combined verification coverage again at the final tip.
+
+- **Refactors.** Compare with `main` independently. Exercise the existing
+  driver contracts and calibration tests, including old calibration files.
+  Check the combined result when the Dock calibration work starts.
+- **Hardware and driver.** Keep the delivery bound in the Lean model
+  dependent on the channel count. Check reported capabilities and bin
+  widths against the fitted design. Exercise the real bridge before and
+  after synthesis, stopped counters, malformed accesses, concurrent edges,
+  FIFO saturation, MSI races and removal. Check a clean fit, pin directions,
+  clocks, reset release and crossings. Identify paths outside vendor timing
+  coverage and test their assumptions on hardware.
+- **Installation and recovery.** Check cold boot, reboot, automatic
+  binding and stable device naming on the onboard clock. Exercise repeated
+  binding, interrupted table updates and restoration of service.
+  Verify time and rate adjustment, offsets and PEROUT under load on the
+  installed system.
+- **Physical measurements.** Use an independent split signal on the
+  production inputs, interchange cables, check all pairs and both edges,
+  and measure PEROUT externally. Train and validate on separate data.
+  Repeat after cold start and relock. Test fixtures with empty headers
+  cannot establish external accuracy.
+- **Review material.** Publish build, wiring, installation, calibration,
+  recovery and verification instructions with the implementation. Keep
+  run logs and machine details outside the repository. Summarise measured
+  performance, outstanding limitations and reproducible checks in the PR.
+
+## Hardware options
+
+Assess these separately once the eight-input system works. None is a
+prerequisite for the first production image.
+
+- **External references.** Start with the 50 MHz input on J13 pin 38.
+  The prototype reached a fit. Verify it with a real signal before adding
+  probe-time selection with `clock` and `ref_rate`. Check presence, lock,
+  bounded fallback, loss and return, time invalidation and lane alignment.
+  A 24-bit divider cannot divide 50 MHz directly to 1 Hz. Choose a usable
+  measurement rate or extend the divider. Assess 10 MHz conditioning,
+  detection of source loss if a multiplier free-runs and independent
+  timestamps for each reference.
+- **Automatic bin calibration.** Establish whether an asynchronous source
+  can reach each physical IDES14 sampler with its pad remaining input-only.
+  The simulated switch alone cannot establish that. If external wiring
+  is necessary, document it and require explicit setup. Enable probe-time
+  calibration only with an unattended path. Check on-demand measurement,
+  uninterrupted capture on other inputs and preservation of software skew.
+- **Additional inputs.** The 31005 Dock has two 40-pin connectors, J13
+  and J14. J14 shares signals with J9 and J8. J8 also shares camera
+  signals. Count independent, accessible signals with suitable ground
+  returns after reserving PEROUT and any reference or calibration pins.
+  Expand beyond eight only for a useful wiring arrangement that passes
+  routing, clock and simultaneous capture checks. The 16 simulated lanes
+  exercise the design at scale and set no minimum for the board.
+
+## Guided skew calibration
+
+Defer the Dock workflow until the production system works and the
+calibration refactor has landed. First qualify a dedicated output and
+an internal copy of the same edge on the last channel. Use MCTC 0.3
+with the skew source advertised. Compare asynchronous sources, check
+phase coverage, bias and drift across restarts and keep PEROUT available.
+Add the Dock drawing, jumper guidance, correction save, restore and
+readback to the shared program. Test both readers before shipping it.
+
 ### Measurement backends
 
 1. **Fractional PTP.** Extract the generic reader in the calibration
    refactor. Request fractional external timestamps through the PTP core.
    Combine whole nanoseconds and the signed residual in integer Q32 units.
    Discover the selected PHC's parent instead of assuming a platform path.
-2. **PCI sysfs.** Add the second reader with PCI support. On a stock kernel
+2. **PCI sysfs.** Add the second reader for the Dock workflow. On a stock kernel
    use the PCI function's `resource0` to read the MCTC FIFO tick and
    calibrated Q16 fraction. The existing `skew` and `bin_centers` attributes
    configure corrections and supply no event stream. Never estimate
@@ -103,9 +223,9 @@ Keep MSI masked. Read EVT once, both tick words for a valid event, then
 STATUS under the same ownership. Reject faulty or incomplete samples.
 Disable both edges and wait for IDLE before releasing the skew source.
 Restore the previous binding on exit. Test interruption and recovery.
-Rebinding starts a new PHC epoch and restores default bin tables before
-automatic calibration. Check the active tables, restore any required
-saved tables and apply skew through the bound driver's sysfs attributes.
+Rebinding starts a new PHC epoch and can reset bin tables.
+Check the active tables, restore any required saved tables and apply
+skew through the bound driver's sysfs attributes.
 Verify readback before resuming clients.
 
 Define a common time scale for each run. Account for rate adjustment,
@@ -115,114 +235,21 @@ vectors for unequal bin widths, signed residuals, wrap and nonzero skew.
 Require agreement within the conversion rounding bound. Use independent
 measurements on hardware to check the resulting corrections.
 
-## NEO Dock and FPGA modules
+## Precision
 
-The 138K and 60K modules plug into the same NEO Dock. Describe the Dock
-once, including its drawing, connector positions, pin numbers and shared
-nets. Use one MCTC register interface, PCI driver, calibration UI and
-pair of event readers. Keep the same user wiring wherever possible.
+Optimise precision last. Use the qualified 700 MHz design as the
+baseline. Its 714 ps nominal sample spacing and 10 ns PEROUT grid
+describe hardware granularity. Measure actual time differences and
+output timing independently.
 
-The FPGA functions available on a given net can differ. For example,
-the candidate direct PLL inputs are J13 pin 38 (E19) on the 138K and
-pin 26 (D14) on the 60K. Check D14 against the reset wiring before use.
-Map functions to Dock pins using the fitted module and running image.
-Use discovered capabilities for channel counts, clock rate and bin tables.
-Keep FPGA part, pin constraints, PLL and clock gating in the hardware
-target. Each target needs its own fit and physical qualification. Keep
-calibration data specific to the physical board, image and signal path.
-Qualify the 138K first. A future 60K port should add only the differences.
+Compare faster legal IDES14 rates, calibrated parallel delay paths and
+fine interpolation of the original edge. Check pin routing, full tick
+coverage, boundary handling and calibration after reset. Account for
+non-integer counter frequencies in time conversion. Evaluate a serial
+PEROUT stage for finer placement. Check pulse width, cancellation and
+startup at every phase.
 
-## Hardware investigations
-
-Resolve these questions before committing to a production layout. Compare
-against the 700 MHz IDES14 design with a 100 MHz counter and 14 bins.
-Its 714 ps nominal spacing describes the sampler. Measure the error in
-an actual time difference separately.
-
-| Question | Experiment and decision |
-|---|---|
-| Input capacity | Keep all eight J9 inputs. Fit a second bank on J8 and check camera and J14 conflicts, clock reach, grounding and simultaneous capture. Aim for at least 16 usable inputs and assess further expansion with reference, calibration and PEROUT pins reserved. |
-| Precision | Compare faster legal IDES14 rates, calibrated parallel delay paths and fine interpolation of the original input edge. Check whether the pin can feed both paths. Require coverage over the full tick, unambiguous boundary handling and stable calibration after reset. Account for any non-integer counter frequency in time conversion. |
-| Output timing | Measure PEROUT quantisation on the 10 ns grid. Evaluate a serial output stage for finer edge placement. Check pulse width, cancellation and startup at every phase. |
-| Bin calibration | Establish whether a known asynchronous source can exercise each real input sampler with the pad remaining input-only. Test safe internal paths first. If a jumper or external distribution is needed, automate acquisition and validation and document the remaining difference from unattended calibration. |
-| Skew calibration | Route a dedicated calibration output and capture the same edge on an internal channel. Compare a divided independent oscillator with other available asynchronous sources. Check phase coverage, bias and drift across repeated starts. Keep PEROUT available. |
-| References | Investigate locking to a conventional 10 MHz input within PLL limits, including conditioning if necessary. Check loss of the original source even if a multiplier free-runs. Evaluate additional references and timestamp each independently of the selected counter source. |
-
-Rank designs using independent runs at varied relative delays. Compare
-fixed bias, worst pair RMS, tails, drift, missed events and sustainable
-rate on the same stimulus. Include the widest bin and jitter over
-temperature. Adopt demonstrated improvements and record the trade-offs.
-For each shortfall against the baseline, give the evidence, alternatives
-and remaining work before claiming parity.
-
-## Production integration
-
-1. **Device contract.** Allocate separate channel numbers for PPS inputs,
-   divided references and the internal calibration copy. Make the last
-   channel internal and use it for the skew source. Use
-   [MCTC 0.3](../doc/interface.md) for the skew source. Remove the
-   prototype PCI check that accepts only 0.2. Reconcile the live identity,
-   supported versions and capabilities across hardware, proofs, driver,
-   installer and calibration software.
-2. **Clock control.** Start on the onboard oscillator. Use `clock` and
-   `ref_rate` at probe, with presence measurement, lock qualification,
-   bounded fallback and an independent PCIe register clock. Preserve the
-   distinction between fitted oscillators and removable references.
-   A 24-bit divider cannot take 50 MHz down to 1 Hz directly. Resolve
-   the reference measurement rate and divider range together. Recheck
-   sampler alignment after every switch. Invalidate time on loss of lock.
-3. **Sampling and calibration.** Integrate the chosen sampler, both
-   polarities, missed-event accounting, periodic output and calibration
-   in one build. Restore automatic bin measurement at probe and on
-   request. Preserve defaults, atomic replacement, readback and skew
-   across recalibration. Verify that unrelated channels continue during
-   calibration. Provide the Dock drawing, jumper guidance and correction
-   save, restore and readback on both kernel types.
-4. **PCIe and Linux.** Establish a legitimate, distinguishable PCI
-   identity for automatic binding. Exclude the demo, diagnostics and
-   fixtures. Validate the BAR and both signatures before MMIO writes.
-   Implement MSI mask, posted-write flush and rearm across early ACK,
-   bounded service, faults and removal. Keep 6.18 compatibility isolated
-   and check it against 7.4. Support PHC adjustments, cycle reads where
-   available and bracketed system offsets. Advertise precise
-   cross-timestamps only with a working capture provider.
-5. **Installation.** Package the checked image, manifest, driver and
-   calibration program. Make the running build identifiable after boot.
-   Test DKMS installation, upgrade, removal, automatic binding and stable
-   device naming. Restore matching calibration before consumers start.
-   Provide a persistent boot and recovery procedure. Check pin directions
-   through configuration, reset and recovery. Exclude images that drive
-   timestamp inputs from both normal and recovery boot paths.
-
-## Merge criteria
-
-Model new behaviour in Lean before implementing it. Update the RTL
-comparisons, formal properties, simulations, C checks and replay alongside
-each change. Run the applicable checks and correctness review before board
-tests. Review the combined verification coverage again at the final tip.
-
-- **Refactors.** Compare with `main` independently. Exercise the existing
-  driver contracts and calibration tests, including old calibration files.
-  Verify the combined result before testing the complete system.
-- **Hardware and driver.** Replace the prototype's fixed eight-channel
-  description and ten-step delivery bound in the Lean model. Derive the
-  bound from the production channel count. Check reported capabilities
-  and bin widths against the fitted design. Exercise the real bridge before and
-  after synthesis, stopped counters, malformed accesses, concurrent edges,
-  FIFO saturation, MSI races and removal. Check a clean fit, pin directions,
-  clocks, reset release and crossings. Identify paths outside vendor timing
-  coverage and test their assumptions on hardware.
-- **Installation and recovery.** Boot from power off and reboot with and
-  without an external reference. Exercise loss and return of the reference,
-  repeated binding, interrupted calibration and restoration of service.
-  Verify time and rate adjustment, offsets and PEROUT under load on the
-  installed system.
-- **Physical measurements.** Use an independent split signal on the
-  production inputs, interchange cables, check all pairs and both edges,
-  and measure PEROUT externally. Train and validate on separate data.
-  Repeat after cold start and relock. Test fixtures with empty headers
-  cannot establish external accuracy.
-- **Review material.** Publish build, wiring, installation, calibration,
-  recovery and verification instructions with the implementation. Keep
-  run logs and machine details outside the repository. Summarise measured
-  performance, outstanding limitations and reproducible checks in the PR.
+Use the same stimulus at varied relative delays and separate calibration
+and validation runs. Compare fixed bias, worst pair RMS, tails, drift,
+missed events and sustainable rate. Include the widest bin and jitter
+over temperature. Record the trade-offs before changing the design.
