@@ -131,6 +131,57 @@ the link and identity, changes tables and skew, rebinds, adjusts the PHC,
 drives PEROUT while reading the clock, counts MSIs and unloads both
 modules. Use only on an idle card without other BAR or PHC users.
 
+## Installation and recovery
+
+Run `board/tang-mega/package.sh PROJECT` with the build environment
+above. Use the project directory containing the original manifest.
+The command repeats the fit checks, rejects a changed manifest and
+prints the local archive name and digest. Keep the digest separately.
+Check it before unpacking, then run `sha256sum -c SHA256SUMS` inside
+the release. Keep the licensed IP and image local.
+
+Install matching kernel headers, then install the included PCI DKMS
+package with `sudo apt install ./jclark-mctc-pci-dkms_*.deb`. It contains
+the common and PCI modules. It conflicts with the platform package.
+Installation leaves the card unbound. With the verified image running,
+set BDF to the full PCI address and IMAGE_ID to the manifest value.
+
+```sh
+sudo modprobe ptp_jclark_mctc_pci pci_bdf="$BDF" image_id="$IMAGE_ID"
+sudo udevadm settle
+readlink -f /dev/ptp_mctc
+sudo python3 dock.py restore "$BDF" manifest.json corrections.json
+```
+
+On first use, omit restore. Set the tables and skew, then run the same
+command with `save` in place of `restore`. Use a separate file for each
+physical card, slot, build and wiring. The slot and manifest cannot
+detect a card exchanged for another with identical firmware. Stop all
+clients before changes. Each rebind starts a new PHC epoch. Restore
+checks every row and attempts rollback on error. After an interruption
+rebind and repeat restore from a known good file. Start clients only
+on success and after setting the time.
+
+Before upgrade or removal, stop clients and unload with
+`sudo modprobe -r ptp_jclark_mctc_pci`. Check that both modules
+are gone. Install a higher revision or use
+`sudo apt remove jclark-mctc-pci-dkms`. The package never writes flash.
+For an idle test system, [test/restore.sh](test/restore.sh) takes the BDF
+in the unpacked release directory and exercises rebind and rollback.
+
+For volatile recovery keep the shared connectors empty. Verify the
+archive and check the JTAG target with
+`openFPGALoader -b tangmega138k --detect`. On a Pi with a dedicated
+PCIe controller check the function is its only endpoint, the driver
+is absent, the enable count is zero and PCI COMMAND is zero. Remove
+the function through its sysfs `remove` file and unbind the dedicated
+platform controller from `brcm-pcie`. Load the checked file with
+`openFPGALoader -b tangmega138k --write-sram pcie_dma_demo.fs`.
+If the load fails leave the controller offline and retry with a
+known good release. Rebind the controller, check Gen2 ×1, confirm
+the BDF and repeat the module and correction steps. A power cycle
+can bring back an unsafe flash image. Keep the headers clear.
+
 ## Verification
 
 Run from the repository root. The first command uses Lean, Yosys with

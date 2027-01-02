@@ -71,7 +71,12 @@ def check(project):
     manifest = dict(image_id=image_id, sha256=digest, part='GW5AST-138C',
                     board='neo-dock-31005', mctc=2, frequency=100000000,
                     bins=14, inputs=pins, perout='C18', internal=0, automatic=False)
-    (project / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    record = project / 'manifest.json'
+    if record.exists():
+        require(json.loads(record.read_text()) == manifest, 'original manifest mismatch')
+    else:
+        with record.open('x') as f:
+            f.write(json.dumps(manifest, indent=2) + '\n')
     print(digest, image)
 
 

@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Capture or restore a complete set of Dock corrections on an idle device."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def read(path):
+    return path.read_text().strip()
+
+
+def write(path, text):
+    with path.open("w") as f:
+        f.write(text + "\n")
+    require(read(path) == text, f"readback failed for {path}")
+
+
+def snapshot(dev):
+    return {p.name: {k: read(p/k) for k in ("bin_centers", "skew")}
+            for p in sorted(dev.glob("channel[0-9]*"))}
+
+
+def validate(rows, channels):
+    require(isinstance(rows, dict) and set(rows) == {f"channel{i}" for i in range(channels)},
+            "wrong channel set")
+    for row in rows.values():
+        require(isinstance(row, dict) and set(row) == {"bin_centers", "skew"}, "incomplete row")
+        values = row["bin_centers"].split(" ")
+        require(len(values) == 14 and all(re.fullmatch(r"-?[0-9]+\.[0-9]{1,10}", v)
+                                          for v in [*values, row["skew"]]), "bad values")
+
+
+def restore(dev, rows):
+    previous = snapshot(dev)
+    validate(rows, len(previous))
+    changed = []
+    try:
+        for name, row in rows.items():
+            for key in ("bin_centers", "skew"):
+                if row[key] != previous[name][key]:
+                    changed.append((dev/name/key, previous[name][key]))
+                    write(dev/name/key, row[key])
+        require(snapshot(dev) == rows, "corrections changed")
+    except BaseException:
+        for path, old in reversed(changed):
+            if read(path) != old:
+                write(path, old)
+        raise
+
+
+def save(path, state):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+        json.dump(state, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+
+
+def identify(bdf, manifest):
+    params = Path("/sys/module/ptp_jclark_mctc_pci/parameters")
+    require(re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]", bdf), "bad BDF")
+    dev = Path("/sys/bus/pci/devices") / bdf
+    require((dev/"driver").resolve().name == "ptp-jclark-mctc" and
+            read(params/"pci_bdf") == bdf and read(params/"image_id") == manifest["image_id"],
+            "wrong device or build")
+    require(manifest["part"] == "GW5AST-138C" and manifest["board"] == "neo-dock-31005" and
+            manifest["frequency"] == 100000000 and manifest["bins"] == 14 and
+            manifest["inputs"] == "P19 R19 T21 U21 P16 R17 R18 T18".split(), "wrong layout")
+    return dev
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("action", choices=("save", "restore"))
+    cli.add_argument("bdf")
+    cli.add_argument("manifest", type=Path)
+    cli.add_argument("file", type=Path)
+    args = cli.parse_args()
+    manifest = json.loads(read(args.manifest))
+    with open("/run/lock/mctc-dock.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        dev = identify(args.bdf, manifest)
+        rows = snapshot(dev)
+        validate(rows, 8 + manifest["internal"])
+        state = dict(bdf=args.bdf, manifest=manifest)
+        if args.action == "save":
+            save(args.file, dict(state, rows=rows))
+        else:
+            data = json.loads(read(args.file))
+            wanted = data.pop("rows")
+            require(data == state, "different slot or image")
+            restore(dev, wanted)
+
+
+if __name__ == "__main__":
+    main()
