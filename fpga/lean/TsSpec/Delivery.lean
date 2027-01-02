@@ -347,10 +347,11 @@ theorem fifo_valid (g : During d s t) (clean : t.resetSeen = false)
     simp [Background.advance,Event.insert] at mem
     exact mem.elim (valid e) (fun eq => (ok.arrival e eq).2.2.1)
 
-/-- On the 21-channel board a healthy queue admits a complete service
+/-- On a device with up to 128 FIFO slots, a healthy queue admits a complete service
 execution without further arrivals. Its existence needs no assumed
 driver trace, FIFO head, grant, or interrupt output. -/
-theorem board_delivery {a z : Front board} {x : Beat board} {k : Fin board.channels}
+theorem board_delivery {board : Device} (depth : board.depth ≤ 128)
+    {a z : Front board} {x : Beat board} {k : Fin board.channels}
     {period n : Nat} {phc : PHC} {b : Boundary}
     (history : Session board period phc b) (pos : 0 < period) (fits : period ≤ 2^64)
     (initial : b.hw = view a.dev) (live : Lifetime.admitted b.life .irq)
@@ -358,21 +359,21 @@ theorem board_delivery {a z : Front board} {x : Beat board} {k : Fin board.chann
     (ord : ordered a) (legal : x.Legal a) (hit : accepted a x.sample x.edges k)
     (settled : Settled a k)
     (fresh : (b.ram.cfg.since k).toNat ≤ (x.sample.value k).tick.toNat)
-    (window : Window board k (x.next a) z n) (enough : 23 ≤ n)
+    (window : Window board k (x.next a) z n) (enough : board.channels + 2 ≤ n)
     (entry : readStatus board (view z.dev)) (frac : Bool)
     (range : InRange b (x.sample.value k).record) :
     InterruptHigh (view z.dev) ∧ ∃ t count out,
-      Pass board b.ram 128 (view z.dev) t count out ∧
+      Pass board b.ram (drainLimit board.depth) (view z.dev) t count out ∧
       Session board period phc {b with hw := t} ∧ 0 < count ∧ count ≤ 128 ∧
       Reported board b frac (view z.dev) count out (x.sample.value k).record := by
   have path := (deliver legal ord hit window enough).1
   rw [← initial] at path
   have clean := (During.healthy (d := board) (.stop _) entry).1
   have wellFormed := fifo_valid path clean valid
-  obtain ⟨t,j,ys,pass,endOK⟩ := Pass.quiet board b.ram 128 _ wellFormed entry
+  obtain ⟨t,j,ys,pass,endOK⟩ := Pass.quiet board b.ram (drainLimit board.depth) _ wellFormed entry
   obtain ⟨line,next,limit,reported,_⟩ := capture_to_notification history pos fits
     initial live good on ord legal hit settled fresh window enough
-    (by decide) entry (.stop _) pass endOK frac range
+    depth entry (.stop _) pass endOK frac range
   refine ⟨line,t,j,ys,pass,next,?_,limit,reported⟩
   obtain ⟨_,_,_,_,lt,_⟩ := reported
   omega

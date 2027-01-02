@@ -19,6 +19,7 @@ os.chdir(lean)
 os.environ['PATH'] = str(Path.home() / '.elan/bin') + ':' + os.environ['PATH']
 
 jobs = {'Axi': axi, 'Fabric': fabric}
+jobs['Serial'] = dict(top='ts_serdes_decode')
 jobs['Skew'] = dict(
     top='ts_skew', clocks={'clk_s': 'e.sys'},
     inputs=dict(rst_s_n='i.resetN', healthy='i.healthy', idle='i.idle', busy='i.busy',
@@ -251,6 +252,7 @@ def inventory():
     # Some tops have both a reduced and a composed or production comparison.
     required = {
         'ts': {'Port', 'SkewPort', 'Public'}, 'ts_raw': {'Fabric', 'Integrated'},
+        'ts_serdes_decode': {'Serial'},
         'ts_multiphase': {'Sampler', 'SamplerReduced'}, 'tsclk': {'Reference'},
         'ts_axi_lite_regs': {'Axi'}, 'ts_centers': {'Centers'}, 'ts_banks': {'Banks'},
         'ts_divide': {'Divide'}, 'ts_cal': {'Calibration'}, 'ts_cal_control': {'CalControl'},
@@ -285,6 +287,9 @@ def main():
     for name in names or jobs:
         if args.list:
             print(name, jobs[name]['top'], jobs[name].get('params', ''))
+            continue
+        if name == 'Serial':
+            subprocess.run([lean.parent / 'sim/run-serial.sh'], check=True)
             continue
         check(name, **jobs[name])
         if name == 'Axi':

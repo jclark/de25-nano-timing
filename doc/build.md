@@ -277,6 +277,9 @@ Use `fpga/formal/check.py --list` to check the inventory alone.
 - `decode.sby` proves the alignment of the production samplers and decoder against serial samples by induction.
   It assumes ideal clocks with twelve sampling instants per tick and independent resolved inputs on four channels split between the two header groups and the internal group.
   Once the pipeline fills, a window with at most one transition gives the correct hit, direction, tick and bin, including the borrow at counter wrap.
+- `serial.sby` proves the four-bin and fourteen-bin serial decoder by induction.
+  It checks adjacent valid words, ambiguity, bin, polarity and the original tick.
+  Run `fpga/sim/run-serial.sh` to compare every window with Lean and Verilator.
 - `event.sby` runs induction and cover tasks for each bin width from 1 to 16 bits.
   It checks selection, held data and misses for one undivided channel with arbitrary events and acknowledgements.
   It separately proves the production FIFO against a shift queue with two channels and depth two.
@@ -365,7 +368,8 @@ clocked model at 400 MHz.
 hardware activity. The combined invariant starts at the first system reset edge.
 To check the handwritten proofs and compare initial states, transitions
 and outputs with elaborated SystemVerilog, use Python 3.10 or later and
-Yosys with the slang plugin alongside Lean.
+Yosys with the slang plugin alongside Lean. The serial decoder comparison
+also requires Verilator and a C++ compiler.
 
 ```
 fpga/lean/check-rtl.sh

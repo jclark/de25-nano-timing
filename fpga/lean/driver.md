@@ -143,8 +143,16 @@ The bound counts system edges after capture with space in the FIFO,
 no clock switch and no delay at the first request synchronizer stage.
 Two such edges suffice for visibility and one per channel for round-robin
 service. Other edges can still make progress. `board_delivery` uses
-23 such edges for 21 channels and constructs a service pass for the
-64-entry FIFO when arrivals cease during the drain.
+the device channel count plus two such edges (23 for 21 channels).
+For FIFOs up to 128 entries it constructs a service pass using the
+driver's drain limit when arrivals cease during the drain.
+
+[Serial delivery](TsSpec/SerialDelivery.lean) starts with a single
+transition in a word of the channel's reported bin count, including the
+first sample of the following word as the last endpoint. It assumes the
+decoder result reaches the sampler interface, the selected polarity is
+enabled and the undivided channel is ready. The same bound applies.
+The proof assumes host service of the interrupt.
 
 `Pass.prefix` retains the reads of every predecessor and the target
 record. [`Record.observed`](TsSpec/PublicEvent.lean) relates the raw

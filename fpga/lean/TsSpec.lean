@@ -52,6 +52,7 @@ import TsSpec.SelectionExamples
 import TsSpec.Results
 import TsSpec.Cycles
 import TsSpec.Delivery
+import TsSpec.SerialDelivery
 import TsSpec.DeliveryExample
 import TsSpec.DriverAudit
 import TsSpec.Micro.AxiBus
