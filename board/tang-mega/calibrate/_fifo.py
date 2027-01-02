@@ -7,9 +7,9 @@ from skewcal import CalError
 from skewcal.calfile import skew_q32
 from skewcal.measure import Q32
 
-MASK = 0x1ff
+MASK = 0x7ff
 TICK = 10 * Q32
-WRITABLE = {0x10, 0x14, 0x18, 0x3c, 0x8c, 0x9c, 0xbc, 0x108}
+WRITABLE = {0x10, 0x14, 0x18, 0x3c, 0x8c, 0x94, 0x9c, 0xbc, 0x108}
 
 
 def check(ok, message):
@@ -51,7 +51,8 @@ class Device:
 
     def identity(self):
         for off, val in ((0, 0x4d435431), (0x80, 3), (0x100, 0x4d534931), (0x104, 1),
-                         (4, 0xb00609), (8, 100000000), (0x1c, 256)):
+                         (4, 0xb0060b), (8, 100000000), (0x1c, 1024),
+                         (0x60, 0), (0x64, 0), (0x68, 0x300)):
             check(self.rd(off) == val, f"wrong Dock register at {off:#x}")
         image = "".join(f"{self.rd(off):08x}" for off in range(0x110, 0x120, 4))
         check(int(image, 16) and image == self.build["version"], "wrong FPGA build")
@@ -62,8 +63,11 @@ class Device:
         self.wr(0x108, 0)
         check(self.rd(0x108) == 0, "MSI active")
         self.release()
-        for ch in range(9):
+        for ch in range(11):
             self.wr(0x8c, ch)
+            if ch in (8, 9):
+                self.wr(0x94, 0)
+                check(self.rd(0x94) == 0, "prescaler bypass failed")
             check(self.rd(0x90) == 14, "wrong channel capabilities")
             for k, expected in enumerate(self.rows[f"channel{ch}"]["bin_centers"].split()):
                 self.wr(0x9c, k)
@@ -114,7 +118,7 @@ class Device:
         else:
             raise CalError("FIFO did not drain")
         self.healthy()
-        check(all(ch in range(9) for ch in channels), "invalid channel")
+        check(all(ch in range(11) for ch in channels), "invalid channel")
         self.enabled = sum(1 << ch for ch in set(channels))
         if both:
             self.wr(0x3c, self.enabled)

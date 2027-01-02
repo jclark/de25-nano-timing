@@ -1,3 +1,4 @@
+import errno
 import os
 import subprocess
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from skewcal.measure import Q32, summarize
 
 class Fake:
     def __init__(self):
-        self.data = {0xc: 0x101, 0x84: 511}
+        self.data = {0xc: 0x101, 0x84: 2047}
         self.ops = []
 
     def write(self, off, val):
@@ -35,13 +36,54 @@ class TestDock(unittest.TestCase):
     def setUp(self):
         self.bar = Fake()
         self.reader = Device(self.bar, BOARD, BOARD.sources[0], {}, {})
-        self.reader.enabled = 511
+        self.reader.enabled = 2047
 
     def test_pins(self):
         layout = BOARD.export("pcie")
-        self.assertEqual(layout["source"], ("J14", 14))
-        self.assertEqual([BOARD.input_pin(i)["n"] for i in BOARD.inputs], [2, 1, 4, 3, 6, 5, 8, 7])
+        self.assertEqual(layout["source"], ("J13", 14))
+        self.assertEqual([BOARD.input_pin(i)["n"] for i in BOARD.inputs], [11, 12, 9, 10, 7, 8, 5, 6, 38, 16])
         self.assertEqual([p["kind"] for p in layout["pins"][10:12]], ["power", "gnd"])
+
+        self.assertEqual([BOARD.input_pin(i)["header"] for i in BOARD.inputs],
+                         ["J9"] * 8 + ["J13"] * 2)
+        self.assertEqual([p["kind"] for p in layout["pins"][40:44]],
+                         ["power", "power", "gnd", "gnd"])
+        self.assertEqual(BOARD.internal, 10)
+
+    def test_prescalers(self):
+        clock = ptp.Device.__new__(ptp.Device)
+        clock.enabled, clock.saved_prescaler = [], {}
+        clock.prescaler_fd = {8: 80, 9: 90}
+        values = {80: b"10000", 90: b"10000000"}
+        original = values.copy()
+
+        def write(fd, data, offset):
+            values[fd] = data
+            return len(data)
+
+        with (patch("os.pread", side_effect=lambda fd, *_: values[fd]),
+              patch("os.pwrite", side_effect=write), patch.object(clock, "read"),
+              patch.object(clock, "_extts") as enable):
+            clock.listen([0, 8, 9])
+            self.assertEqual(values, {80: b"1", 90: b"1"})
+            clock.release()
+            self.assertEqual(values, original)
+            enable.side_effect = [None, OSError(22, "unsupported"), None]
+            with self.assertRaises(CalError):
+                clock.listen([8, 9])
+            self.assertEqual(values, original)
+            self.assertEqual(clock.enabled, [])
+
+    def test_busy_prescaler(self):
+        clock = ptp.Device.__new__(ptp.Device)
+        clock.enabled, clock.saved_prescaler = [], {}
+        clock.prescaler_fd = {8: 80}
+        with (patch("os.pread", return_value=b"10000"),
+              patch("os.pwrite", side_effect=OSError(errno.EBUSY, "busy")) as write,
+              patch.object(clock, "read"), self.assertRaisesRegex(CalError, "busy")):
+            clock.listen([8])
+        write.assert_called_once_with(80, b"1", 0)
+        self.assertFalse(clock.saved_prescaler)
 
     def test_order_and_fault(self):
         self.bar.data.update({0x28: 0x80000000, 0xc: 0x109})

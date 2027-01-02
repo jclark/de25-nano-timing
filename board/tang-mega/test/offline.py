@@ -35,7 +35,7 @@ try:
         if "device in use" not in str(exc):
             raise
         print("PASS busy PHC rejected", flush=True)
-    clock.listen([8])
+    clock.listen([board.internal])
 except CalError as exc:
     if "fractions" not in str(exc):
         raise
@@ -45,19 +45,20 @@ else:
 finally:
     clock.close()
     os.close(clock.mctc)
-    for fd in [clock.source_fd, *clock.skew_fd.values()]:
+    for fd in [clock.source_fd, *clock.skew_fd.values(), *clock.prescaler_fd.values()]:
         os.close(fd)
 
 
 def interrupt(args, device):
     device.prepare()
-    device.listen([8])
+    device.listen([board.internal])
     os.kill(os.getpid(), signal.SIGKILL)
 
 
 try:
     _dock.write(dev/"channel0/skew", "-0.375")
     _dock.write(dev/"channel1/bin_centers", " ".join(str(i/2) for i in range(14)))
+    _dock.write(dev/"channel8/prescaler", "10000")
     wanted = _dock.snapshot(dev)
     for mode in ("pcie", "pcie-fixed", "pcie"):
         with _offline.exclusive(board, mode) as device:
@@ -65,18 +66,18 @@ try:
             if backup["rows"] != wanted or backup["manifest"]["image_id"] != device.build["version"]:
                 raise CalError("invalid recovery file")
             device.prepare()
-            device.listen([8])
+            device.listen([board.internal])
             times = []
             end = time.monotonic() + 12
             # Match Session.tick_measure: keep the existing observations
             # and check another half batch, up to three full batches.
             for target in range(2048, 6145, 1024):
                 while len(times) < target:
-                    times.extend(stamp for ch, stamp in device.read(0.05) if ch == 8)
+                    times.extend(stamp for ch, stamp in device.read(0.05) if ch == board.internal)
                     if time.monotonic() > end:
                         raise CalError("internal signal timeout")
                 counts = Counter(t % (10*Q32) for t in times)
-                score = unevenness(times, device.bins(8), 1, 10)
+                score = unevenness(times, device.bins(board.internal), 1, 10)
                 print(mode, len(times), "edges", len(counts), "phases", round(score, 4),
                       "unevenness", sorted(counts.values()), flush=True)
                 if len(counts) == 14 and score <= MAX_UNEVEN:

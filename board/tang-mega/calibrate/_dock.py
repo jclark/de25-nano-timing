@@ -25,15 +25,21 @@ def write(path, text):
 
 
 def snapshot(dev):
-    return {p.name: {k: read(p/k) for k in ("bin_centers", "skew")}
+    return {p.name: {k: read(p/k) for k in ("bin_centers", "skew", "prescaler")
+                     if k != "prescaler" or (p/k).exists()}
             for p in sorted(dev.glob("channel[0-9]*"))}
 
 
 def validate(rows, channels):
     require(isinstance(rows, dict) and set(rows) == {f"channel{i}" for i in range(channels)},
             "wrong channel set")
-    for row in rows.values():
-        require(isinstance(row, dict) and set(row) == {"bin_centers", "skew"}, "incomplete row")
+    for name, row in rows.items():
+        keys = {"bin_centers", "skew"}
+        if name in ("channel8", "channel9"):
+            keys.add("prescaler")
+            require(isinstance(row, dict) and row.get("prescaler") in ("1", "10000", "10000000"),
+                    "missing or invalid prescaler")
+        require(isinstance(row, dict) and set(row) == keys, "incomplete row")
         values = row["bin_centers"].split(" ")
         require(len(values) == 14 and all(re.fullmatch(r"-?[0-9]+\.[0-9]{1,10}", v)
                                           for v in [*values, row["skew"]]), "bad values")
@@ -41,11 +47,12 @@ def validate(rows, channels):
 
 def restore(dev, rows):
     previous = snapshot(dev)
-    validate(rows, len(previous))
+    validate(previous, 11)
+    validate(rows, 11)
     changed = []
     try:
         for name, row in rows.items():
-            for key in ("bin_centers", "skew"):
+            for key in previous[name]:
                 if row[key] != previous[name][key]:
                     changed.append((dev/name/key, previous[name][key]))
                     write(dev/name/key, row[key])
@@ -76,7 +83,11 @@ def identify(bdf, manifest):
             read(dev/"device") == "0x4d43", "wrong PCI identity")
     require(manifest["part"] == "GW5AST-138C" and manifest["board"] == "neo-dock-31005" and
             manifest["frequency"] == 100000000 and manifest["bins"] == 14 and
-            manifest["inputs"] == "P19 R19 T21 U21 P16 R17 R18 T18".split(), "wrong layout")
+            manifest["inputs"] == "P19 R19 T21 U21 P16 R17 R18 T18 E19 B20".split() and
+            manifest["skew"] == "A15" and manifest["perout"] == "C18" and
+            manifest["divmask"] == 0x300 and manifest["nref"] == 0 and
+            manifest["mctc"] == 3 and manifest["internal"] == 1 and
+            manifest["automatic"] is False and "trial" not in manifest, "wrong layout")
     return dev
 
 
@@ -92,7 +103,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         dev = identify(args.bdf, manifest)
         rows = snapshot(dev)
-        validate(rows, 8 + manifest["internal"])
+        validate(rows, len(manifest["inputs"]) + manifest["internal"])
         state = dict(bdf=args.bdf, manifest=manifest)
         if args.action == "save":
             save(args.file, dict(state, rows=rows))

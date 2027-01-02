@@ -35,7 +35,7 @@ def exclusive(board, name):
         check(board.matches(dev), "wrong PHC parent")
         build = board.build_info(dev)
         rows = _dock.snapshot(dev)
-        _dock.validate(rows, 9)
+        _dock.validate(rows, board.internal + 1)
         check(build == board.build_info(dev), "tables changed")
         check(_dock.read(dev/"skew_source") == "off", "source is active")
         driver = (dev/"driver").resolve(strict=True)

@@ -12,6 +12,7 @@ dock() { python3 dock.py "$1" "$bdf" manifest.json "$temp/$2"; }
 dock save initial
 echo -1.375 >"$dev/channel0/skew"
 echo '0.0 0.5 1.0 1.5 2.0 2.5 3.0 3.5 4.0 4.5 5.0 5.5 6.0 6.5' >"$dev/channel7/bin_centers"
+echo 10000 >"$dev/channel8/prescaler"
 dock save wanted
 echo "$bdf" >"$dev/driver/unbind"
 echo "$bdf" >/sys/bus/pci/drivers/ptp-jclark-mctc/bind

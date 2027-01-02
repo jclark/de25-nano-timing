@@ -53,7 +53,7 @@ def centers(counts):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("bdf")
-    p.add_argument("--channel", type=int, default=8, choices=range(9))
+    p.add_argument("--channel", type=int, default=tang_mega.BOARD.internal, choices=range(11))
     p.add_argument("--samples", type=int, default=16384)
     p.add_argument("--compare-variable", action="store_true",
                    help="train with the varying divider instead of the fixed one")

@@ -56,11 +56,16 @@ class Device:
         except OSError as e:
             raise CalError("cannot open %s: %s. Run as root, with the timing core "
                            "loaded." % (e.filename, e.strerror))
-        # Opened for writing now, while still root, and used only to ask the
-        # driver whether a channel is enabled.
+        # Open while still root. Probe for busy channels through skew and
+        # temporarily bypass any prescalers for the slow jumper signal.
         self.skew_fd = {}
+        self.prescaler_fd = {}
+        self.saved_prescaler = {}
         for ch in (*self.board.inputs, self.board.internal):
             self.skew_fd[ch] = os.open("%s/channel%d/skew" % (self.sysfs, ch), os.O_RDWR)
+            path = "%s/channel%d/prescaler" % (self.sysfs, ch)
+            if os.path.exists(path):
+                self.prescaler_fd[ch] = os.open(path, os.O_RDWR)
         self.reclaim = reclaim
         self.enabled = []
         self.output_on = self.ring_on = False
@@ -110,12 +115,24 @@ class Device:
     def _extts(self, ch, flags):
         fcntl.ioctl(self.mctc, EXTTS_REQUEST2, struct.pack(EXTTS_FMT, ch, flags))
 
+    def _prescale(self, ch, value, save=False):
+        fd = self.prescaler_fd[ch]
+        if save:
+            previous = os.pread(fd, 64, 0).strip()
+        written = os.pwrite(fd, value, 0)
+        if save:
+            self.saved_prescaler[ch] = previous
+        if written != len(value) or os.pread(fd, 64, 0).strip() != value:
+            raise OSError(errno.EIO, "prescaler readback failed")
+
     def listen(self, channels):
         """Timestamp rising edges on these channels and forget old events."""
         self.release()
         self.read(0)
         for ch in channels:
             try:
+                if ch in self.prescaler_fd:
+                    self._prescale(ch, b"1", save=True)
                 self._extts(ch, ENABLE | FRAC | RISING)
             except OSError as e:
                 self.release()
@@ -133,6 +150,14 @@ class Device:
                 self.enabled.remove(ch)
             except OSError as e:
                 errors.append("channel %d: %s" % (ch, e.strerror))
+        for ch, value in list(getattr(self, "saved_prescaler", {}).items()):
+            if ch in self.enabled:
+                continue
+            try:
+                self._prescale(ch, value)
+                del self.saved_prescaler[ch]
+            except OSError as e:
+                errors.append("channel %d prescaler: %s" % (ch, e.strerror))
         if errors:
             raise CalError("Cannot stop capture on " + ", ".join(errors))
 

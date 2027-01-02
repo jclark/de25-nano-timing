@@ -45,7 +45,7 @@ def capture(args):
     _offline.LIBRARY = Path("mctc-bar.so").resolve()
     if args.config:
         tang_mega.CONFIG = args.config
-    channels = [8] if args.internal else list(range(8))
+    channels = [tang_mega.BOARD.internal] if args.internal else list(range(8))
     half_ns = 655360 if args.internal else 5e8 / args.hz
     with _offline.exclusive(tang_mega.BOARD, "pcie-fixed") as device:
         rows = [device.rows[f"channel{i}"] for i in channels]
@@ -110,7 +110,7 @@ def main():
     take.add_argument("--config", type=Path)
     take.add_argument("--hz", type=float, default=997)
     take.add_argument("--cycles", type=int, default=4096)
-    take.add_argument("--internal", action="store_true", help="reader check on channel 8 alone")
+    take.add_argument("--internal", action="store_true", help="reader check on channel 10 alone")
     check = modes.add_parser("compare")
     check.add_argument("train", type=Path)
     check.add_argument("test", type=Path)
