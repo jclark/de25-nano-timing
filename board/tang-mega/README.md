@@ -75,6 +75,41 @@ Phase starts independently of GPS. Compare changes in phase against
 simultaneous PPS and use the PPS interval to estimate local rate error.
 The missed counters cover selected events only.
 
+On an idle PHC, run [measure.py](test/measure.py) with the first
+oscillator on pin 38. Add `--pps 0` for GPS PPS on J9 pin 11 and
+`--b 1` or `--b 1000` for a second oscillator on J13 pin 16.
+Use `--fractional` with a fractional PTP kernel. Stop PHC discipline
+during the run. Each example restores the previous divisors on exit.
+
+```sh
+sudo python3 measure.py "$BDF" --a 1 --seconds 30 --save slow.json
+sudo python3 measure.py "$BDF" --a 1000 --seconds 30 --save fast.json
+sudo python3 measure.py "$BDF" --pps 0 --a 1 --b 1000 --seconds 30
+sudo python3 measure.py "$BDF" --pps 0 --a 1000 --b 1 --seconds 30
+```
+
+The file retains integer Q32 nanoseconds, including on failure of
+an interval check. Without fractional support the low 32 bits are
+zero. The reference is PPS when present and channel 8 otherwise.
+Phase is event time minus reference time, sampled once per reference
+second using a fixed number of edges after the initial pairing.
+Positive drift means progressively later edges. The reference interval
+sets the nanosecond scale. With PPS, subtract the two reported drifts
+to compare the oscillators. Inspect the kernel log for missed events.
+
+The sample count allows for a 0.2% difference from the host clock and
+one partial period. The check rejects deviations of 50 ns or more
+from the median interval.
+A missing or extra 10 MHz edge changes a divided interval by about
+100 ns. Noise or a change of frequency can also trip the check, and
+compensating errors can escape it. Verify counts against independent
+stimulus. During a separate stop and return trial, save the raw events
+and check continuity on the unaffected channels. Expect the gap to
+fail the interval check on the stopped channel.
+
+Run `phc /dev/ptpN pps` with an external instrument on J13 pin 40
+to measure 1 PPS with 100 ms high time under register load. The test
+sets the PHC and exercises its rate controls before starting PEROUT.
 For PEROUT loopback use a jumper from J13 pin 40 to J9 pin 11
 (channel 0) with other sources removed. Run `phc /dev/ptpN single`
 on the bound idle clock. Loopback shares the oscillator. Use a
@@ -213,7 +248,7 @@ command with `save` in place of `restore`. Use a separate file for each
 physical card, slot, build and wiring. The slot and manifest cannot
 detect a card exchanged for another with identical firmware. Stop all
 clients before changes. Each rebind starts a new PHC epoch. Restore
-checks every row and attempts rollback on error. After an interruption
+checks every row, including the two prescalers, and attempts rollback on error. After an interruption
 rebind and repeat restore from a known good file. Start clients only
 on success and after setting the time.
 
@@ -268,8 +303,12 @@ sudo ./mctc-skew --offline-pci --bind 127.0.0.1
 ```
 
 Open the address printed by the program. Use `--source pcie-fixed`
-for comparison with the default variable divider. The offline reader
-checks the build and active tables, masks MSI and reads nominal Q16
+for comparison with the default variable divider. Both readers bypass the input
+prescalers while sampling the slow calibration signal and restore
+the previous settings when finished. A forced termination of the
+online reader can leave bypass selected. Disable all inputs and
+restore both prescalers before reconnecting a 10 MHz source.
+The offline reader checks the build and active tables, masks MSI and reads nominal Q16
 tick fractions before software skew. PTP provides corrected time
 with signed fractional nanoseconds. Both use integer Q32 nanoseconds
 for pairing. Stop the program with Ctrl-C after saving. Closing the
@@ -336,8 +375,8 @@ connects each pad directly to its IDES14 cell. Gowin rejects a
 fabric switch between the buffer and IDES14 (CK0013). The switch
 cannot supply automatic bin measurements on these pads.
 
-For a check of one channel, copy [test/bins.py](test/bins.py) into
-the unpacked release directory, build the native helper there and run
+For a check of one channel with [bins.py](test/bins.py), build the native
+helper in the unpacked release directory and run
 `sudo python3 bins.py "$BDF"` on an idle card. Channel 10 needs no jumper.
 For an external channel, connect J13 pin 14 to its input as above and
 add `--channel N`. The test requires distinct active fractions. It
@@ -364,7 +403,7 @@ signal and measurement after startup and relock.
 For all 28 input pairs use an independent 3.3 V square wave split
 eight ways with the calibration jumper removed. Use an idle onboard
 build with the same configuration and helper as offline calibration.
-Copy [test/pairs.py](test/pairs.py) into the unpacked release. Capture
+Use [pairs.py](test/pairs.py) in the unpacked release to capture
 twice with the same wiring and active corrections.
 
 ```sh

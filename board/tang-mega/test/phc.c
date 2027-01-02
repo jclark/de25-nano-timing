@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Exercise a disposable MCTC PHC. Loop mode uses all inputs, single uses input 0. */
+/* Exercise a disposable MCTC PHC. Loop mode uses all J9 inputs, single uses input 0. */
 #define _GNU_SOURCE
 #include <err.h>
 #include <fcntl.h>
@@ -30,9 +30,10 @@ static long long stamp(struct ptp_clock_time t)
 int main(int argc, char **argv)
 {
 	if (argc != 3 || (strcmp(argv[2], "loop") && strcmp(argv[2], "output") &&
-			  strcmp(argv[2], "single")))
-		errx(1, "usage: phc /dev/ptpN loop|single|output");
-	int loop = strcmp(argv[2], "output");
+			  strcmp(argv[2], "single") && strcmp(argv[2], "pps")))
+		errx(1, "usage: phc /dev/ptpN loop|single|output|pps");
+	int pps = !strcmp(argv[2], "pps");
+	int loop = !pps && strcmp(argv[2], "output");
 	unsigned int inputs = !strcmp(argv[2], "single") ? 1 : 8;
 	int fd = open(argv[1], O_RDWR | O_NONBLOCK);
 	CHECK(fd);
@@ -83,11 +84,13 @@ int main(int argc, char **argv)
 		for (input.index = 0; input.index < inputs; input.index++)
 			CHECK(ioctl(fd, PTP_EXTTS_REQUEST2, &input));
 	}
-	const int cycles = 64, period = 10000000, width = 3000000;
+	const int cycles = pps ? 5 : 64;
+	const long long period = pps ? NS : 10000000;
+	const int width = pps ? 100000000 : 3000000;
 	long long start = now(clk) + 50000000;
 	struct ptp_perout_request out = {
 		.start = { .sec = start / NS, .nsec = start % NS },
-		.period.nsec = period, .on.nsec = width, .flags = PTP_PEROUT_DUTY_CYCLE
+		.period = { .sec = period / NS, .nsec = period % NS }, .on.nsec = width, .flags = PTP_PEROUT_DUTY_CYCLE
 	};
 	CHECK(ioctl(fd, PTP_PEROUT_REQUEST2, &out));
 	int count[8] = {}, total = 0;

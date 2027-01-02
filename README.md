@@ -12,6 +12,10 @@ Everything in that image keeps working, including Ethernet with its own PHC, HDM
 The timestamping core and the driver themselves are not tied to de25-nano-debian or the DE25-Nano.
 They meet at a documented [register interface](doc/interface.md), and the FPGA-specific parts are kept separate so they can be replaced.
 
+The [Tang Mega 138K NEO Dock port](board/tang-mega/README.md) uses PCIe,
+eight timestamp inputs and two prescaled 10 MHz inputs. Its guide covers
+the separate build, wiring, installation and calibration procedures.
+
 This is a working prototype, and the register interface may still change.
 There are no releases yet, so you have to build the FPGA image and the driver package yourself.
 

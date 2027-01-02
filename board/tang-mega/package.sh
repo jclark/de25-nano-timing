@@ -74,6 +74,7 @@ cp "$project"/{manifest.json,impl/pnr/pcie_dma_demo.fs} "$release/"
 cp board/tang-mega/README.md "$release/"
 cp board/tang-mega/calibrate/_dock.py "$release/dock.py"
 cp board/tang-mega/calibrate/bar.c "$release/"
+cp board/tang-mega/test/{measure.py,phc.c,bins.py,pairs.py,offline.py,restore.sh,source.py} "$release/"
 calibrate/build.sh
 cp build/calibrate/mctc-skew "$release/"
 cd "$release"

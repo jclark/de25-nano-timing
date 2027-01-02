@@ -1,0 +1,38 @@
+import unittest
+
+from measure import Q, SECOND, summarize
+
+
+class Measurements(unittest.TestCase):
+    def setUp(self):
+        base = 1730000000 * SECOND
+        self.rates = {0: 1, 8: 1, 9: 1000}
+        self.data = {ch: [base + ch*Q//4 + (n*(SECOND+20000*Q+ch*Q)+rate//2)//rate
+                          for n in range(8*rate)]
+                     for ch, rate in self.rates.items()}
+
+    def test_rates(self):
+        result = summarize(self.data, self.rates, 8)
+        self.assertEqual(result[0]["period_ns"], 1000020000)
+        self.assertAlmostEqual(result[8]["phase_ns"][0], 2/1.00002)
+        self.assertAlmostEqual(result[9]["drift_ns_s"], 9/1.00002)
+        result = summarize(self.data, {8: 1, 9: 1000}, 8)
+        self.assertAlmostEqual(result[9]["drift_ns_s"], 1/1.000020008)
+
+    def test_host_window(self):
+        data = {9: self.data[9][:-2]}
+        self.assertEqual(summarize(data, {9: 1000}, 8)[9]["count"], 7998)
+        with self.assertRaisesRegex(ValueError, "too few"):
+            summarize(data, {9: 1000}, 9)
+
+    def test_slip(self):
+        for offset in (100, -100, 1000000):
+            data = dict(self.data)
+            data[9] = [t + (i >= 1234)*offset*Q for i, t in enumerate(data[9])]
+            with self.assertRaisesRegex(ValueError, "outlier"):
+                summarize(data, self.rates, 8)
+
+    def test_absent(self):
+        self.data[8] = []
+        with self.assertRaisesRegex(ValueError, "too few"):
+            summarize(self.data, self.rates, 8)
