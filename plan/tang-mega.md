@@ -5,6 +5,12 @@ clock that starts at boot. Start with the functions demonstrated by the
 `serial` prototype. Use the DE25-Nano to compare behaviour and document
 differences. Choose the input count to suit the Dock and its wiring.
 
+The eight-input system is the first milestone. Continue through the
+[hardware options](#hardware-options), [guided skew calibration](#guided-skew-calibration)
+and finally [precision](#precision). If a dependency holds up one task,
+advance the others and return to it when the dependency clears. Apply
+the [merge criteria](#merge-criteria) to the final integrated system.
+
 ## Production integration
 
 1. **Linux PCI attachment.** Connect the [PCIe endpoint](../board/tang-mega/README.md)
@@ -48,14 +54,14 @@ refactoring branches from the same current `main`. Each must build, pass
 its own tests and be useful if the other takes longer. Merge them in either
 order. Production hardware and PCIe work can start on the driver branch's
 tip while calibration is being refactored. Review the production diff
-against the driver refactor until it lands. Integrate both refactors before the later
-Dock calibration work.
+against the driver refactor until it lands. Integrate both refactors
+before adding the Dock to the calibration program.
 
 | Branch and PR | Scope | Evidence for review |
 |---|---|---|
 | `mctc-driver-refactor` | Separate the common clock and platform attachment, including module packaging and verification | Existing platform behaviour, capture and user interfaces preserved |
 | `mctc-calibration-refactor` | Separate board descriptions, drawings, measurement sources and event readers in `calibrate/` | Existing workflow and files preserved, a second simulated layout exercises the abstractions |
-| `tang-mega-138k` | PCIe support, Gowin hardware, installation and board documentation | One reproducible eight-input image and the system checks above |
+| `tang-mega-138k` | PCIe support, Gowin hardware, Dock calibration, installation and board documentation | One reproducible image, system checks, both event readers and measured performance |
 
 Keep new hardware behaviour, PCI attachment and kernel backports out of
 the two refactors. Prototype experiments can proceed independently. Port
@@ -168,8 +174,9 @@ tests. Review the combined verification coverage again at the final tip.
 
 ## Hardware options
 
-Assess these separately once the eight-input system works. None is a
-prerequisite for the first production image.
+Investigate each option after bringing up the eight-input system.
+Implement and qualify the improvements that the hardware and wiring
+support. Document the evidence and trade-offs for each decision.
 
 - **External references.** Start with the 50 MHz input on J13 pin 38.
   The prototype reached a fit. Verify it with a real signal before adding
@@ -195,8 +202,8 @@ prerequisite for the first production image.
 
 ## Guided skew calibration
 
-Defer the Dock workflow until the production system works and the
-calibration refactor has landed. First qualify a dedicated output and
+Start the hardware work independently of the calibration program
+refactor. First qualify a dedicated output and
 an internal copy of the same edge on the last channel. Use MCTC 0.3
 with the skew source advertised. Compare asynchronous sources, check
 phase coverage, bias and drift across restarts and keep PEROUT available.

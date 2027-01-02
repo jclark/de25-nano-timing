@@ -27,9 +27,10 @@ The remaining checks on the board are in [TODO.md](TODO.md).
   A [short delay line](plan/delay-line.md) is a fallback.
 - [Repository restructuring](plan/restructure.md). Separate the shared code
   from the DE25-Nano design, make room for other boards and rename the repository.
-- [Tang Mega 138K NEO Dock](plan/tang-mega.md). Qualify an eight-input PCIe
-  clock on the onboard oscillator. Assess reference and input options
-  separately, defer guided skew calibration and optimise precision last.
+- [Tang Mega 138K NEO Dock](plan/tang-mega.md). Start with an eight-input
+  PCIe clock on the onboard oscillator. Continue with external references,
+  bin calibration, input capacity and guided skew calibration. Optimise
+  precision last.
 - [Port to the MicroPhase PE300](plan/pe300.md). Move the gateware to an
   Artix-7 PCIe card, with cross-timestamps through PCIe PTM.
 
