@@ -369,3 +369,21 @@ the PLL. The timing report omits paths inside IDES14. Digital tests
 and routed connectivity cannot establish physical bin widths, absolute
 input delays, jitter or PEROUT accuracy. These require an independent
 signal and measurement after startup and relock.
+
+For all 28 input pairs use an independent 3.3 V square wave split
+eight ways with the calibration jumper removed. Use an idle onboard
+build with the same configuration and helper as offline calibration.
+Copy [test/pairs.py](test/pairs.py) into the unpacked release. Capture
+twice with the same wiring and active corrections.
+
+```sh
+sudo python3 pairs.py capture "$BDF" train.json --hz 997
+sudo python3 pairs.py capture "$BDF" validate.json --hz 997
+sudo python3 pairs.py compare train.json validate.json
+```
+
+Set the actual source frequency with `--hz`. The reader rejects lost,
+duplicate and incomplete groups. Applied errors use the saved software
+skew. Residuals use the mean pair delay for that polarity from training.
+Repeat with interchanged cables and after relock. For a reader check
+on channel 8 alone, use `capture` with `--internal` and no jumper.

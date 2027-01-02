@@ -55,6 +55,17 @@ class TestDock(unittest.TestCase):
         self.reader.close()
         self.assertEqual(self.bar.ops, [(0x18, 0), (0x3c, 0), 0x84, (0xbc, 0), 0xbc])
 
+    def test_edges(self):
+        self.reader.listen([0, 7], both=True)
+        self.assertEqual(self.bar.data[0x3c], 129)
+        self.bar.data[0x28] = 0xc0078000
+        self.assertEqual(self.reader.read_edges(0), [(7, True, TICK//2)])
+        self.reader.listen([7])
+        self.assertEqual(self.bar.data[0x3c], 0)
+        self.bar.data[0x28] = 0xc0078000
+        with self.assertRaisesRegex(CalError, "falling"):
+            self.reader.read(0)
+
     def test_wrong_id(self):
         with self.assertRaises(CalError):
             self.reader.identity()

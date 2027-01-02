@@ -101,7 +101,7 @@ class Device:
         self.losses()
         time.sleep(0.00001)
 
-    def listen(self, channels):
+    def listen(self, channels, *, both=False):
         self.release()
         self.losses()
         # No CLEAR here. A relock must remain visible across capture intervals.
@@ -116,10 +116,18 @@ class Device:
         self.healthy()
         check(all(ch in range(9) for ch in channels), "invalid channel")
         self.enabled = sum(1 << ch for ch in set(channels))
+        if both:
+            self.wr(0x3c, self.enabled)
+            check(self.rd(0x3c) == self.enabled, "falling enable failed")
         self.wr(0x18, self.enabled)
         check(self.rd(0x18) == self.enabled, "channel enable failed")
 
     def read(self, timeout):
+        events = self.read_edges(timeout)
+        check(not any(fall for _, fall, _ in events), "unexpected falling event")
+        return [(ch, stamp) for ch, _, stamp in events]
+
+    def read_edges(self, timeout):
         end = time.monotonic() + timeout
         events = []
         while len(events) < 64:
@@ -130,7 +138,7 @@ class Device:
                     break
                 time.sleep(0.0001)
                 continue
-            check(evt & 0xff000000 == 0x80000000, "invalid or falling event")
+            check(evt & 0xbf000000 == 0x80000000, "invalid event")
             tick = self.rd(0x2c) | self.rd(0x30) << 32
             self.healthy()
             ch = (evt >> 16) & 255
@@ -138,7 +146,8 @@ class Device:
             if self.origin is None:
                 self.origin = tick
             elapsed = ((tick - self.origin + (1 << 63)) % (1 << 64)) - (1 << 63)
-            events.append((ch, elapsed * TICK + ((evt & 65535) * TICK >> 16)))
+            events.append((ch, bool(evt & 0x40000000),
+                           elapsed * TICK + ((evt & 65535) * TICK >> 16)))
         self.losses()
         return events
 
