@@ -47,9 +47,11 @@ class Board:
     views: dict
     jumper: tuple                   # what the user needs and what to avoid, **bold** allowed
     matches: Callable               # whether a device, a directory in sysfs, is on this board
-    build_info: str                 # the running image's build-info.json
+    build_info: str | Callable      # build-info.json or a device-specific reader
     tick_ps: int                    # for the simulation
     bins: int                       # for the simulation
+
+    offline: Callable | None = None
 
     def source(self, name):
         for s in self.sources:

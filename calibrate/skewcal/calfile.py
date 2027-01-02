@@ -1,5 +1,6 @@
 """The calibration file: writing it, reading it and applying it."""
 
+from decimal import Decimal, ROUND_HALF_UP
 import errno
 import os
 import socket
@@ -26,6 +27,8 @@ def render(results, device, now):
               "core-version " + device.build["version"],
               "fpga-sha256 " + device.build["fpga_sha256"],
               "reference channel%d" % results["reference"]]
+    if "path_id" in device.build:
+        lines.append("path-id " + device.build["path_id"])
     for row in results["channels"]:
         if "skew" in row:
             lines.append("channel%d %.4f  # %s" % (
@@ -55,14 +58,28 @@ def parse(text):
     return head, skew
 
 
+def skew_q32(text):
+    return int((Decimal(text) * (1 << 32)).to_integral_value(rounding=ROUND_HALF_UP))
+
+
 def load(args):
     with open(args.file) as f:
         head, skew = parse(f.read())
     if "dry-run" in head:
         raise CalError("this file is from a dry run and its numbers are invented")
     sysfs = ptp.sysfs(os.stat(ptp.MCTC_DEV))
-    if not args.force and (head.get("fpga-sha256") !=
-                           ptp.read_build(boards.identify(sysfs))["fpga_sha256"]):
+    board = boards.identify(sysfs)
+    verify = callable(board.build_info)
+    if verify:
+        build = ptp.read_build(board, sysfs)
+        if (head.get("path-id") != build["path_id"] or
+                head.get("fpga-sha256") != build["fpga_sha256"] or
+                head.get("source") not in {s.name for s in board.sources} or
+                not skew.keys() <= set(board.inputs)):
+            raise CalError("wrong card, image, bin tables or signal path")
+    elif "path-id" in head:
+        raise CalError("the file is for another board")
+    elif not args.force and head.get("fpga-sha256") != ptp.read_build(board)["fpga_sha256"]:
         raise CalError("the file is for another FPGA image (core %s). Calibrate again, or "
                        "use --force." % head.get("core-version", "unknown"))
     failed = False
@@ -70,6 +87,11 @@ def load(args):
         try:
             with open("%s/channel%d/skew" % (sysfs, ch), "w") as f:
                 f.write(value + "\n")
+            if verify:
+                with open("%s/channel%d/skew" % (sysfs, ch)) as f:
+                    actual = f.read().strip()
+                if skew_q32(actual) != skew_q32(value):
+                    raise CalError("channel%d: skew readback mismatch" % ch)
             print("channel%d %s" % (ch, value))
         except OSError as e:
             failed = True

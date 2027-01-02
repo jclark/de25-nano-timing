@@ -65,7 +65,7 @@ class Device:
         self.enabled = []
         self.output_on = self.ring_on = False
         self.libc = ctypes.CDLL(None, use_errno=True)
-        self.build = read_build(self.board)
+        self.build = read_build(self.board, self.sysfs)
         self.tick_ns = 1e9 / self.build["counter_hz"]
 
     def choose_source(self, name):
@@ -201,7 +201,9 @@ class Device:
                 self.output(0)
 
 
-def read_build(board):
+def read_build(board, device=None):
+    if callable(board.build_info):
+        return board.build_info(device)
     try:
         with open(board.build_info) as f:
             build = json.load(f)["build"]

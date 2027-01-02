@@ -298,6 +298,7 @@ class Session:
     def measure(self, retry=0):
         self.phase, self.retry = "measure", retry
         self.listen()
+        self.measure_rate = self.device.rate()
         self.ref, self.ext, self.count, self.checked = [], [], 0, 0
         self.last_edge = time.monotonic()
 
@@ -329,8 +330,10 @@ class Session:
             return self.go(self.cur)
         if len(pairs) < self.pairs:
             return
+        rate = self.device.rate()
+        if rate != self.measure_rate:
+            raise CalError("PHC rate changed. Stop clock adjustments and repeat calibration.")
         if not self.periods:
-            rate = self.device.rate()
             # Only pairs used for the mean count towards phase coverage.
             cover = max(unevenness(times, self.device.bins(c), rate, self.device.tick_ns)
                         for c, times in zip((self.internal, ch), zip(*pairs))) / MAX_UNEVEN
@@ -346,7 +349,7 @@ class Session:
                 self.device.output(self.period)
                 return self.measure(self.retry + 1)
         diffs = [b - a for a, b in pairs]
-        r = summarize(diffs, cover)
+        r = summarize(diffs, cover, rate)
         r["skew_in_use"] = self.device.skew_ps(ch)
         r["warnings"] = problems(r, max_shift(self.device.tick_ns, len(self.device.bins(ch))))
         if r["warnings"]:

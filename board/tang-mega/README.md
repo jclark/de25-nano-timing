@@ -203,6 +203,57 @@ known good release. Rebind the controller, check Gen2 ×1, confirm
 the BDF and repeat the module and correction steps. A power cycle
 can bring back an unsafe flash image. Keep the headers clear.
 
+## Guided calibration
+
+Use `./mctc-skew --dry-run tang-mega-138k` with no hardware.
+For physical use verify the running and boot images first. A fitted
+J14 header is required. Leave J9 and J8 empty. The program guides
+a female-to-female jumper from J14 pin 14 to J14 pins 1–8. Pin 11
+is **5 V**. Never short the output to a supply or ground. The
+corrections include the path from J14. Check delays independently
+if moving signals to J9.
+
+Install the matching manifest and a unique label for this physical
+card. Replace `dock1` when exchanging cards. Use the same label
+across sessions on the same card.
+
+```sh
+python3 -c 'import json; print(json.dumps(dict(unit="dock1", manifest=json.load(open("manifest.json")))))' >dock.json
+sudo install -Dm600 dock.json /etc/mctc/dock.json
+```
+
+Prefer `sudo ./mctc-skew --bind 127.0.0.1` with fractional PTP.
+On a stock kernel, install Python 3, psmisc and a C compiler. Stop
+all PHC clients. Use the explicit offline mode only on an idle card
+with no other BAR users. Do not reconfigure or remove it during use.
+
+```sh
+cc -O2 -Wall -Wextra -shared -fPIC -o mctc-bar.so bar.c
+sudo install -Dm755 mctc-bar.so /usr/local/lib/mctc-bar.so
+sudo ./mctc-skew --offline-pci --bind 127.0.0.1
+```
+
+Open the address printed by the program. Use `--source pcie-fixed`
+for comparison with the default variable divider. The offline reader
+checks the build and active tables, masks MSI and reads nominal Q16
+tick fractions before software skew. PTP provides corrected time
+with signed fractional nanoseconds. Both use integer Q32 nanoseconds
+for pairing. Stop the program with Ctrl-C after saving. Closing the
+browser leaves the card offline. Wait for verified rebind and restore,
+then run `sudo ./mctc-skew load FILE`. The Dock checks the card label,
+slot, signal path, build and bin tables even with `--force`. Save the
+complete set with `dock.py` and reset the PHC time before restarting
+clients.
+
+If the UI exits unexpectedly, its parent disables both edges, waits
+for idle, turns off the source and restores the driver. If that fails
+or the parent also dies, keep clients stopped. Preserve
+`/run/mctc-dock-recovery.json` before reboot. With all readers gone,
+clear a leftover `mctc-offline` driver override by writing a newline to
+`driver_override`. Restore the same verified image and driver using
+the recovery procedure. Use the recovery file as the input to
+`dock.py restore` and move it aside after successful readback.
+
 ## Verification
 
 Run from the repository root. The first command uses Lean, Yosys with

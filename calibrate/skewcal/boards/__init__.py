@@ -18,7 +18,7 @@ __path__ += sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file
 def load():
     """{name: Board} for every board."""
     found = [importlib.import_module("%s.%s" % (__name__, m.name)).BOARD
-             for m in pkgutil.iter_modules(__path__) if not m.name.startswith("test_")]
+             for m in pkgutil.iter_modules(__path__) if not m.name.startswith(("test_", "_"))]
     if not found:
         raise CalError("There are no board descriptions. Run the mctc-skew that "
                        "calibrate/build.sh makes.")

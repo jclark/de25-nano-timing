@@ -71,7 +71,11 @@ release=$out/mctc-138c
 mkdir "$release"
 dpkg-deb --root-owner-group -b "$root" "$release/${pkg}_${version}_all.deb"
 cp "$project"/{manifest.json,impl/pnr/pcie_dma_demo.fs} "$release/"
-cp board/tang-mega/{README.md,dock.py} "$release/"
+cp board/tang-mega/README.md "$release/"
+cp board/tang-mega/calibrate/_dock.py "$release/dock.py"
+cp board/tang-mega/calibrate/bar.c "$release/"
+calibrate/build.sh
+cp build/calibrate/mctc-skew "$release/"
 cd "$release"
 "$LITEX_PYTHON" - <<'PY'
 import hashlib, importlib.metadata, json, pathlib

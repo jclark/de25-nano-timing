@@ -4,7 +4,11 @@
 It runs on the board and shows a web page that guides you in connecting a jumper to one pin after another.
 The result is a file of corrections that you can load into the driver.
 
-It needs Python 3 and nothing outside Python's standard library.
+For the Tang Mega 138K use the [Dock guide](../board/tang-mega/README.md#guided-calibration).
+It uses J14 pin 14 and channel 8. A stock kernel can use the offline PCI reader.
+The wiring and installation instructions below are for the DE25-Nano.
+
+The fractional PTP reader needs Python 3 and nothing outside its standard library.
 The de25-nano-debian image does not include Python: install it with `sudo apt install python3`.
 The kernel must have the [fractional PTP patch](../doc/install.md#reading-timestamps).
 
@@ -70,13 +74,13 @@ It applies to one board and one FPGA image, and `load` refuses a file made with 
 
 ## Method
 
-The jumper carries the signal to one input at a time, and channel 20 timestamps the same edges inside the FPGA.
-The mean difference between the two is the delay of that path. Subtracting the reference input's mean leaves the skew, since the output, the jumper and channel 20 are common to all.
+The jumper carries the signal to one input at a time, and an internal channel timestamps the same edges inside the FPGA.
+The mean difference between the two is the delay of that path. Subtracting the reference input's mean leaves the skew, since the output, the jumper and the internal channel are common to all.
 Only rising edges are timed. The delay of a falling edge depends much more on the cable, and the [bin calibration](../doc/how-it-works.md#bin-calibration) counts rising edges.
 The reference is measured again at the end. The skew is taken from the mean of its two measurements, and their difference shows how repeatable the numbers are.
 
-Rounding to the sampler's bins averages out only if the edges fall evenly over the whole 2.5 ns tick.
-The program measures the ring pulse rate on channel 20 and checks the distribution of paired edges against both channels' calibrated bin widths.
+Rounding to the sampler's bins averages out only if the edges fall evenly over the whole tick (2.5 ns on the DE25-Nano, 10 ns on the Dock).
+The program measures the pulse rate on the internal channel and checks the distribution of paired edges against both channels' calibrated bin widths.
 It collects more edges if coverage is poor. For Ethernet it chooses a period and checks the phase step as well.
 Even bin counts cannot rule out a bias within bins. The [accuracy checks](../plan/skew-calibration.md#accuracy-checks) compare the sources on the same FPGA image.
 It also checks for missing edges and for a delay that varies or shifts, which usually means a loose contact.
@@ -99,12 +103,12 @@ It can also run on another machine and use the JSON interface described at the t
 
 ## Boards
 
-Everything specific to a board is in one module in that board's directory, such as [`de25_nano.py`](../board/de25-nano/calibrate/de25_nano.py).
+Each board has a description in that board's directory, such as [`de25_nano.py`](../board/de25-nano/calibrate/de25_nano.py).
 It defines `BOARD`, with the inputs, pins, signal sources, drawing and instructions.
 `skewcal.boards` looks for these modules in `board/*/calibrate/` and beside itself, where `build.sh` puts them. `mctc-skew` is a zip archive of `skew.py`, `skewcal` and every board's module, which Python runs without unpacking.
 
 On real hardware the program follows `/dev/ptp_mctc` to its device and asks each board whether the device is its own.
-It takes the counter's rate from the image's `build-info.json`. A dry run simulates the DE25-Nano unless you name another board after `--dry-run`.
+It takes the counter rate from the image metadata. A dry run simulates the DE25-Nano unless you name another board after `--dry-run`.
 
 ## Tests
 
@@ -114,5 +118,7 @@ It takes the counter's rate from the image's `build-info.json`. A dry run simula
 | `python3 ../board/de25-nano/calibrate/test_de25_nano.py` | The DE25-Nano's description against [wiring.md](../board/de25-nano/doc/wiring.md), its sources and saved files |
 | `node test_browser.mjs` | The whole procedure in Chrome. Needs Node 22 or later. |
 | `node test_browser.mjs python3 testing/skew_testboard.py --dry-run testboard` | The same with an invented board |
+
+For the Dock run `python3 ../board/tang-mega/calibrate/test_dock.py` and `node test_browser.mjs python3 skew.py --dry-run tang-mega-138k`.
 
 The invented board has different connectors, channel numbers, tick and bins, to show that the shared code does not depend on the DE25-Nano.

@@ -92,8 +92,10 @@ def coverage(times, centers, rate, tick_ns):
                gap(times, rate, tick_ns) / MAX_GAP)
 
 
-def summarize(diffs, cover):
-    ps = [d * 1000 / Q32 for d in diffs]
+def summarize(diffs, cover, rate=1.0):
+    # The driver scales both elapsed time and its skew correction. Convert
+    # differences back to nominal ps before adding the saved correction.
+    ps = [d * 1000 / Q32 / rate for d in diffs]
     mid = statistics.median(ps)
     kept = [p for p in ps if abs(p - mid) < 5000]
     half = len(kept) // 2

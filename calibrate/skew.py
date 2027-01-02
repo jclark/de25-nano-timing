@@ -38,8 +38,17 @@ def interrupt(*_):
 
 
 def calibrate(args):
+    if args.offline_pci:
+        board = boards.identify(ptp.sysfs(os.stat(ptp.MCTC_DEV)))
+        if not board.offline or args.dry_run or args.reclaim:
+            raise CalError("offline PCI requires a supported idle PCI clock")
+        return board.offline(board, args, serve)
     device = (sim.Device(boards.load()[args.dry_run], args.source) if args.dry_run
               else ptp.Device(args.reclaim, args.source))
+    serve(args, device)
+
+
+def serve(args, device):
     drop_root()
     session = Session(device, args.pairs, os.path.abspath(args.output))
     signal.signal(signal.SIGTERM, interrupt)
@@ -80,6 +89,8 @@ def main():
     p.add_argument("--output", default=".", metavar="DIR", help="where to save the results")
     p.add_argument("--pairs", type=int, default=2000,
                    help="edges to average for each input (default 2000)")
+    p.add_argument("--offline-pci", action="store_true",
+                   help="detach an idle PCI clock for raw capture and rebind on exit")
     p.add_argument("--reclaim", action="store_true",
                    help="use channels that are already enabled, for example after a crash")
     args = p.parse_args()
