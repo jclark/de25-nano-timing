@@ -243,6 +243,8 @@ void of_property_read_u32(struct device_node *, const char *, u32 *);
 struct mctc_irq_control;
 static void set_enabled(struct mctc_irq_control *, bool);
 #endif
+#define KERNEL_VERSION(x,y,z) (((x) << 16) | ((y) << 8) | (z))
+#define LINUX_VERSION_CODE KERNEL_VERSION(7,4,0)
 #include "mctc_main.c"
 #define THIS_MODULE (&platform_module)
 #include "mctc_platform.c"

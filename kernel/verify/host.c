@@ -14,7 +14,7 @@ static struct clk clocks[2];
 static struct reset_control reset;
 static struct resource mapping;
 static struct mctc *driver;
-static u32 reg[64], mac[160], bins, divs[32], hist[128];
+static u32 reg[67], mac[160], bins, divs[32], hist[128];
 #define REG(off) reg[(off)/4]
 static unsigned char halves[128];
 static s64 active[32][128], staged[128];
@@ -32,6 +32,9 @@ static struct ptp_clock_event last;
 static struct cleanup { void (*fn)(void *); void *ptr; } cleanup[128];
 
 static int edge(unsigned ch, unsigned flags, int on);
+static struct device *parent;
+static const unsigned *pci_trace;
+static bool card_alloc, vector, master, enabled;
 
 static bool fail(void)
 {
@@ -74,7 +77,10 @@ void *devm_kcalloc(struct device *d, size_t n, size_t size, int f)
 	if (fail()) return NULL;
 	void *p = calloc(n, size);
 	assert(p);
-	if (!driver) {
+	if (card_alloc) {
+		card_alloc = false;
+		push(free, p);
+	} else if (!driver) {
 		assert(n == 1 && size == sizeof(*driver));
 		driver = p;
 		push(free_driver, p);
@@ -143,7 +149,7 @@ struct ptp_clock *ptp_clock_register(struct ptp_clock_info *i, struct device *d)
 	if (fail()) return ERR_PTR(-ENOMEM);
 	assert(!phc.live && !driver->ready && !REG(MCTC_CTRL));
 	assert(i->owner == owner && !strcmp(i->name, "jclark MCTC"));
-	assert(d == &pdev.dev && d->data == driver);
+	assert(d == parent && d->data == driver);
 	assert(i->n_ext_ts == driver->nch && i->max_adj == 1000000);
 	phc.live = 1;
 	/* The PTP callbacks can run as soon as the clock is published. */
@@ -299,6 +305,11 @@ static void apply(unsigned off, u32 v)
 	u32 cal = REG(0x98), mask = cal & 512 ? ~(1U << (cal & 31)) : ~0U;
 	unsigned k = REG(0x8c);
 	switch (off) {
+	case 0x108:
+		assert(v <= 1 && (!driver || locked));
+		if (v) assert(driver && driver->ready && !driver->bad && vector && master);
+		masked = !v;
+		break;
 	case 0x10: assert(!v || irq); break;
 	case 0x14:
 		assert(!phc.live && !REG(0x18) && !REG(0x3c) && !REG(0x10) && v == 1);
@@ -414,6 +425,9 @@ void writel(u32 v, void *p)
 	}
 	unsigned off = (char *)p - (char *)reg;
 	assert(!(off % 4) && off && off < mapping.size && off < sizeof(reg));
+	if (pci_trace) {
+		assert(off == 0x108 && *pci_trace++ == 4096 + v);
+	}
 	posted = off;
 	pending_value = v;
 }
@@ -459,8 +473,15 @@ u32 readl(void *p)
 	}
 	unsigned off = (char *)p - (char *)reg;
 	assert(!(off % 4) && off < mapping.size && off < sizeof(reg));
+	if (pci_trace) {
+		assert(*pci_trace++ == off);
+		if (off == 0x108) {
+			assert(posted == off && *pci_trace == 8192);
+			pci_trace = NULL;
+		}
+	}
 	if (posted) {
-		assert(off == 12 || ((posted == 0xbc || posted == 0x98 || posted == 0x6c) && posted == off));
+		assert(posted == 0x108 ? off == posted : off == 12 || ((posted == 0xbc || posted == 0x98 || posted == 0x6c) && posted == off));
 		apply(posted, pending_value);
 		posted = 0;
 	}
@@ -563,6 +584,7 @@ static void init(unsigned nch, unsigned depth, unsigned b, unsigned caps)
 	stuck = refuse_now = idle_delay = 0;
 	burst = interleave = stale = nohub = mac_enabled = wrong_div = reject_arm = nominal = 0;
 	owner = &platform_module;
+	parent = &pdev.dev;
 	clock = -1;
 	ref_rate = 1;
 	mapping.size = 256;
@@ -1222,8 +1244,11 @@ static void source(void)
 	}
 }
 
+#include "pci_host.h"
+
 int main(void)
 {
+	pci_cases();
 	source();
 	providers();
 	lifetime();

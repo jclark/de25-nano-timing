@@ -13,9 +13,11 @@ PERIOD = 5 * S // 2
 rng = random.Random(42)
 
 
-def build(directory, frac):
-    obj = Path(directory) / ("frac.so" if frac else "stock.so")
+def build(directory, frac, legacy):
+    obj = Path(directory) / (str(legacy) + ("frac.so" if frac else "stock.so"))
     flags = ["-DPTP_TIMESTAMP_FRAC=32"] if frac else []
+    if legacy:
+        flags.append("-DMCTC_LONG_DIV")
     subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
                     *flags, Path(__file__).with_suffix(".c"), "-o", obj], check=True)
     lib = CDLL(str(obj))
@@ -32,7 +34,8 @@ def check_time(a, ns, f, rate, tick, phase, base, wanted, skew=0):
     time = ns*S + f + (tick-a)*rate + phase*rate//65536 + (-skew)*rate//base
     rounded = (time + S//2)//S
     target = a + ((wanted-ns)*S - f + rate//2)//rate
-    for patched, lib in enumerate(libs):
+    for index, lib in enumerate(libs):
+        patched = index % 2
         out, residual = c_uint64(), c_int32()
         ok = lib.stamp(a, ns, f, rate, tick, phase, skew, base, out, residual)
         assert ok == (time >= 0 and rounded <= MAX_NS)
@@ -71,7 +74,7 @@ def table(counts, period=PERIOD):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    libs = [build(tmp, False), build(tmp, True)]
+    libs = [build(tmp, frac, old) for old in (False, True) for frac in (False, True)]
     four = table([1024, 1024, 512, 1536])
     eight = table([512]*8)
     for center in table([512]*12):

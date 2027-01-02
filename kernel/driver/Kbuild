@@ -1,4 +1,10 @@
-obj-m := ptp_jclark_mctc_core.o ptp_jclark_mctc.o
+obj-m := ptp_jclark_mctc_core.o
 ptp_jclark_mctc_core-y := mctc_main.o
+ifeq ($(MCTC_PCI),y)
+obj-m += ptp_jclark_mctc_pci.o
+ptp_jclark_mctc_pci-y := mctc_pci.o
+else
+obj-m += ptp_jclark_mctc.o
 ptp_jclark_mctc-y := mctc_platform.o
 ptp_jclark_mctc-$(CONFIG_ARM_ARCH_TIMER) += mctc_smtg.o
+endif

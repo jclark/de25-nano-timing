@@ -6,6 +6,8 @@ import TsSpec.CalPort
 import TsSpec.DeliveryExample
 import TsSpec.SerialDelivery
 import TsSpec.MsiService
+import TsSpec.Pci
+import TsSpec.LongDivision
 import TsSpec.Tables
 import TsSpec.Startup
 import Lean
@@ -30,6 +32,8 @@ run_cmd do
     ``Record.observed, ``Record.convert, ``Delivery.Reported.public_event,
     ``TsSpec.Micro.Serdes.exact_hit, ``TsSpec.Micro.Serdes.bounded, ``TsSpec.Micro.Serdes.multiple,
     ``TsSpec.Micro.Serdes.gap, ``TsSpec.Micro.Serdes.pair, ``Delivery.serial_delivery,
+    ``TsSpec.LongDivision.digit, ``TsSpec.LongDivision.exact,
+    ``Pci.authorized, ``Pci.flushed, ``Pci.stopped,
     ``MsiService.masked, ``MsiService.result, ``MsiService.pending,
     ``Delivery.capture_to_notification, ``Delivery.board_delivery, ``Examples.Delivery.edge,
     ``Startup.restored, ``Startup.busy_refuses, ``Startup.Attempt.continues, ``Startup.Attempts.sound,

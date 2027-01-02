@@ -57,6 +57,23 @@ leaving the interrupt lock. The register clock must continue to run if the
 sampler stops. The prototype PCI ID is shared with unrelated images
 and cannot identify this function for automatic binding.
 
+## Linux attachment
+
+Use `make -C kernel/driver MCTC_PCI=y` with matching kernel headers.
+This builds `ptp_jclark_mctc_core` and `ptp_jclark_mctc_pci` under
+`build/kernel/obj`. The default build still selects the platform driver.
+The PCI module requires the full domain, bus, slot and function in
+`pci_bdf`. There is no automatic module alias. The shared ID 22c2:1100
+also identifies unrelated images. Confirm the loaded bitstream and
+wiring before loading the driver. The two register signatures alone
+cannot distinguish fixtures that drive the inputs.
+
+The attachment requires an assigned, non-prefetchable 1 MiB memory
+BAR0, bus mastering off, MCT1 version 0.2 or 0.3 and MSI1 revision 1.
+It uses one MSI vector and flushes masking and rearming with a read
+at 0x108. The core supplies bracketed system offsets. The PCI attachment
+has no hardware cross-timestamp provider.
+
 ## Verification
 
 Run from the repository root. The first command uses Lean, Yosys with

@@ -105,6 +105,16 @@ A second host attachment varies capture independently of interrupt
 control, passes its own owner and reference options, and tests early
 delivery, a partial drain, a fault and teardown with a pending handler.
 
+[PCI host checks](pci_host.h) replay the 2,048 combinations emitted by
+the Lean PCI probe model. Rejection must produce exactly the expected
+prefix of reads and no writes. A successful probe must mask and flush
+before enabling MSI. The host posts each control write until readback,
+injects failures at managed acquisitions and checks vector and BAR
+lifetime during early service, a 129-event burst, faults and removal.
+PCI enumeration, ordering across the bridge and physical image identity
+remain external assumptions. The arithmetic tests compare the Linux 6.18
+long division and current helpers against the same integer results.
+
 The decision tables are generated from Lean. The predicates, interpretation of each
 action and mapping between C and bus state are handwritten. Other CBMC
 jobs use handwritten contracts. The proofs do not establish equivalence

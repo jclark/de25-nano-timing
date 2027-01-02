@@ -61,18 +61,29 @@ def binding():
 
 def prepare():
     files = set(driver.glob('*.[ch]')) - set(driver.glob('*.mod.c'))
-    expected = {'mctc_main.c', 'mctc_platform.c', 'mctc_smtg.c',
+    expected = {'mctc_main.c', 'mctc_compat.h', 'mctc_pci.c', 'mctc_platform.c', 'mctc_smtg.c',
                 'mctc_smtg.h', 'mctc_core.h', 'mctc_time.h', 'mctc_event.h'}
     require({p.name for p in files} == expected, 'Review driver source coverage')
     require((driver / 'Kbuild').read_text().split() == """
-        obj-m := ptp_jclark_mctc_core.o ptp_jclark_mctc.o
+        obj-m := ptp_jclark_mctc_core.o
         ptp_jclark_mctc_core-y := mctc_main.o
+        ifeq ($(MCTC_PCI),y)
+        obj-m += ptp_jclark_mctc_pci.o
+        ptp_jclark_mctc_pci-y := mctc_pci.o
+        else
+        obj-m += ptp_jclark_mctc.o
         ptp_jclark_mctc-y := mctc_platform.o
-        ptp_jclark_mctc-$(CONFIG_ARM_ARCH_TIMER) += mctc_smtg.o""".split(), 'Review Kbuild')
+        ptp_jclark_mctc-$(CONFIG_ARM_ARCH_TIMER) += mctc_smtg.o
+        endif""".split(), 'Review Kbuild')
     for path in files:
         source = path.read_text()
         guards = re.findall(r'^\s*#\s*(if.*|elif.*)', source, re.M)
         allowed = ['ifndef ' + path.name.upper().replace('.', '_')] if path.suffix == '.h' else []
+        if path.name == 'mctc_compat.h':
+            allowed.extend(['if LINUX_VERSION_CODE < KERNEL_VERSION(6, 19, 0)',
+                            'if LINUX_VERSION_CODE < KERNEL_VERSION(7, 2, 0)'])
+        if path.name == 'mctc_time.h':
+            allowed.append('ifdef MCTC_LONG_DIV')
         if path.name in ('mctc_main.c', 'mctc_time.h'):
             allowed.append('ifdef PTP_TIMESTAMP_FRAC')
         if path.name == 'mctc_smtg.h':

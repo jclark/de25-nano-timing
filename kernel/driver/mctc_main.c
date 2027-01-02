@@ -69,6 +69,7 @@
 
 #include "mctc_core.h"
 #include "mctc_event.h"
+#include "mctc_compat.h"
 #include "mctc_time.h"
 
 /* MCTC registers. Every access is one 32-bit read or write. */
@@ -816,7 +817,7 @@ static int mctc_pout_enable(struct mctc *mctc, struct ptp_perout_request *rq,
 		 * of two targets, each rounded to the grid.
 		 */
 		wcyc = mctc_ticks(width, 0, mctc->base_mult);
-		pcyc = mul_u64_u64_div_u64(period, MCTC_NS_Q32, mctc->base_mult);
+		pcyc = mctc_muladd(period, MCTC_NS_Q32, 0, mctc->base_mult);
 		if (wcyc < MCTC_PEROUT_MIN_CYC || pcyc < wcyc ||
 		    pcyc - wcyc < MCTC_PEROUT_MIN_CYC)
 			return -ERANGE;
@@ -1131,7 +1132,7 @@ static int mctc_cross(struct ptp_clock_info *info,
 retry:
 	scoped_guard(spinlock_irqsave, &mctc->lock)
 		generation = mctc->generation;
-	ktime_get_snapshot_id(cts->clock_id, &snap);
+	mctc_snapshot(cts, &snap);
 
 	ret = mctc->capture->read(mctc->capture, mctc, &pair);
 	if (ret)
@@ -1520,7 +1521,7 @@ static int mctc_parse_ns(const char **pos, s64 *value)
 		fraction = 10 * fraction + (*p++ - '0');
 		scale *= 10;
 	}
-	mag = (whole << 32) + mul_u64_add_u64_div_u64(fraction, MCTC_NS_Q32,
+	mag = (whole << 32) + mctc_muladd(fraction, MCTC_NS_Q32,
 						       scale / 2, scale);
 	if (mag > (1ULL << 63) - !negative)
 		return -ERANGE;
@@ -1532,7 +1533,7 @@ static int mctc_parse_ns(const char **pos, s64 *value)
 static int mctc_emit_ns(char *buf, int at, s64 value)
 {
 	u64 mag = value < 0 ? -(u64)value : value;
-	u64 frac = mul_u64_add_u64_div_u64((u32)mag, MCTC_SCALE,
+	u64 frac = mctc_muladd((u32)mag, MCTC_SCALE,
 					    MCTC_NS_Q32 / 2, MCTC_NS_Q32);
 	int len;
 
