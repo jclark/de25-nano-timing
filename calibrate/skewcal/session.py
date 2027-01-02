@@ -9,13 +9,10 @@ import threading
 import time
 import traceback
 
-from . import CalError, calfile, layout
-from .layout import INPUTS, INTERNAL
-from .measure import Q32, coverage, match, paired, problems, ring_period, summarize, unevenness, MAX_UNEVEN
+from . import CalError, calfile
+from .measure import (MAX_UNEVEN, Q32, coverage, match, max_shift, paired, problems,
+                      ring_period, summarize, unevenness)
 
-# Output periods to choose from. One can keep the edges at the same few places
-# within a counter tick, if the two clocks differ by an unlucky amount.
-PERIODS_NS = (2_000_000, 1_900_000, 2_130_000, 2_310_000, 1_970_000, 2_070_000)
 RECENT_S = 0.4                  # window for deciding which input the jumper is on
 BAD_S = 1.0                     # bad contact for this long is reported
 SETTLE_S = 2.0                  # steady signal needed before measuring
@@ -27,17 +24,20 @@ class Session:
 
     A front end calls state() as often as it likes to learn what to show and
     submit() to act. Both can be called from any thread. The thread that
-    runs run() owns the board.
+    runs run() owns the device, a ptp.Device or sim.Device.
     """
 
-    def __init__(self, board, pairs, outdir):
-        self.ring = board.source != "ethernet"
-        self.board, self.pairs, self.outdir = board, pairs, outdir
+    def __init__(self, device, pairs, outdir):
+        self.device, self.pairs, self.outdir = device, pairs, outdir
+        self.board, self.source = device.board, device.source
+        self.inputs, self.internal = device.board.inputs, device.board.internal
+        # The FPGA's ring runs freely. Other sources have periods to choose from.
+        self.periods = device.source.periods
         self.lock = threading.Lock()
         self.commands = queue.Queue()
         self.quit = False
         self.reset()
-        self.busy = board.in_use()
+        self.busy = device.in_use()
 
     def reset(self):
         self.phase = "setup"            # starting connect measure check done
@@ -54,7 +54,7 @@ class Session:
         self.file = None
         self.text = None
         self.recent = {}
-        self.period = PERIODS_NS[0]
+        self.period = self.periods[0] if self.periods else 2_000_000
         self.first = 0
 
     # -- commands
@@ -74,13 +74,13 @@ class Session:
         if self.phase != "setup":
             return "A calibration is already running."
         if (not isinstance(channels, list) or len(set(channels)) != len(channels) or
-                any(type(c) is not int or c not in INPUTS for c in channels)):
+                any(type(c) is not int or c not in self.inputs for c in channels)):
             return "Bad list of channels."
         if len(channels) < 2:
             return "Choose at least two inputs. Skew is a difference between inputs."
-        self.busy = self.board.in_use()
-        if INTERNAL in self.busy:
-            return "Another program is using channel 20, which this needs."
+        self.busy = self.device.in_use()
+        if self.internal in self.busy:
+            return "Another program is using channel %d, which this needs." % self.internal
         if set(channels) & set(self.busy):
             return "Another program is using some of these inputs."
         channels = sorted(channels)
@@ -93,9 +93,9 @@ class Session:
         self.phase = "starting"
 
     def cmd_stop(self, _):
-        self.board.close()
+        self.device.close()
         self.reset()
-        self.busy = self.board.in_use()
+        self.busy = self.device.in_use()
 
     def cmd_skip(self, _):
         if self.phase not in ("connect", "measure", "check"):
@@ -112,8 +112,8 @@ class Session:
         if self.phase not in ("connect", "check", "done"):
             return "Wait for the measurement to finish."
         if self.phase == "done":
-            self.busy = self.board.in_use()
-            if INTERNAL in self.busy or self.steps[i]["channel"] in self.busy:
+            self.busy = self.device.in_use()
+            if self.internal in self.busy or self.steps[i]["channel"] in self.busy:
                 return "A channel needed for this measurement is in use."
             self.first = i
             self.phase = "starting"
@@ -128,44 +128,47 @@ class Session:
         self.next_step()
 
     def cmd_plug(self, channel):
-        if not self.board.dry_run:
+        if not self.device.dry_run:
             return "Only for a dry run."
-        if channel is not None and channel not in INPUTS:
+        if channel is not None and channel not in self.inputs:
             return "No such input."
-        self.board.plug(channel)
+        self.device.plug(channel)
 
     # -- procedure
 
     def listen(self):
-        channels = [c for c in INPUTS if c not in self.busy]
-        self.board.listen([INTERNAL, *channels])
+        channels = [c for c in self.inputs if c not in self.busy]
+        self.device.listen([self.internal, *channels])
         self.last_ref = time.monotonic()
-        self.recent = {c: collections.deque() for c in (INTERNAL, *channels)}
+        self.recent = {c: collections.deque() for c in (self.internal, *channels)}
 
     def coverage(self, times):
-        return coverage(times, self.board.bins(INTERNAL), self.board.rate())
+        return coverage(times, self.device.bins(self.internal), self.device.rate(),
+                        self.device.tick_ns)
 
     def collect(self, seconds):
         times, end = [], time.monotonic() + seconds
         while time.monotonic() < end:
-            times += [t for ch, t in self.board.read(0.05) if ch == INTERNAL]
+            times += [t for ch, t in self.device.read(0.05) if ch == self.internal]
         return times
 
     def begin(self):
-        """Measure the ring rate or choose an Ethernet period."""
-        self.board.prepare()
-        if self.ring:
+        """Measure the ring rate or choose the output's period."""
+        self.device.prepare()
+        pin = self.board.source_name(self.source.name)
+        if not self.periods:
             self.listen()
             times = self.collect(0.5)
             try:
                 self.period = ring_period(times)
             except ValueError as e:
-                raise CalError("Channel 20 cannot see the ring output on JP2 pin 40. " + str(e))
+                raise CalError("Channel %d cannot see the ring output on %s. %s" %
+                               (self.internal, pin, e))
             self.go(self.first)
             return
         best, seen = None, False
-        for period in PERIODS_NS:
-            self.board.output(period)
+        for period in self.periods:
+            self.device.output(period)
             time.sleep(0.05)
             self.listen()
             times = self.collect(1.5)
@@ -176,13 +179,14 @@ class Session:
             if c < 0.5:
                 break
         if not seen:
-            raise CalError("Channel 20 does not see the output that should be on JP1 pin 6.")
+            raise CalError("Channel %d does not see the output that should be on %s." %
+                           (self.internal, pin))
         if best[0] > 5:
-            raise CalError("The Ethernet PHC and the MCTC counter seem to run from the same "
+            raise CalError("The %s and the MCTC counter seem to run from the same "
                            "clock, so every edge falls at the same place in the counter's "
-                           "tick. Give one of them a different reference.")
+                           "tick. Give one of them a different reference." % self.source.clock)
         self.period = best[1]
-        self.board.output(self.period)
+        self.device.output(self.period)
         self.listen()
         self.go(self.first)
 
@@ -197,19 +201,19 @@ class Session:
         for i, s in enumerate(self.steps):
             if s["result"] is None and not s["skipped"]:
                 return self.go(i)
-        self.board.close()
+        self.device.close()
         self.phase, self.cur = "done", None
         self.save()
 
     def locate(self):
         """Which inputs see the output's edges, judged over the last moments."""
-        ref = self.recent[INTERNAL]
+        ref = self.recent[self.internal]
         if len(ref) < 2:
             return "none", None
         full = RECENT_S * 1e9 / self.period
         good, some = [], []
         for ch, q in self.recent.items():
-            if ch == INTERNAL or not q:
+            if ch == self.internal or not q:
                 continue
             n = len(match(ref, q))
             if n > 0.95 * len(ref) and n > 0.8 * full and len(q) <= n + 1:
@@ -241,7 +245,7 @@ class Session:
         for ch, t in events:
             if ch in self.recent:
                 self.recent[ch].append(t)
-        ref = self.recent[INTERNAL]
+        ref = self.recent[self.internal]
         if ref:
             old = ref[-1] - int(RECENT_S * 1e9) * Q32
             for q in self.recent.values():
@@ -254,12 +258,12 @@ class Session:
         if self.phase not in ("connect", "measure", "check"):
             time.sleep(0.05)
             return
-        events = self.board.read(0.05)
+        events = self.device.read(0.05)
         with self.lock:
-            if any(ch == INTERNAL for ch, _ in events):
+            if any(ch == self.internal for ch, _ in events):
                 self.last_ref = time.monotonic()
             elif time.monotonic() - self.last_ref > 1.0:
-                raise CalError("Channel 20 stopped receiving calibration pulses.")
+                raise CalError("Channel %d stopped receiving calibration pulses." % self.internal)
             self.note(events)
             status, ch = self.locate()
             # Touching a connector makes the signal come and go. Report bad
@@ -270,7 +274,7 @@ class Session:
             elif self.bad_since is None or now - self.bad_since < BAD_S:
                 self.bad_since = self.bad_since or now
                 status, ch = "none", None
-            if len(self.recent[INTERNAL]) > 0.8 * RECENT_S * 1e9 / self.period:
+            if len(self.recent[self.internal]) > 0.8 * RECENT_S * 1e9 / self.period:
                 self.signal = {"status": status, "channel": ch}
             if status == "steady":
                 self.jumper = ch
@@ -301,7 +305,7 @@ class Session:
         ch = self.steps[self.cur]["channel"]
         now = time.monotonic()
         for c, t in events:
-            if c == INTERNAL:
+            if c == self.internal:
                 self.ref.append(t)
             elif c == ch:
                 self.ext.append(t)
@@ -317,7 +321,7 @@ class Session:
             return
         pairs = paired(self.ref, self.ext)
         expected = max(len(self.ref), len(self.ext))
-        if self.ring and self.ref:
+        if not self.periods and self.ref:
             # A dropped block of events can leave both channels equally short.
             expected = max(expected, 1 + (self.ref[-1] - self.ref[0]) / Q32 / self.period)
         if len(pairs) < 0.9 * expected:
@@ -325,26 +329,26 @@ class Session:
             return self.go(self.cur)
         if len(pairs) < self.pairs:
             return
-        if self.ring:
-            rate = self.board.rate()
+        if not self.periods:
+            rate = self.device.rate()
             # Only pairs used for the mean count towards phase coverage.
-            cover = max(unevenness(times, self.board.bins(c), rate)
-                        for c, times in zip((INTERNAL, ch), zip(*pairs))) / MAX_UNEVEN
+            cover = max(unevenness(times, self.device.bins(c), rate, self.device.tick_ns)
+                        for c, times in zip((self.internal, ch), zip(*pairs))) / MAX_UNEVEN
         else:
             cover = self.coverage(self.ref)
         if cover > 1:
             self.checked = max(len(self.ref), len(self.ext))
             if self.count < 3 * self.pairs:
                 return
-            if not self.ring and self.retry < len(PERIODS_NS) - 1:
-                k = PERIODS_NS.index(self.period)
-                self.period = PERIODS_NS[(k + 1) % len(PERIODS_NS)]
-                self.board.output(self.period)
+            if self.retry < len(self.periods) - 1:
+                k = self.periods.index(self.period)
+                self.period = self.periods[(k + 1) % len(self.periods)]
+                self.device.output(self.period)
                 return self.measure(self.retry + 1)
         diffs = [b - a for a, b in pairs]
         r = summarize(diffs, cover)
-        r["skew_in_use"] = self.board.skew_ps(ch)
-        r["warnings"] = problems(r)
+        r["skew_in_use"] = self.device.skew_ps(ch)
+        r["warnings"] = problems(r, max_shift(self.device.tick_ns, len(self.device.bins(ch))))
         if r["warnings"]:
             self.pending = r
             self.phase = "check"
@@ -356,7 +360,7 @@ class Session:
 
     def results(self):
         """Skew of every measured input. The reference is the mean of its two runs."""
-        def delay(step):                # from channel 20, with no correction applied
+        def delay(step):                # from the internal channel, uncorrected
             return step["result"]["mean"] + step["result"]["skew_in_use"]
 
         first = self.steps[0]
@@ -379,8 +383,8 @@ class Session:
 
     def save(self):
         now = time.localtime()
-        self.text = calfile.render(self.results(), self.board, now)
-        name = "mctc-skew-%s%s.txt" % ("dry-run-" if self.board.dry_run else "",
+        self.text = calfile.render(self.results(), self.device, now)
+        name = "mctc-skew-%s%s.txt" % ("dry-run-" if self.device.dry_run else "",
                                        time.strftime("%Y%m%d-%H%M%S", now))
         path = os.path.join(self.outdir, name)
         try:
@@ -395,9 +399,9 @@ class Session:
         """Everything a front end shows, as plain data. guide.py puts it in words."""
         with self.lock:
             return {
-                "source": self.board.source, "pin": layout.source_name(self.board.source),
-                "dry_run": self.board.dry_run, "host": socket.gethostname(),
-                "core": self.board.build["version"], "phase": self.phase,
+                "source": self.source.name, "pin": self.board.source_name(self.source.name),
+                "dry_run": self.device.dry_run, "host": socket.gethostname(),
+                "core": self.device.build["version"], "phase": self.phase,
                 "error": self.error, "notice": self.notice, "busy": self.busy,
                 "steps": [{"channel": s["channel"], "kind": s["kind"],
                            "skipped": s["skipped"], "done": s["result"] is not None}
@@ -406,7 +410,7 @@ class Session:
                 "from": self.origin(), "verdict": self.verdict(),
                 "settle": self.settle, "count": self.count,
                 "pairs": self.pairs,
-                "sim_jumper": self.board.jumper if self.board.dry_run else None,
+                "sim_jumper": self.device.jumper if self.device.dry_run else None,
                 "warnings": self.pending["warnings"] if self.phase == "check" else [],
                 "results": self.results() if self.steps else None,
                 "file": self.file,
@@ -424,7 +428,7 @@ class Session:
                     traceback.print_exc()
                     self.fail("Internal error: %r" % e)
         finally:
-            self.board.close()
+            self.device.close()
 
     def obey(self):
         while True:
@@ -442,7 +446,7 @@ class Session:
     def fail(self, message):
         with self.lock:
             try:
-                self.board.close()
+                self.device.close()
             except (CalError, OSError) as e:
                 message += " Failed to release the source. Check skew_source. " + str(e)
             self.reset()

@@ -6,7 +6,7 @@ const store = {
 };
 let rot = store.get("rotation", 0);
 let beepOn = store.get("beep", true);
-let Board = null, state = null, chosen = null, audio = null, lastPhase = null, lastCurrent = null;
+let Layout = null, Board = null, state = null, chosen = null, audio = null, lastPhase = null, lastCurrent = null;
 const drawn = {};
 
 // Replace a part of the page only when it changes, so that animations and
@@ -46,29 +46,36 @@ const ps = v => { const n = Math.round(v); return (n > 0 ? "+" : n < 0 ? "−" :
 const where = ch => { const p = Board.input(ch); return `${p.header} pin ${p.n}`; };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+const bold = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+// The connectors that have inputs, and the channels on each.
+function groups() {
+  const out = {};
+  for (const ch of Layout.inputs) (out[Board.input(ch).header] ??= []).push(ch);
+  return out;
+}
+
 // ------------------------------------------------------------------ setup
 
 function setup() {
   const busy = new Set(state.busy);
-  if (!chosen) chosen = new Set([...Array(16).keys()].filter(c => !busy.has(c)));
+  if (!chosen) chosen = new Set(Layout.inputs.filter(c => !busy.has(c)));
   for (const c of busy) chosen.delete(c);
   const row = ch => `<label class="${busy.has(ch) ? "busy" : ""}"><input type="checkbox" data-ch="${ch}" ` +
     `${chosen.has(ch) ? "checked" : ""} ${busy.has(ch) ? "disabled" : ""}>pin ${Board.input(ch).n} ` +
     `<small>${busy.has(ch) ? "in use" : "channel " + ch}</small></label>`;
-  const group = (name, first) => `<fieldset><legend>${name} <button class="link" data-all="${first}">all</button> ` +
-    `<button class="link" data-none="${first}">none</button></legend>${[...Array(8).keys()].map(i => row(first + i)).join("")}</fieldset>`;
+  const group = ([name, channels]) => `<fieldset><legend>${name} <button class="link" data-all="${name}">all</button> ` +
+    `<button class="link" data-none="${name}">none</button></legend>${channels.map(row).join("")}</fieldset>`;
   put("instructions", `
     <h2>Before you start</h2>
     <ol class="prep">
       <li><b>Turn the drawing</b> until it matches the board in front of you.</li>
-      <li>${state.source === "ethernet" ? "Use independent clocks for Ethernet and the MCTC." :
-        "The FPGA supplies the signal. You don’t need a 10 MHz reference."}</li>
-      <li>Get <b>one Dupont jumper</b>, 10–20 cm long, with a female socket on each end.</li>
+      <li>${bold(Layout.setup)}</li>
+      <li>${bold(Layout.jumper[0])}</li>
       <li><b>Unplug everything</b> from <b>${esc(state.pin)}</b> and from the inputs you are going to measure.</li>
-      <li>The jumper carries a 3.3 V signal. <b>Keep it off the red pins.</b> Connecting it to 5 V can damage the FPGA.</li>
+      <li>${bold(Layout.jumper[1])}</li>
     </ol>
     <h3>Inputs to measure</h3>
-    <div class="inputs">${group("JP1", 0)}${group("JP2", 8)}</div>
+    <div class="inputs">${Object.entries(groups()).map(group).join("")}</div>
     ${busy.size ? `<p class="note">Inputs in use belong to another program, such as chrony. Stop it and reload this page to measure them.</p>` : ""}`);
   put("closeup", ""); put("status", "");
   const n = chosen.size;
@@ -180,7 +187,10 @@ async function poll() {
   if (polling) return;
   polling = true;
   try {
-    Board ??= makeBoard(await (await fetch("/api/layout")).json());
+    if (!Board) {
+      Layout = await (await fetch("/api/layout")).json();
+      Board = makeBoard(Layout);
+    }
     const r = await fetch("/api/state", { signal: AbortSignal.timeout(3000) });
     state = await r.json();
     $("offline").hidden = true;
@@ -212,12 +222,11 @@ document.addEventListener("click", e => {
   else if (b?.dataset.cmd) send(b.dataset.cmd);
   else if (b?.dataset.redo) send("redo", +b.dataset.redo);
   else if (b?.dataset.all || b?.dataset.none) {
-    const first = +(b.dataset.all ?? b.dataset.none);
-    for (let c = first; c < first + 8; c++)
+    for (const c of groups()[b.dataset.all ?? b.dataset.none])
       b.dataset.all && !state.busy.includes(c) ? chosen.add(c) : chosen.delete(c);
     render();
   } else if (p && state) {
-    const [h, n] = p.dataset.pin.split("-"), ch = Board.pin(h, +n).channel;
+    const ch = Layout.pins.find(q => `${q.header}-${q.n}` === p.dataset.pin).channel;
     if (state.phase === "setup" && ch !== null && !state.busy.includes(ch)) {
       chosen.has(ch) ? chosen.delete(ch) : chosen.add(ch);
       render();

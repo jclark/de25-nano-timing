@@ -5,12 +5,11 @@ import collections
 import statistics
 
 Q32 = 1 << 32
-TICK_NS = 2.5
 PAIR_WINDOW = 1000 * Q32        # an edge and its internal copy, at most 1 us apart
 MAX_UNEVEN = 0.10               # see unevenness()
 MAX_GAP = 0.02                  # see gap()
 MAX_SPREAD_PS = 500
-MAX_SHIFT_PS = 30               # between the halves of one measurement
+MAX_SHIFT_PS = 30               # between the halves of one measurement, see max_shift()
 
 
 def paired(ref, ext):
@@ -41,7 +40,7 @@ def ring_period(times):
     return period
 
 
-def unevenness(times, centers, rate):
+def unevenness(times, centers, rate, tick_ns):
     """How far the edges are from covering the counter's tick evenly, 0 to 1.
 
     Compares the share of edges in each bin of the channel with the bin's
@@ -53,23 +52,23 @@ def unevenness(times, centers, rate):
     for c in centers:               # a centre is halfway between two edges
         widths.append(2 * (c - edge))
         edge = 2 * c - edge
-    tick = TICK_NS * rate * Q32
+    tick = tick_ns * rate * Q32
     phases = [((t - times[0]) % tick) / rate / Q32 for t in times]
 
     def nearest(p):
         i = bisect.bisect_left(centers, p)
-        return min((abs(p - centers[k % len(centers)] - TICK_NS * (k // len(centers))),
+        return min((abs(p - centers[k % len(centers)] - tick_ns * (k // len(centers))),
                     k % len(centers)) for k in (i - 1, i))
 
     # PHC time says nothing about where the tick starts. Try each bin for the
     # first edge and keep the one that puts the other edges on centres.
-    start = min(centers, key=lambda c: sum(nearest((p + c) % TICK_NS)[0]
+    start = min(centers, key=lambda c: sum(nearest((p + c) % tick_ns)[0]
                                            for p in phases[:200]))
-    counts = collections.Counter(nearest((p + start) % TICK_NS)[1] for p in phases)
-    return sum(abs(counts[k] / len(phases) - w / TICK_NS) for k, w in enumerate(widths)) / 2
+    counts = collections.Counter(nearest((p + start) % tick_ns)[1] for p in phases)
+    return sum(abs(counts[k] / len(phases) - w / tick_ns) for k, w in enumerate(widths)) / 2
 
 
-def gap(times, rate):
+def gap(times, rate, tick_ns):
     """Largest part of a tick that a steady sweep of these edges leaves out.
 
     The clocks differ by a nearly constant amount, so each edge is a fixed
@@ -82,14 +81,15 @@ def gap(times, rate):
     period = statistics.median(b - a for a, b in zip(times, times[1:]))
     index = [round((t - times[0]) / period) for t in times]
     slope = statistics.linear_regression(index, [t - times[0] for t in times]).slope
-    step = slope / (TICK_NS * rate * Q32)
+    step = slope / (tick_ns * rate * Q32)
     places = sorted(n * step % 1 for n in index)
     return max(places[0] + 1 - places[-1], *(b - a for a, b in zip(places, places[1:])))
 
 
-def coverage(times, centers, rate):
+def coverage(times, centers, rate, tick_ns):
     """How badly the edges cover the counter's tick. Up to 1 is good enough."""
-    return max(unevenness(times, centers, rate) / MAX_UNEVEN, gap(times, rate) / MAX_GAP)
+    return max(unevenness(times, centers, rate, tick_ns) / MAX_UNEVEN,
+               gap(times, rate, tick_ns) / MAX_GAP)
 
 
 def summarize(diffs, cover):
@@ -103,12 +103,17 @@ def summarize(diffs, cover):
             "cover": cover}
 
 
-def problems(r):
+def max_shift(tick_ns, bins):
+    """MAX_SHIFT_PS suits twelve bins in 2.5 ns. Wider bins add noise in proportion."""
+    return MAX_SHIFT_PS * max(1, tick_ns * 12 / (2.5 * bins))
+
+
+def problems(r, shift_limit):
     out = []
     if r["cover"] > 1:
         out.append("The edges did not cover the counter's tick evenly.")
     if r["spread"] > MAX_SPREAD_PS or r["stray"] > r["pairs"] / 100:
         out.append("The delay varies too much from edge to edge.")
-    if abs(r["shift"]) > MAX_SHIFT_PS:
+    if abs(r["shift"]) > shift_limit:
         out.append("The delay changed by %.0f ps during the measurement." % abs(r["shift"]))
     return out

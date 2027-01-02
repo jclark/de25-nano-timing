@@ -1,6 +1,6 @@
 """The current step in words, for any front end.
 
-describe() takes Session.state() and returns plain text:
+describe() takes Session.state() and the Board and returns plain text:
 
 title, text     what to do now, a heading and a list of paragraphs
 tone, message   the state of the signal: wait, good or bad, and a sentence
@@ -9,19 +9,19 @@ progress        0 to 1, or None
 The words name the pins. Showing where they are is left to the drawing.
 """
 
-from .layout import input_name, input_pin
 
-
-def move(start, to, pin):
+def move(board, start, to, pin):
     """Heading for taking the jumper from one input to another."""
     if start in (None, to):
-        return "Connect %s to %s" % (pin, input_name(to))
-    a, b = input_pin(start), input_pin(to)
-    there = "pin %d" % b["n"] if a["header"] == b["header"] else input_name(to)
-    return "Move the end on %s to %s" % (input_name(start), there)
+        return "Connect %s to %s" % (pin, board.input_name(to))
+    a, b = board.input_pin(start), board.input_pin(to)
+    same = a["header"] == b["header"]
+    there = "pin %s" % b["n"] if same else board.input_name(to)
+    return "Move the end on %s to %s" % (board.input_name(start), there)
 
 
-def describe(state):
+def describe(state, board):
+    input_name = board.input_name
     out = {"title": "", "text": [], "tone": "wait", "message": "", "progress": None}
     phase = state["phase"]
     if phase == "starting":
@@ -49,11 +49,12 @@ def describe(state):
                    text=["Let go of the jumper. Measuring starts in a moment."],
                    progress=state["settle"])
         return out
-    out["title"] = move(state["from"], ch, state["pin"])
+    out["title"] = move(board, state["from"], ch, state["pin"])
     out["text"] = (["Push one end of the jumper onto each pin."] if state["from"] in (None, ch)
                    else ["Leave the other end on %s." % state["pin"]])
-    if state["from"] is None and state["source"] != "ethernet":
-        out["text"] = ["Pin 40 is the end pin on the outer row of JP2, next to the small ADC header."]
+    hint = board.source(state["source"]).hint
+    if state["from"] is None and hint:
+        out["text"] = [hint]
     if step["kind"] == "repeat":
         out["text"].append("This is the first input again. Measuring it twice shows how "
                            "repeatable the results are.")

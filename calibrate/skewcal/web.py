@@ -8,15 +8,16 @@ POST /api/COMMAND        Session.submit(), with the argument as JSON body
 
 import json
 import os
+import pkgutil
 import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import guide, layout
+from . import guide
 from .session import COMMANDS
 
-STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+STATIC = ("index.html", "style.css", "board.js", "app.js")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+         ".css": "text/css; charset=utf-8"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -43,10 +44,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.partition("?")[0]
         if path == "/api/state":
             state = self.session.state()
-            state["guide"] = guide.describe(state)
+            state["guide"] = guide.describe(state, self.session.board)
             return self.reply(200, state)
         if path == "/api/layout":
-            return self.reply(200, layout.export(self.session.board.source))
+            return self.reply(200, self.session.board.export(self.session.device.source.name))
         if path == "/api/file":
             with self.session.lock:
                 text, info = self.session.text, self.session.file
@@ -56,11 +57,11 @@ class Handler(BaseHTTPRequestHandler):
                               [("Content-Disposition",
                                 'attachment; filename="%s"' % info["name"])])
         name = "index.html" if path == "/" else path[1:]
-        if name not in os.listdir(STATIC):
+        if name not in STATIC:
             return self.reply(404, {"error": "Not found."})
-        with open(os.path.join(STATIC, name), "rb") as f:
-            self.reply(200, f.read(), TYPES.get(os.path.splitext(name)[1],
-                                                "application/octet-stream"))
+        # Not open(), so that the package also works from inside an archive.
+        self.reply(200, pkgutil.get_data(__package__, "static/" + name),
+                   TYPES[os.path.splitext(name)[1]])
 
     def do_POST(self):
         # A page from another site cannot send this type without asking first.
@@ -96,7 +97,7 @@ def serve(session, bind, port):
     server = ThreadingHTTPServer((bind, port), Handler)
     server.daemon_threads = True
     print("Skew calibration%s. Open one of these in a browser:" %
-          (" (dry run, simulated board)" if session.board.dry_run else ""))
+          (" (dry run, simulated board)" if session.device.dry_run else ""))
     for url in addresses(bind, port):
         print("  " + url)
     print("Press Ctrl-C to stop.", flush=True)

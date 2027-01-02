@@ -15,9 +15,11 @@ Leave one end on **JP2 pin 40**, the corner pin in the outer row at the ADC end.
 Move the other end to each input in turn. Disconnect other signals from those inputs and leave any 50 Ω termination off.
 Core 0.18 and module 0.17 use the FPGA's ring oscillator, so you can leave the 10 MHz inputs empty.
 
-Copy this directory to the board and run
+The program needs its board's files as well as this directory, so clone the whole repository on the board and run
 
 ```
+git clone https://github.com/jclark/de25-nano-timing
+cd de25-nano-timing/calibrate
 sudo ./skew.py
 ```
 
@@ -82,12 +84,30 @@ The web page is one front end. Everything else is in the `skewcal` package and k
 |---|---|
 | `session.py` | The procedure. `Session.state()` returns all there is to show, as plain data. `Session.submit()` carries out a command. |
 | `guide.py` | The current step in words |
-| `layout.py` | Positions and functions of the pins, and the parts to draw |
 | `measure.py`, `calfile.py` | Arithmetic and the calibration file |
-| `ptp.py`, `sim.py` | The real and the simulated board |
-| `web.py`, `static/` | The web front end |
+| `ptp.py`, `sim.py` | The real and the simulated MCTC: events, bin tables, skew and the signal source |
+| `board.py`, `boards/` | What a board's description contains, and finding the descriptions |
+| `web.py`, `static/` | The web front end. `board.js` draws any board from its description. |
 
 A terminal or desktop program can use `Session` directly, in place of the call to `web.serve()` in `skew.py`.
 It can also run on another machine and use the JSON interface described at the top of `web.py`.
 
-`python3 test_skew.py` runs the whole procedure on the simulated board without a front end, and checks `layout.py` against the tables in [wiring.md](../board/de25-nano/doc/wiring.md).
+## Boards
+
+Everything specific to a board is in one module in that board's directory, such as [`de25_nano.py`](../board/de25-nano/calibrate/de25_nano.py).
+It defines `BOARD`, with the inputs, pins, signal sources, drawing and instructions.
+`skewcal.boards` looks for these modules in `board/*/calibrate/` and beside itself, where a package can put them.
+
+On real hardware the program follows `/dev/ptp_mctc` to its device and asks each board whether the device is its own.
+It takes the counter's rate from the image's `build-info.json`. A dry run simulates the DE25-Nano unless you name another board after `--dry-run`.
+
+## Tests
+
+| Command | Purpose |
+|---|---|
+| `python3 test_skew.py` | The procedure on simulated boards, without a front end |
+| `python3 ../board/de25-nano/calibrate/test_de25_nano.py` | The DE25-Nano's description against [wiring.md](../board/de25-nano/doc/wiring.md), its sources and saved files |
+| `node test_browser.mjs` | The whole procedure in Chrome. Needs Node 22 or later. |
+| `node test_browser.mjs python3 testing/skew_testboard.py --dry-run testboard` | The same with an invented board |
+
+The invented board has different connectors, channel numbers, tick and bins, to show that the shared code does not depend on the DE25-Nano.

@@ -1,4 +1,4 @@
-"""The board: the MCTC and the Ethernet PHC through Linux's PTP interface."""
+"""The MCTC through Linux's PTP interface and its driver's files in sysfs."""
 
 import ctypes
 import errno
@@ -7,62 +7,77 @@ import json
 import os
 import select
 import struct
-import time
 
-from . import CalError
-from .layout import INPUTS, INTERNAL
+from . import CalError, boards
 from .measure import Q32
 
-SYSFS = "/sys/bus/platform/devices/20011000.mctc"
-BUILD_INFO = "/usr/share/doc/de25-nano-core-timing/build-info.json"
 MCTC_DEV = "/dev/ptp_mctc"
-EMAC_DEV = "/dev/ptp_emac0"
-EMAC_OUTPUT = 1                 # the periodic output on JP1 pin 6
 
 
-def _iow(nr, size):
+def iow(nr, size):
+    """The number of a PTP ioctl."""
     return 1 << 30 | size << 16 | ord("=") << 8 | nr
 
 
 EXTTS_FMT = "=II8x"
-EXTTS_REQUEST2 = _iow(11, struct.calcsize(EXTTS_FMT))
-PEROUT_FMT = "=qI4xqI4xII16x"
-PEROUT_REQUEST = _iow(3, struct.calcsize(PEROUT_FMT))
+EXTTS_REQUEST2 = iow(11, struct.calcsize(EXTTS_FMT))
 EVENT = struct.Struct("=qIiII8x")
 ENABLE, RISING, FRAC = 1, 2, 32
 
 
-class Board:
-    """The MCTC and the Ethernet PHC, through the Linux PTP interface."""
+def sysfs(st):
+    """The directory in sysfs of the device behind a PTP clock, from its os.stat()."""
+    return os.path.realpath("/sys/dev/char/%d:%d/device" % (os.major(st.st_rdev),
+                                                            os.minor(st.st_rdev)))
+
+
+class Device:
+    """The MCTC, its timestamps and the calibration signal.
+
+    sim.Device has the same methods. Another way to reach the MCTC needs a
+    class of its own, since all of this may go through a different path.
+    """
 
     dry_run = False
 
     def __init__(self, reclaim=False, source=None):
+        self.generator = None
         try:
             self.mctc = os.open(MCTC_DEV, os.O_RDWR | os.O_NONBLOCK)
+            self.sysfs = sysfs(os.fstat(self.mctc))
+            self.board = boards.identify(self.sysfs)
             try:
-                self.source_fd = os.open(SYSFS + "/skew_source", os.O_RDWR)
+                self.source_fd = os.open(self.sysfs + "/skew_source", os.O_RDWR)
             except FileNotFoundError:
                 self.source_fd = None
-            self.source = source or ("ring" if self.source_fd is not None else "ethernet")
-            if self.source == "ethernet":
-                self.emac = os.open(EMAC_DEV, os.O_RDWR)
-            elif self.source_fd is None:
-                raise CalError("This core and driver do not provide a ring output. "
-                               "Use --source ethernet with independent clocks.")
+            self.source = self.choose_source(source)
+            if self.source.open:
+                self.generator = self.source.open()
         except OSError as e:
             raise CalError("cannot open %s: %s. Run as root, with the timing core "
                            "loaded." % (e.filename, e.strerror))
         # Opened for writing now, while still root, and used only to ask the
         # driver whether a channel is enabled.
         self.skew_fd = {}
-        for ch in (*INPUTS, INTERNAL):
-            self.skew_fd[ch] = os.open("%s/channel%d/skew" % (SYSFS, ch), os.O_RDWR)
+        for ch in (*self.board.inputs, self.board.internal):
+            self.skew_fd[ch] = os.open("%s/channel%d/skew" % (self.sysfs, ch), os.O_RDWR)
         self.reclaim = reclaim
         self.enabled = []
         self.output_on = self.ring_on = False
         self.libc = ctypes.CDLL(None, use_errno=True)
-        self.build = read_build()
+        self.build = read_build(self.board)
+        self.tick_ns = 1e9 / self.build["counter_hz"]
+
+    def choose_source(self, name):
+        """The named source, or the first that works with this core and driver."""
+        usable = [s for s in self.board.sources if self.source_fd is not None or not s.mode]
+        wanted = self.board.source(name) if name else None
+        if wanted in usable:
+            return wanted
+        if usable and not wanted:
+            return usable[0]
+        raise CalError("This core and driver do not provide a ring output." + "".join(
+            " Use --source %s with independent clocks." % s.name for s in usable))
 
     def skew_text(self, ch):
         return os.pread(self.skew_fd[ch], 64, 0).decode().strip()
@@ -71,7 +86,7 @@ class Board:
         return float(self.skew_text(ch)) * 1000
 
     def bins(self, ch):
-        with open("%s/channel%d/bin_centers" % (SYSFS, ch)) as f:
+        with open("%s/channel%d/bin_centers" % (self.sysfs, ch)) as f:
             return [float(x) for x in f.read().split()]
 
     def in_use(self):
@@ -134,9 +149,9 @@ class Board:
             raise CalError("Cannot set skew source to %s: %s." % (mode, e.strerror))
 
     def prepare(self):
-        """Always select the source with channel 20 disabled."""
+        """Always select the source with the internal channel disabled."""
         if self.reclaim:
-            for ch in (INTERNAL, *INPUTS):
+            for ch in (self.board.internal, *self.board.inputs):
                 self._extts(ch, 0)
             if self.source_fd is not None:
                 self.set_source("off")
@@ -147,25 +162,13 @@ class Board:
         if previous != "off":
             raise CalError("The skew output is already on. Stop its owner or use --reclaim "
                            "after a crash.")
-        if self.source != "ethernet":
-            self.set_source(self.source)
+        if self.source.mode:
+            self.set_source(self.source.mode)
 
     def output(self, period_ns):
-        """Square wave from the Ethernet PHC on JP1 pin 6. Zero turns it off."""
-        # The Ethernet MAC can miss a start time that is too close and then stay
-        # silent, so start 100 ms from now.
-        req = struct.pack(PEROUT_FMT, 0, 100_000_000, period_ns // 10**9,
-                          period_ns % 10**9, EMAC_OUTPUT, 0)
-        for _ in range(50):
-            try:
-                fcntl.ioctl(self.emac, PEROUT_REQUEST, req)
-                self.output_on = period_ns != 0
-                return
-            except OSError as e:
-                if e.errno != errno.EBUSY:
-                    raise CalError("cannot set the output on JP1 pin 6: %s" % e.strerror)
-                time.sleep(0.02)
-        raise CalError("The output on JP1 pin 6 is busy.")
+        """Start a source that has periods to choose from. Zero turns it off."""
+        self.generator.set(period_ns)
+        self.output_on = period_ns != 0
 
     def read(self, timeout):
         events = []
@@ -198,10 +201,11 @@ class Board:
                 self.output(0)
 
 
-def read_build():
+def read_build(board):
     try:
-        with open(BUILD_INFO) as f:
+        with open(board.build_info) as f:
             build = json.load(f)["build"]
-        return {"version": str(build["version"]), "fpga_sha256": str(build["fpga_sha256"])}
+        return {"version": str(build["version"]), "fpga_sha256": str(build["fpga_sha256"]),
+                "counter_hz": int(build["counter_hz"])}
     except (OSError, ValueError, KeyError) as e:
-        raise CalError("cannot identify the FPGA image from %s: %s" % (BUILD_INFO, e))
+        raise CalError("cannot identify the FPGA image from %s: %s" % (board.build_info, e))

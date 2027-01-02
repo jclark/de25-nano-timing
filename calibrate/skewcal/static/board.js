@@ -1,5 +1,22 @@
 "use strict";
-// Draws the board as SVG from the data in layout.py. Units are millimetres.
+// Draws a board as SVG from the data that Board.export() gives in board.py:
+//
+// width, height, pitch   in millimetres, like everything else
+// view         x, y, width and height of what to show, with room for the jumper
+// art          what to draw under the connectors, in order. Each is one of
+//                part X Y WIDTH HEIGHT LABEL KIND    text X Y SIZE CLASS TEXT
+//                hole X Y RADIUS                     rect X Y WIDTH HEIGHT CLASS ROUND
+// connectors   name and kind, which can only be "header": a pin header seen from above
+//                out     unit vector along which a socket on a pin is drawn lying
+//                rim     where its free end may start, such as the board's edge: the x or y
+//                        that is the same all along the connector
+//                box     x, y, width, height      label   where the name goes
+//                ends    for each end, its name, a landmark near it, and whether it lies
+//                        towards smaller (-1) or larger (1) x or y
+// pins         header, n, x, y, kind, short, long, channel
+// source       header and number of the pin with the signal
+// routes       for each other connector, points for the jumper to pass between the two:
+//                the control points of cubic curves, a multiple of three
 
 function makeBoard(L) {
   const W = L.width, H = L.height, PITCH = L.pitch, PINS = L.pins;
@@ -34,31 +51,39 @@ function makeBoard(L) {
     for (let i = 1; i < p.length; i += 3) d += ` C${p[i]} ${p[i + 1]} ${p[i + 2]}`;
     return d;
   }
-  const outward = h => (h === "JP1" ? -1 : 1);
-  // y at a distance d outside the board, along the edge with this header
-  const off = (h, d) => (h === "JP1" ? -d : H + d);
+
+  // Each connector has coordinates of its own: u along it, in the direction of
+  // the board's x or y, and v outwards from its rim.
+  const conn = name => L.connectors.find(c => c.name === name);
+  const at = (c, u, v) => (c.out[0] ? [c.rim + c.out[0] * v, u] : [u, c.rim + c.out[1] * v]);
+  const U = p => (conn(p.header).out[0] ? p.y : p.x);
+  const V = p => { const [x, y] = conn(p.header).out; return x ? (p.x - conn(p.header).rim) * x : (p.y - conn(p.header).rim) * y; };
+  function area(r, c, u1, v1, u2, v2) {
+    const [ax, ay] = at(c, u1, v1), [bx, by] = at(c, u2, v2);
+    return box(r, Math.min(ax, bx), Math.min(ay, by), Math.abs(ax - bx), Math.abs(ay - by));
+  }
+  // Whether the connector runs up and down the drawing.
+  const upright = (r, c) => (r + (c.out[0] ? 1 : 0)) % 2 === 1;
 
   // A socket pushed onto a pin, drawn lying outwards so that it hides no
   // other pin. It repeats the number of the pin it covers.
   const TIP = 5;
   function socket(r, p, detail, moving) {
-    const y = p.y - outward(p.header) * 1.2, tip = off(p.header, TIP);
-    const slot = p.y + outward(p.header) * 2.6;
-    return `<g class="socket${moving ? " moving" : ""}">` + rect(box(r, p.x - 1.2, Math.min(y, tip), 2.4, Math.abs(y - tip)), "body", 0.35) +
-      rect(box(r, p.x - 0.45, Math.min(slot, slot + outward(p.header) * 1.5), 0.9, 1.5), "slot", 0.1) +
+    const c = conn(p.header), u = U(p), v = V(p);
+    return `<g class="socket${moving ? " moving" : ""}">` + rect(area(r, c, u - 1.2, v - 1.2, u + 1.2, TIP), "body", 0.35) +
+      rect(area(r, c, u - 0.45, v + 2.6, u + 0.45, v + 4.1), "slot", 0.1) +
       text(r, p.x, p.y, detail ? 1.15 : 1.25, "num", p.n) + "</g>";
   }
-  // The jumper has slack, so it loops. To reach the other header it crosses
-  // the board where there are no pins, beside the headers.
+  // The jumper has slack, so it loops.
   function jumperPath(r, p) {
-    const a = SOURCE.x, b = p.x, t = -TIP;
-    // Mirror the wire vertically when the fixed socket is on JP2.
-    const route = pts => curve(r, SOURCE.header === "JP1" ? pts : pts.map(([x, y]) => [x, H - y]));
-    if (p.header === SOURCE.header) return route([[a, t], [a, t - 3.5], [b + 4.5, t - 2.2], [b + 3.5, t - 6.5],
-      [b + 2.8, t - 10], [a - 3, t - 10.5], [a - 3.5, t - 6.5], [a - 4, t - 2.8], [b, t - 4.5], [b, t]]);
-    const e = H + TIP;
-    return route([[a, t], [a, t - 6], [20.4, t - 6.5], [20.4, 1], [20.4, 16], [25, 24], [23.4, 36],
-      [22, 47], [20.4, 52], [20.4, 66], [20.4, e + 7], [b, e + 6.5], [b, e]]);
+    const from = conn(SOURCE.header), to = conn(p.header), a = U(SOURCE), b = U(p);
+    if (from === to) {
+      const s = b < a ? -1 : 1;
+      return curve(r, [[a, 0], [a, 3.5], [b + 4.5 * s, 2.2], [b + 3.5 * s, 6.5], [b + 2.8 * s, 10], [a - 3 * s, 10.5],
+        [a - 3.5 * s, 6.5], [a - 4 * s, 2.8], [b, 4.5], [b, 0]].map(([u, v]) => at(from, u, TIP + v)));
+    }
+    return curve(r, [at(from, a, TIP), at(from, a, TIP + 6), ...(L.routes[to.name] ?? []),
+      at(to, b, TIP + 6.5), at(to, b, TIP)]);
   }
   const jumper = (r, p, detail, moving) => {
     const d = jumperPath(r, p);
@@ -70,9 +95,14 @@ function makeBoard(L) {
   const frame = (r, p) => rect(box(r, p.x - 1.5, p.y - 1.5, 3, 3), "target", 0.6);
   const arrow = d => `<defs><marker id="head" viewBox="0 0 4 4" refX="2.6" refY="2" markerWidth="4" markerHeight="4" ` +
     `orient="auto"><path d="M0 0L4 2L0 4z"/></marker></defs><path class="move" d="${d}" marker-end="url(#head)"/>`;
-  function along(r, a, b) {               // from the side of one socket to a pin of the same header
-    const h = b.header, s = Math.sign(b.x - a.x), x = a.x + s * 1.35;
-    return curve(r, [[x, off(h, 3)], [x + s * 0.6, off(h, 5.2)], [b.x, off(h, 5.2)], [b.x, off(h, 0.4)]]);
+  function along(r, a, b) {               // from the side of one socket to a pin of the same connector
+    const c = conn(b.header), s = Math.sign(U(b) - U(a)), u = U(a) + s * 1.35;
+    return curve(r, [at(c, u, 3), at(c, u + s * 0.6, 5.2), at(c, U(b), 5.2), at(c, U(b), 0.4)]);
+  }
+  function across(r, a, b) {              // from one connector to another, by way of the middle
+    const end = p => at(conn(p.header), U(p), V(p) - 6.5);
+    const middle = p => (conn(p.header).out[0] ? [W / 2, p.y] : [p.x, H / 2]);
+    return curve(r, [end(a), middle(a), middle(b), end(b)]);
   }
 
   function drawPin(r, p, o, detail) {
@@ -89,24 +119,21 @@ function makeBoard(L) {
 
   function base(r, o, detail) {
     let s = rect(box(r, 0, 0, W, H), "pcb", 2.5);
-    for (const [x, y, w, h, label, cls] of L.parts) {
-      s += rect(box(r, x, y, w, h), "part " + cls, 0.6);
-      if (label) s += text(r, x + w / 2, y + h / 2, cls === "die" ? 2.4 : 2.6, "label on-" + cls, label);
-    }
-    s += text(r, 90.5, 57.9, 2.3, "silk halo", "Switches");
-    for (const [x, y, rad] of L.holes) {
-      const [cx, cy] = turn(r, x, y);
-      s += (rad > 2 ? `<circle class="ring" cx="${f(cx)}" cy="${f(cy)}" r="${rad}"/>` : "") +
-        `<circle class="hole" cx="${f(cx)}" cy="${f(cy)}" r="1.75"/>`;
-    }
-    // The small header in line with JP2 is easy to mistake for part of it.
-    s += rect(box(r, 5.9, 62.4, 12.9, 5.2), "header", 0.4);
-    for (let i = 0; i < 5; i++)
-      for (const y of [63.76, 66.3]) s += rect(box(r, 7.27 + PITCH * i - 0.35, y - 0.35, 0.7, 0.7), "stub", 0.1);
-    s += text(r, 12.3, 59.6, 2, "silk", "ADC");
-    for (const [h, y] of [["JP1", 0.35], ["JP2", 62.4]]) {
-      s += rect(box(r, 21.95, y, 50.96, 5.25), "header", 0.4);
-      s += text(r, 76.8, y + 2.6, 3.2, "silk name", h);
+    const draw = {
+      part: (x, y, w, h, label, cls) => rect(box(r, x, y, w, h), "part " + cls, 0.6) +
+        (label ? text(r, x + w / 2, y + h / 2, cls === "die" ? 2.4 : 2.6, "label on-" + cls, label) : ""),
+      text: (x, y, size, cls, t) => text(r, x, y, size, cls, t),
+      hole: (x, y, rad) => {
+        const [cx, cy] = turn(r, x, y);
+        return (rad > 2 ? `<circle class="ring" cx="${f(cx)}" cy="${f(cy)}" r="${rad}"/>` : "") +
+          `<circle class="hole" cx="${f(cx)}" cy="${f(cy)}" r="1.75"/>`;
+      },
+      rect: (x, y, w, h, cls, round) => rect(box(r, x, y, w, h), cls, round),
+    };
+    for (const [what, ...rest] of L.art) s += draw[what](...rest);
+    for (const c of L.connectors) {
+      s += rect(box(r, ...c.box), c.kind, 0.4);
+      s += text(r, ...c.label, 3.2, "silk name", c.name);
     }
     for (const p of PINS) s += drawPin(r, p, o, detail);
     return s;
@@ -115,41 +142,34 @@ function makeBoard(L) {
   // Whole board. o.at: the input the jumper is on. o.to: the next one.
   // o.chosen and o.busy: sets of channels.
   function full(r, o) {
-    const b = box(r, -3.5, SOURCE.header === "JP1" ? -17 : -11, W + 7, H + 28);
+    const b = box(r, ...L.view);
     let s = base(r, o, false);
     const now = o.at || o.to;
     if (now) s += jumper(r, now, false, o.at && o.to);
-    if (o.to && o.at) {
-      const [a, t] = [o.at, o.to], inner = p => p.y - outward(p.header) * 6.5;
-      s += arrow(a.header === t.header ? along(r, a, t)
-        : curve(r, [[a.x, inner(a)], [a.x, 34], [t.x, 34], [t.x, inner(t)]]));
-    }
+    if (o.to && o.at) s += arrow((o.at.header === o.to.header ? along : across)(r, o.at, o.to));
     if (o.to) s += frame(r, o.to) + (o.at ? "" : frame(r, SOURCE));
     return `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" role="img" aria-label="The board from above">${s}</svg>`;
   }
 
-  // Part of one header, enlarged, with the move drawn on it.
+  // Part of one connector, enlarged, with the move drawn on it.
   function closeup(r, o) {
-    const to = o.to || o.at, h = to.header, out = outward(h);
-    const same = o.to && o.at && o.at.header === h, first = o.to && !o.at;
-    const cols = [to.col, same ? o.at.col : first ? (h === SOURCE.header ? SOURCE.col : to.col) : to.col];
-    const span = Math.max(8, Math.abs(cols[0] - cols[1]) + 5);
-    const mid = pin(h, 1).x - out * PITCH * (cols[0] + cols[1]) / 2, half = span * PITCH / 2;
+    const to = o.to || o.at, c = conn(to.header), u = U(to);
+    const same = o.to && o.at && o.at.header === c.name, first = o.to && !o.at;
+    const other = same ? U(o.at) : first && c.name === SOURCE.header ? U(SOURCE) : u;
+    const span = Math.max(8, Math.abs(u - other) / PITCH + 5), mid = (u + other) / 2, half = span * PITCH / 2;
     // room on the board side for the labels, which are upright
-    const inner = r % 2 ? 11.5 : 8;
-    const b = box(r, mid - half, h === "JP1" ? -9.5 : H - inner, 2 * half, inner + 9.5);
+    const b = area(r, c, mid - half, upright(r, c) ? -11.5 : -8, mid + half, 9.5);
 
     let s = base(r, o, true) + jumper(r, o.at || o.to, true, o.at && o.to);
     if (o.to) s += frame(r, to) + (first ? frame(r, SOURCE) : "");
     if (o.to && o.at) {
-      const start = [to.x, off(h, 7)], end = [to.x, off(h, 0.4)];
+      const start = at(c, u, 7), end = at(c, u, 0.4), pin = [to.x, to.y];
       s += arrow(same ? along(r, o.at, to) : curve(r, [start, start, end, end]));
-      const lift = off(h, 5), a = o.at;
-      const path = same ? curve(r, [[a.x, a.y], [a.x, lift], [to.x, lift], [to.x, to.y]])
-                        : curve(r, [start, start, [to.x, to.y], [to.x, to.y]]);
+      const path = same ? curve(r, [[o.at.x, o.at.y], at(c, other, 5), at(c, u, 5), pin])
+                        : curve(r, [start, start, pin, pin]);
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        const g = box(r, -1.2, h === "JP1" ? -TIP - 1.7 : -1.2, 2.4, TIP + 2.9);
-        // box() turns about the board, so move the shape back to the origin
+        const g = area(r, { ...c, rim: 0 }, -1.2, -1.2, 1.2, TIP + 1.7);
+        // area() turns about the board, so move the shape back to the origin
         const [ox, oy] = turn(r, 0, 0);
         s += `<g class="traveller">` + rect({ x: g.x - ox, y: g.y - oy, w: g.w, h: g.h }, "", 0.35) +
           `<animateMotion dur="2.6s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.15;.65;1" ` +
@@ -157,11 +177,11 @@ function makeBoard(L) {
       }
     }
 
-    // Which way pin 1 lies, by something visible on the board.
+    // Which way each end lies, by something visible on the board.
     const arrows = { left: "◀", right: "▶", up: "▲", down: "▼" };
-    [["pin 1", out], ["pin 40", -out]].forEach(([name, dx], i) => {
-      const dir = direction(r, dx, 0), a = arrows[dir], mark = L.landmarks[h][i];
-      const [ox, oy] = turn(r, 0, off(h, r % 2 ? -8.5 : -6.8));
+    c.ends.forEach(([name, mark, way]) => {
+      const dir = c.out[0] ? direction(r, 0, way) : direction(r, way, 0), a = arrows[dir];
+      const [ox, oy] = turn(r, ...at(c, 0, upright(r, c) ? -8.5 : -6.8));
       const put = (x, y, anchor, t) => `<text class="hint" x="${f(x)}" y="${f(y)}" font-size=".95" style="text-anchor:${anchor}">${t}</text>`;
       if (dir === "left") s += put(b.x + 0.4, oy + 0.3, "start", `${a} ${name}, ${mark}`);
       else if (dir === "right") s += put(b.x + b.w - 0.4, oy + 0.3, "end", `${name}, ${mark} ${a}`);
@@ -171,7 +191,7 @@ function makeBoard(L) {
       }
     });
     return `<svg viewBox="${f(b.x)} ${f(b.y)} ${f(b.w)} ${f(b.h)}" role="img" ` +
-      `aria-label="Close-up of ${h} around pin ${to.n}">${s}</svg>`;
+      `aria-label="Close-up of ${c.name} around pin ${to.n}">${s}</svg>`;
   }
 
   return { full, closeup, input, pin };

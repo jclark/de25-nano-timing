@@ -1,16 +1,15 @@
 """The calibration file: writing it, reading it and applying it."""
 
 import errno
+import os
 import socket
 import sys
 import time
 
-from . import CalError
-from .layout import input_name
-from .ptp import SYSFS, read_build
+from . import CalError, boards, ptp
 
 
-def render(results, board, now):
+def render(results, device, now):
     lines = [
         "# Skew of the MCTC's timestamp inputs, in nanoseconds, for rising edges.",
         "# Positive: the input reports an edge later than the reference does.",
@@ -21,16 +20,16 @@ def render(results, board, now):
     if results["repeat"]:
         lines.append("# The reference changed by %+.1f ps between the first and last "
                      "measurement." % results["repeat"]["change"])
-    if board.dry_run:
+    if device.dry_run:
         lines += ["# DRY RUN: these numbers are invented.", "dry-run yes"]
-    lines += ["source " + board.source,
-              "core-version " + board.build["version"],
-              "fpga-sha256 " + board.build["fpga_sha256"],
+    lines += ["source " + device.source.name,
+              "core-version " + device.build["version"],
+              "fpga-sha256 " + device.build["fpga_sha256"],
               "reference channel%d" % results["reference"]]
     for row in results["channels"]:
         if "skew" in row:
             lines.append("channel%d %.4f  # %s" % (
-                row["channel"], row["skew"] / 1000, input_name(row["channel"])))
+                row["channel"], row["skew"] / 1000, device.board.input_name(row["channel"])))
     return "\n".join(lines) + "\n"
 
 
@@ -61,13 +60,15 @@ def load(args):
         head, skew = parse(f.read())
     if "dry-run" in head:
         raise CalError("this file is from a dry run and its numbers are invented")
-    if not args.force and head.get("fpga-sha256") != read_build()["fpga_sha256"]:
+    sysfs = ptp.sysfs(os.stat(ptp.MCTC_DEV))
+    if not args.force and (head.get("fpga-sha256") !=
+                           ptp.read_build(boards.identify(sysfs))["fpga_sha256"]):
         raise CalError("the file is for another FPGA image (core %s). Calibrate again, or "
                        "use --force." % head.get("core-version", "unknown"))
     failed = False
     for ch, value in sorted(skew.items()):
         try:
-            with open("%s/channel%d/skew" % (SYSFS, ch), "w") as f:
+            with open("%s/channel%d/skew" % (sysfs, ch), "w") as f:
                 f.write(value + "\n")
             print("channel%d %s" % (ch, value))
         except OSError as e:
