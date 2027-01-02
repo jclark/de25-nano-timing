@@ -5,11 +5,14 @@ clock that starts at boot. Start with the functions demonstrated by the
 `serial` prototype. Use the DE25-Nano to compare behaviour and document
 differences. Choose the input count to suit the Dock and its wiring.
 
-The production clock must derive elapsed time from a single external
-**10 MHz, 3.3 V CMOS square wave**. All clock generation belongs on
-the Tang. Choose the sampling clock independently. Evaluate timestamp
-error, output phase, continuity and recovery on the actual Dock.
-Resolve this timebase before further precision work. Continue through the
+The baseline is a time interval counter. Use the onboard oscillator
+for continuous 700 MHz DDR sampling and a common 100 MHz counter.
+The PHC uses this local timebase. Treat each external **10 MHz,
+3.3 V CMOS square wave** as an independent measurement input.
+Expose prescaled rising edges through Linux PTP external timestamps
+alongside GPS PPS. External PHC discipline and holdover are separate
+future work. Prioritise input measurements over PEROUT, whose main
+use is 1 PPS. Continue through the
 [hardware options](#hardware-options), [guided skew calibration](#guided-skew-calibration)
 and finally [precision](#precision). If a dependency holds up one task,
 advance the others and return to it when the dependency clears. Apply
@@ -29,18 +32,22 @@ the [merge criteria](#merge-criteria) to the final integrated system.
    14 bins per tick. Route PEROUT to J13 pin 40. Connect the Gowin controller and
    SerDes to the Gen2 ×1 bridge. Keep the register clock independent of
    the sampler. Check the fit, startup and lane alignment after relock.
-3. **Device capabilities.** Keep default and manually supplied bin tables,
+3. **10 MHz measurement.** Keep all eight J9 inputs. Add a dedicated
+   IDES14 lane on J13 pin 38. Give each oscillator channel a programmable
+   prescaler and the same timestamp, bin and skew path as PPS inputs.
+   Investigate additional oscillator inputs on accessible pins.
+4. **Device capabilities.** Keep default and manually supplied bin tables,
    atomic replacement, readback and software skew correction. Support
    [MCTC 0.2 and 0.3](../doc/interface.md) in the driver. Use 0.2 for
    the image without a skew source. Adapt the simulated 0.3 configuration
    to report the fitted channels and disable automatic calibration in
    CHINFO where the sampler lacks a source. Test both configurations.
-4. **System checks.** Exercise both edges on all eight inputs, concurrent
+5. **System checks.** Exercise both edges on all eight inputs, concurrent
    capture, loss reporting, PHC adjustments, bracketed system offsets,
    cycle reads where available and PEROUT under load. Check Linux 7.4 and
    stock Raspberry Pi 6.18. Isolate compatibility code. Advertise precise
    cross-timestamps only with a working capture provider.
-5. **Installation and recovery.** Package the checked image, manifest and
+6. **Installation and recovery.** Package the checked image, manifest and
    driver. Identify the running build and restore matching corrections
    before clients start. Test DKMS installation, upgrade, removal and
    recovery. Check pin directions through configuration, reset and
@@ -134,9 +141,8 @@ once, including its drawing, connector positions, pin numbers and shared
 nets. Share the MCTC register interface and PCI driver. Keep the same
 user wiring wherever possible.
 
-The FPGA functions available on a given net can differ. For example,
-the candidate direct PLL inputs are J13 pin 38 (E19) on the 138K and
-pin 26 (D14) on the 60K. Check D14 against the reset wiring before use.
+The FPGA functions available on a given net can differ. Verify sampler
+routing and reset wiring for each module.
 Map functions to Dock pins using the fitted module and running image.
 Use discovered capabilities for channel counts, clock rate and bin tables.
 Keep FPGA part, pin constraints, PLL and clock gating in the hardware
@@ -171,12 +177,13 @@ tests. Review the combined verification coverage again at the final tip.
   and measure PEROUT externally. Train and validate on separate data.
   Repeat after cold start and relock. Test fixtures with empty headers
   cannot establish external accuracy.
-- **10 MHz tracking.** Measure PHC rate, timestamp intervals and PEROUT
-  phase against the original reference. Vary its frequency by a known
-  amount with software rate adjustment disabled. Check startup, missing
-  and extra edges, loss, return and capture continuity. Compare jitter
-  and drift over different averaging intervals. A loopback test sharing
-  the timebase cannot establish tracking.
+- **10 MHz measurement.** Verify rising-edge counts and the original
+  edge timestamps at 1 Hz and 1 kHz against known stimulus. Compare
+  divided events with simultaneous GPS PPS and, where fitted, a second
+  oscillator. Measure phase drift and account for local clock error
+  over the interval being compared. Check independent rates, FIFO
+  saturation, loss reporting and divider restart. Removing or returning
+  a signal must leave the local PHC and other channels running.
 - **Review material.** Publish build, wiring, installation, calibration,
   recovery and verification instructions with the implementation. Keep
   run logs and machine details outside the repository. Summarise measured
@@ -188,35 +195,26 @@ Investigate each option after bringing up the eight-input system.
 Implement and qualify the improvements that the hardware and wiring
 support. Document the evidence and trade-offs for each decision.
 
-- **10 MHz reference.** Start with a dedicated sampler on J13 pin 38
-  and keep the local 700 MHz sampling clock running continuously.
-  Count reference rising edges in the sampling domain. Track the
-  relation between local ticks and groups of 100 ns intervals in the
-  FPGA. Check every interval for dropouts, glitches and ambiguous
-  edges. Keep the tracking path independent of PCI service and the FIFO.
-  Provide divided reference timestamps separately for observation.
+- **Input prescalers.** Use the [capture contract](../doc/interface.md#capturing-events)
+  and the existing 24-bit divider. With rising edges enabled, keep the
+  first edge and every Nth edge thereafter. Use N = 10,000,000 for 1 Hz
+  or 10,000 for 1 kHz. Program DIV = N − 1 while idle. The selected
+  timestamps share the local counter with all other channels. Their
+  phase starts with capture enable and need not align to a GPS second.
 
-  Use the same continuous time conversion for clock reads and captured
-  events. Preserve the conversion in effect at capture through FIFO
-  delays and rate changes. Schedule PEROUT against that time, including
-  corrections made while a pulse is pending. Keep PHC epoch and software
-  adjustments separate from reference tracking. Detect loss before a
-  missing cycle can cause a 100 ns step. Define the validity of pending
-  events and pulses during loss and reacquisition.
-
-  Compare with direct reference counting plus fine interpolation and
-  the internal frequency doubler. The former needs coherent sampling
-  across the 100 ns boundary. The latter depends on both half-periods
-  and PLL behaviour. Retain all eight J9 inputs. Use J13 for PEROUT
-  and the calibration source. J14 is an unpopulated footprint.
+  Keep NREF = 0. Use DIVMASK to identify programmable dividers. Extend
+  Linux configuration and readback for independent measurement channels
+  without requiring REFINFO or clock selection. Preserve the existing
+  platform driver's reference behaviour. Check for missed or spurious
+  edges before prescaling as well as losses after selection.
 - **Automatic bin calibration.** Establish whether an asynchronous source
   can reach each physical IDES14 sampler with its pad remaining input-only.
   The simulated switch alone cannot establish that. If external wiring
   is necessary, document it and require explicit setup. Enable probe-time
   calibration only with an unattended path. Check on-demand measurement,
   uninterrupted capture on other inputs and preservation of software skew.
-- **Additional inputs.** The 31005 Dock has two 40-pin connectors, J13
-  and J14. J14 shares signals with J9 and J8. J8 also shares camera
+- **Additional inputs.** Use the fitted connectors on the 31005 Dock.
+  J14 is unpopulated and shares signals with J9 and J8. J8 also shares camera
   signals. Count independent, accessible signals with suitable ground
   returns after reserving PEROUT and any reference or calibration pins.
   Expand beyond eight only for a useful wiring arrangement that passes
@@ -225,9 +223,9 @@ support. Document the evidence and trade-offs for each decision.
 
 ## Guided skew calibration
 
-Start the hardware work independently of the calibration program
-refactor. First qualify a dedicated output and
-an internal copy of the same edge on the last channel. Use MCTC 0.3
+Qualify a dedicated output on J13 and an internal copy of the same
+edge on the last channel. Guide the jumper to the J9 sockets and
+any fitted measurement inputs. Leave J14 out of the jumper path. Use MCTC 0.3
 with the skew source advertised. Compare asynchronous sources, check
 phase coverage, bias and drift across restarts and keep PEROUT available.
 Add the Dock drawing, jumper guidance, correction save, restore and
@@ -275,9 +273,9 @@ output timing independently.
 Compare faster legal IDES14 rates, calibrated parallel delay paths and
 fine interpolation of the original edge. Check pin routing, full tick
 coverage, boundary handling and calibration after reset. Account for
-non-integer counter frequencies in time conversion. Evaluate a serial
-PEROUT stage for finer placement. Check pulse width, cancellation and
-startup at every phase.
+non-integer counter frequencies in time conversion. Measure 1 PPS output timing, pulse width,
+cancellation and startup. Defer finer PEROUT placement until input
+measurement is qualified.
 
 Use the same stimulus at varied relative delays and separate calibration
 and validation runs. Compare fixed bias, worst pair RMS, tails, drift,
